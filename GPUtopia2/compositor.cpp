@@ -1,5 +1,6 @@
 #include "compositor.h"
 
+#include <cmath>
 #include <iostream>
 
 #include "log.h"
@@ -70,7 +71,6 @@ namespace
 		return (int)(c * (float)(transferLUTSize - 1) + 0.5f);
 	}
 
-	// Alpha is coverage, not a colour channel: it is left alone by both.
 	inline color toLinear(const color& c)
 	{
 		return color(transferLUT.toLinear[lutIndex(c.r)],
@@ -84,6 +84,7 @@ namespace
 			transferLUT.toSRGB[lutIndex(c.g)],
 			transferLUT.toSRGB[lutIndex(c.b)], c.a);
 	}
+
 }
 
 namespace compositor
@@ -113,22 +114,51 @@ namespace compositor
 			int pixelCount = app.layers[0]->cf.image.size.x * app.layers[0]->cf.image.size.y;
 			app.textureColors.resize(pixelCount);
 			for (auto& p : app.textureColors) p = color(0.f, 0.f, 0.f, 0.f);
-			// Back-to-front source-over compositing, in linear light.
+			// Back-to-front compositing, in linear light. textureColors holds the
+			// backdrop premultiplied by its own alpha.
 			for (auto& lp : app.layers) {
 				if (!lp->visible || (int)lp->layerImageLinear.size() != pixelCount) continue;
 				const float opacity = lp->opacity;
+				const BlendMode mode = lp->blend;
+				if (mode == BlendMode::Normal)
+				{
+					// Plain source-over, kept as its own loop because it is the
+					// common case and needs none of the work below.
+					for (int p = 0; p < pixelCount; p++) {
+						const color& src = lp->layerImageLinear[p];
+						color& dst = app.textureColors[p];
+						// Coverage is the layer's own alpha scaled by its opacity;
+						// using opacity alone would let transparent parts of a
+						// flame layer occlude everything underneath.
+						const float as = src.a * opacity;
+						const float invAs = 1.f - as;
+						dst.r = src.r * as + dst.r * invAs;
+						dst.g = src.g * as + dst.g * invAs;
+						dst.b = src.b * as + dst.b * invAs;
+						dst.a = as + dst.a * invAs;
+					}
+					continue;
+				}
 				for (int p = 0; p < pixelCount; p++) {
 					const color& src = lp->layerImageLinear[p];
 					color& dst = app.textureColors[p];
-					// Coverage is the layer's own alpha scaled by its opacity;
-					// using opacity alone would let transparent parts of a flame
-					// layer occlude everything underneath.
-					const float w = src.a * opacity;
-					const float invW = 1.f - w;
-					dst.r = src.r * w + dst.r * invW;
-					dst.g = src.g * w + dst.g * invW;
-					dst.b = src.b * w + dst.b * invW;
-					dst.a = w + dst.a * invW;
+					const float as = src.a * opacity;
+					const float ab = dst.a;
+					// Blend functions are defined against a plain backdrop
+					// colour, so undo the premultiplication first.
+					const float invAb = (ab > 0.f) ? 1.f / ab : 0.f;
+					const float db = dst.r * invAb, dg = dst.g * invAb, dbb = dst.b * invAb;
+					// Where the backdrop is transparent there is nothing to blend
+					// with, so the source shows through unblended - that is the
+					// (1 - ab) term of the compositing formula.
+					const float sr = src.r * (1.f - ab) + blendChannel(mode, src.r, db) * ab;
+					const float sg = src.g * (1.f - ab) + blendChannel(mode, src.g, dg) * ab;
+					const float sb = src.b * (1.f - ab) + blendChannel(mode, src.b, dbb) * ab;
+					const float invAs = 1.f - as;
+					dst.r = sr * as + dst.r * invAs;
+					dst.g = sg * as + dst.g * invAs;
+					dst.b = sb * as + dst.b * invAs;
+					dst.a = as + ab * invAs;
 				}
 			}
 			// Back to display space for the texture, the PNG export and the

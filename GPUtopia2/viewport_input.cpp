@@ -7,7 +7,6 @@
 #include "compositor.h"
 #include "fileOperations.h"
 #include "history.h"
-#include "layer_manager.h"
 
 namespace input
 {
@@ -80,8 +79,10 @@ namespace input
 			nav.centerOffset = get_complex_offset(nav.dragOffset.x, nav.dragOffset.y, cf);
 			cf.image.center.x += nav.centerOffset.x;
 			cf.image.center.y += nav.centerOffset.y;
-			// Propagate pan to linked layers and trigger re-render
-			layers::propagateNavigation(app, L, layers::Center);
+			// Linked layers are moved by layerSync::applyChanges on the next
+			// frame, which diffs cf against cf_old. Propagating here as well
+			// applied the same drag twice, since cf_old still holds the
+			// pre-drag position at this point.
 			app.textureColors = app.navPreviewImage;
 			app.imgBlocked = false;
 		}
@@ -91,8 +92,7 @@ namespace input
 			// calculate coordinate of pixel in the middle of the displayed image
 			cf.image.center = nav.newSubplaneCenter;
 			cf.image.zoom *= nav.dragZoomFactor;
-			// Propagate zoom to linked layers and trigger re-render
-			layers::propagateNavigation(app, L, layers::Center | layers::Zoom);
+			// Linked layers follow via layerSync::applyChanges next frame.
 			logOut(LogLevel::Trace) << "cf.image.center.x " << cf.image.center.x << "\n";
 			logOut(LogLevel::Trace) << "cf.image.center.y " << cf.image.center.y << "\n";
 			logOut(LogLevel::Trace) << "cf.image.zoom " << cf.image.zoom << "\n";
@@ -104,8 +104,7 @@ namespace input
 			nav.draggingRotate = false;
 			// calculate coordinate of pixel in the middle of the displayed image
 			cf.image.angle += 180. / CL_M_PI * nav.dragAngle;
-			// Propagate rotation to linked layers and trigger re-render
-			layers::propagateNavigation(app, L, layers::Angle);
+			// Linked layers follow via layerSync::applyChanges next frame.
 			app.textureColors = app.navPreviewImage;
 			app.imgBlocked = false;
 		}
