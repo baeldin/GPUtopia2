@@ -34,9 +34,13 @@ __kernel void imgProcessing(
     const int mode,                    // 4 mode (0 = escape time, 1 = flame)
     const float brightness,            // 5 flame brightness
     const float gamma,                 // 6 flame gamma
-    const float vibrancy)              // 7 flame vibrancy
+    const float vibrancy,              // 7 flame vibrancy
+    const int nPixels)                 // 8 number of pixels in the image
 {
     unsigned int i = get_global_id(0);
+    // the global size is rounded up to a multiple of the work-group size
+    if (i >= (unsigned int)nPixels)
+        return;
 
     // define some default values for now
     const float inv_gamma = 1.f / gamma;
