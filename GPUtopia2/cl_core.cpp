@@ -269,7 +269,8 @@ void runImgKernelAsync(clFractal& cf, clCore& cc, clLayerState& ls)
         std::min<int>(cf.image.current_sample_count + cf.samples_per_kernel_run, cf.image.target_sample_count),
         cf.image.target_sample_count
     };
-    const uint32_t maxVal = sampling_info.y * cf.maxIter;
+    // samples accumulated so far; sampling_info.y is where the next batch would end
+    const uint32_t maxVal = cf.image.current_sample_count * cf.maxIter;
     err = cc.setKernelArg(ls.imgKernel.kernel, 1, maxVal, "histogram theoretical max", cf.verbosity);
     err = cc.setKernelArg(ls.imgKernel.kernel, 3, sampling_info, "sampling info", cf.verbosity);
     cc.setImgKernelArguments(ls, cf);
