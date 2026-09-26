@@ -461,6 +461,7 @@ inline const bool operator==(const clFractal& lhs, const clFractal& rhs)
 		lhs.mode == rhs.mode &&
 		// lhs.flameRenderSettings == rhs.flameRenderSettings &&
 		lhs.flamePointSelection == rhs.flamePointSelection &&
+		lhs.flameWarmup == rhs.flameWarmup &&
 		lhs.vomit == rhs.vomit);
 }
 
