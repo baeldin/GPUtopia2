@@ -170,6 +170,7 @@ namespace layers
 		nl->layerImageLinear = src.layerImageLinear;
 		nl->visible = src.visible;
 		nl->opacity = src.opacity;
+		nl->blend = src.blend;
 		nl->linkedNavigation = src.linkedNavigation;
 		nl->name = uniqueLayerName(app, src.name + " copy");
 		// Everything that refers to the source's GPU work must not come along.
@@ -267,11 +268,12 @@ namespace layers
 		// --- layer table ---------------------------------------------------
 		const ImGuiTableFlags tableFlags = ImGuiTableFlags_RowBg |
 			ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
-		if (ImGui::BeginTable("##layers", 4, tableFlags))
+		if (ImGui::BeginTable("##layers", 5, tableFlags))
 		{
 			ImGui::TableSetupColumn("Layer", ImGuiTableColumnFlags_WidthStretch);
 			ImGui::TableSetupColumn("Show", ImGuiTableColumnFlags_WidthFixed);
 			ImGui::TableSetupColumn("Link", ImGuiTableColumnFlags_WidthFixed);
+			ImGui::TableSetupColumn("Blend", ImGuiTableColumnFlags_WidthFixed, 110.f);
 			ImGui::TableSetupColumn("Opacity", ImGuiTableColumnFlags_WidthFixed, 120.f);
 			// Drawn by hand rather than with TableHeadersRow() so every header
 			// can explain what its column does.
@@ -279,7 +281,8 @@ namespace layers
 			headerWithTooltip(0, "Layer", "Click to select, double-click to rename.\nRight-click for more.");
 			headerWithTooltip(1, "Show", "Visible. Hidden layers are left out of the\nimage and stop rendering.");
 			headerWithTooltip(2, "Link", "Linked navigation: pan, zoom and rotate\nfollow the selected layer.");
-			headerWithTooltip(3, "Opacity", "How strongly the layer covers the ones behind it.");
+			headerWithTooltip(3, "Blend", "How the layer is combined with the layers\nbehind it. Normal just covers them.");
+			headerWithTooltip(4, "Opacity", "How strongly the layer covers the ones behind it.");
 
 			// Front-most layer first: the stack is stored back-to-front.
 			for (int i = (int)layers.size() - 1; i >= 0; i--)
@@ -367,6 +370,17 @@ namespace layers
 					ImGui::SetTooltip("Linked navigation: pan, zoom and rotate\nfollow the selected layer.");
 
 				ImGui::TableSetColumnIndex(3);
+				ImGui::SetNextItemWidth(-FLT_MIN);
+				int blendIndex = (int)li.blend;
+				if (ImGui::Combo("##blend", &blendIndex, blendModeNames, (int)BlendMode::Count))
+				{
+					li.blend = (BlendMode)blendIndex;
+					app.compositeDirty = true;
+				}
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("How the layer is combined with the layers\nbehind it. Normal just covers them.");
+
+				ImGui::TableSetColumnIndex(4);
 				ImGui::SetNextItemWidth(-FLT_MIN);
 				if (ImGui::SliderFloat("##opacity", &li.opacity, 0.f, 1.f, "%.2f"))
 					app.compositeDirty = true;
