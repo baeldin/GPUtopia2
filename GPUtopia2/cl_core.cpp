@@ -41,9 +41,11 @@ void clCore::setQueue()
             // Fall back to a default queue.
             this->queue = cl::CommandQueue(context, device, 0, &this->queueError);
         }
-
-        // Wrap the cl_command_queue in a cl::CommandQueue.
-        this->queue = cl::CommandQueue(cq);
+        else
+        {
+            // Wrap the cl_command_queue in a cl::CommandQueue.
+            this->queue = cl::CommandQueue(cq);
+        }
     }
     else
     {
