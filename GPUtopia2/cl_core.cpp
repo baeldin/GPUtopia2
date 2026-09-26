@@ -204,7 +204,8 @@ void clCore::setImgKernelArguments(clLayerState& ls, clFractal& cf)
     err = setKernelArg(ls.imgKernel.kernel, 5, cf.frs.brightness, "flame render brightness", cf.verbosity);
     err = setKernelArg(ls.imgKernel.kernel, 6, cf.frs.gamma, "flame render gamma", cf.verbosity);
     err = setKernelArg(ls.imgKernel.kernel, 7, cf.frs.vibrancy, "flame render vibrancy", cf.verbosity);
-    ls.imgKernel.argumentCount = 8;
+    err = setKernelArg(ls.imgKernel.kernel, 8, ls.currentRenderSize, "pixel count", cf.verbosity);
+    ls.imgKernel.argumentCount = 9;
 }
 
 void clCore::runImgKernel(clLayerState& ls, clFractal& cf) const

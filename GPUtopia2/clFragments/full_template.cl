@@ -57,6 +57,9 @@ __kernel void computeLoop(
 {
     // Get Parallel Index
     unsigned int i = get_global_id(0);
+    // the global size is rounded up to a multiple of the work-group size
+    if (i >= (unsigned int)(image_size.x * image_size.y))
+        return;
     const int pixelIdx = i;
     const int y = (image_size.y - 1) - pixelIdx / image_size.x;
     const int x = pixelIdx - image_size.x * (image_size.y - y - 1);
