@@ -76,7 +76,8 @@ void popHistory(std::vector<clFractalContainer>& history, int* historyIndex)
 		logOut(LogLevel::Trace) << "Popping history[" << ii << "]\n";
 		history.pop_back();
 	}
-	historyIndex--;
+	// historyIndex still points at the current entry, which is now the last
+	// one; the caller pushes the new state and advances it.
 	logOut(LogLevel::Trace) << "POP: History index = " << *historyIndex << " and length of history vector is " << history.size() << "\n";
 }
 
