@@ -34,9 +34,11 @@ namespace layerSync
 		//
 		if (cf != cf_old) {
 			cf.stop = true;
-			// NOTE: the trailing semicolon makes this `if` a no-op, so the block
-			// below always runs. Preserved verbatim; see the plan's bug list.
-			if (!cf.running());
+			// Wait until the render and compile threads for this layer are done:
+			// the block below resets buffers and kernel arguments and may start
+			// a new compile. cf.stop makes the render thread finish early, and
+			// cf != cf_old keeps this branch pending until then.
+			if (!cf.running() && !L.compilingFractalKernel)
 			{
 				if (cf.newCLFragmentQueued())
 				{
@@ -73,8 +75,14 @@ namespace layerSync
 						std::ref(cf.status.runKernel));
 					cf.buildKernel = false;
 				}
-				core.setDefaultFractalArguments(ls, cf);
-				core.setFractalParameterArgs(ls, cf);
+				// A compile started above is replacing ls.fractalKernel on its own
+				// thread. The scheduler sets all arguments before the first launch
+				// after resetStatus(), so they can be skipped here in that case.
+				if (!L.compilingFractalKernel)
+				{
+					core.setDefaultFractalArguments(ls, cf);
+					core.setFractalParameterArgs(ls, cf);
+				}
 				cf.image.updateComplexSubplane();
 				cf.image.resetStatus();
 				if (!L.compilingFractalKernel)
