@@ -366,6 +366,8 @@ FodyWeavers.xsd
 /GPUtopia2/out.png
 /GPUtopia2/purpleFlames.png
 *.png
+# the app icon, embedded in the binary and installed with the desktop entry
+!GPUtopia2/lincantea_256.png
 
 # Ignore installed packages from vcpkg
 vcpkg_installed/

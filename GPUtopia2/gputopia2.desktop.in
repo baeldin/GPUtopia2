@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lincatëa
+GenericName=Fractal Renderer
+Comment=Render escape-time and flame fractals on the GPU
+Exec="$<TARGET_FILE:GPUtopia2>"
+Icon=gputopia2
+Terminal=false
+Categories=Graphics;
+StartupWMClass=GPUtopia2

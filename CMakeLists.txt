@@ -63,14 +63,14 @@ target_link_libraries(GPUtopia2Core PUBLIC
     tinyfiledialogs::tinyfiledialogs
 )
 
-# The app icon is compiled into the executable, so the window icon does not
-# depend on a file next to it. On Windows the resource script also gives the
-# .exe file itself the icon.
-set(APP_ICON ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2/lincantea_256.ico)
+# The app icon is compiled into the executable and set as the window icon.
+# On Windows the resource script also gives the .exe file the icon; on Linux
+# the file manager and panel take it from a desktop entry (see below).
+set(APP_ICON ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2/lincantea_256.png)
 set(APP_ICON_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/generated/app_icon_data.cpp)
 add_custom_command(
     OUTPUT ${APP_ICON_SOURCE}
-    COMMAND ${CMAKE_COMMAND} -DINPUT=${APP_ICON} -DOUTPUT=${APP_ICON_SOURCE} -DSYMBOL=appIconIco
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${APP_ICON} -DOUTPUT=${APP_ICON_SOURCE} -DSYMBOL=appIconPng
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
     DEPENDS ${APP_ICON} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
     COMMENT "Embedding app icon"
@@ -95,6 +95,46 @@ endforeach()
 
 # Copy clFragments directory to build directory
 file(COPY GPUtopia2/clFragments DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+
+# --- Desktop entry (Linux) ---
+# An ELF file has no icon of its own: panels, menus and file managers take it
+# from a .desktop file that matches the window's WM_CLASS (set in main.cpp).
+# `cmake --build . --target desktop-entry` installs a launcher for this build
+# and the icon under $XDG_DATA_HOME (~/.local/share); `remove-desktop-entry`
+# takes them out again.
+if(UNIX AND NOT APPLE)
+    if(DEFINED ENV{XDG_DATA_HOME} AND NOT "$ENV{XDG_DATA_HOME}" STREQUAL "")
+        set(USER_DATA_DIR "$ENV{XDG_DATA_HOME}")
+    else()
+        set(USER_DATA_DIR "$ENV{HOME}/.local/share")
+    endif()
+    set(DESKTOP_FILE ${CMAKE_CURRENT_BINARY_DIR}/gputopia2.desktop)
+    file(GENERATE OUTPUT ${DESKTOP_FILE} INPUT ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2/gputopia2.desktop.in)
+    set(DESKTOP_DIR ${USER_DATA_DIR}/applications)
+    set(ICON_THEME_DIR ${USER_DATA_DIR}/icons/hicolor)
+    set(ICON_DIR ${ICON_THEME_DIR}/256x256/apps)
+    # If the user icon directory has a cache, GTK trusts it and does not see
+    # a new icon until the cache is rebuilt.
+    find_program(GTK_UPDATE_ICON_CACHE gtk-update-icon-cache)
+    set(REFRESH_ICON_CACHE "")
+    if(GTK_UPDATE_ICON_CACHE)
+        set(REFRESH_ICON_CACHE COMMAND ${GTK_UPDATE_ICON_CACHE} -q -f -t ${ICON_THEME_DIR})
+    endif()
+    add_custom_target(desktop-entry
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${DESKTOP_DIR} ${ICON_DIR}
+        COMMAND ${CMAKE_COMMAND} -E copy ${DESKTOP_FILE} ${DESKTOP_DIR}/gputopia2.desktop
+        COMMAND ${CMAKE_COMMAND} -E copy ${APP_ICON} ${ICON_DIR}/gputopia2.png
+        ${REFRESH_ICON_CACHE}
+        COMMAND ${CMAKE_COMMAND} -E echo "Installed ${DESKTOP_DIR}/gputopia2.desktop and ${ICON_DIR}/gputopia2.png"
+        DEPENDS ${PROJECT_NAME}
+        VERBATIM
+    )
+    add_custom_target(remove-desktop-entry
+        COMMAND ${CMAKE_COMMAND} -E rm -f ${DESKTOP_DIR}/gputopia2.desktop ${ICON_DIR}/gputopia2.png
+        ${REFRESH_ICON_CACHE}
+        VERBATIM
+    )
+endif()
 
 # --- Tests ---
 # They need an OpenCL device and run in the build directory, where the
