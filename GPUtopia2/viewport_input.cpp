@@ -27,7 +27,7 @@ namespace input
 		if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S, false))
 			saveCLF(cf);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_E, false))
-			savePNG(app.textureColors, cf.image.size);
+			savePNG(compositor::readViewport(app), cf.image.size);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false))
 		{
 			undo(L);
@@ -54,30 +54,24 @@ namespace input
 		{
 			if (io.KeyCtrl)
 			{
-				app.imgBlocked = true;
 				dragPan(cf, nav, io);
-				offsetImageInBox(app.textureColors, app.navPreviewImage, cf, nav);
-				refreshTexture(app.textureID, cf.image.size.x, cf.image.size.y, app.navPreviewImage);
+				compositor::drawNavigationPreview(app, compositor::Preview::Pan);
 			}
 			else if (io.KeyShift)
 			{
-				app.imgBlocked = true;
 				dragZoom(cf, nav, io);
 				nav.dragStart.x = (int)((io.MousePos.x - ImGui::GetCursorScreenPos().x - ImGui::GetMouseDragDelta(0).x)); // / zoom_factor);
 				nav.dragStart.y = (int)((io.MousePos.y - ImGui::GetCursorScreenPos().y - ImGui::GetMouseDragDelta(0).y)); // / zoom_factor);
 				nav.newImgCenter = imgCoordinateCenterAfterZoom(cf, nav);
 				nav.newSubplaneCenter = cf.image.image2complex(nav.newImgCenter);
-				zoomImageInBox(app.textureColors, app.navPreviewImage, cf, nav);
-				refreshTexture(app.textureID, cf.image.size.x, cf.image.size.y, app.navPreviewImage);
+				compositor::drawNavigationPreview(app, compositor::Preview::Zoom);
 			}
 			else if (io.KeyAlt)
 			{
-				app.imgBlocked = true;
 				nav.dragStart.x = (int)((io.MousePos.x - ImGui::GetCursorScreenPos().x - ImGui::GetMouseDragDelta(0).x)); // / zoom_factor);
 				nav.dragStart.y = (int)((io.MousePos.y - ImGui::GetCursorScreenPos().y - ImGui::GetMouseDragDelta(0).y)); // / zoom_factor);
 				dragRotate(cf, nav, io);
-				rotateImageInBox(app.textureColors, app.navPreviewImage, cf, nav);
-				refreshTexture(app.textureID, cf.image.size.x, cf.image.size.y, app.navPreviewImage);
+				compositor::drawNavigationPreview(app, compositor::Preview::Rotate);
 			}
 		}
 		if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && nav.draggingCenter)
@@ -88,8 +82,6 @@ namespace input
 			cf.image.center.y += nav.centerOffset.y;
 			// Linked layers are moved by layerSync::applyChanges next frame.
 			L.markChanged(Change::Navigation);
-			app.textureColors = app.navPreviewImage;
-			app.imgBlocked = false;
 		}
 		if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && nav.draggingZoom)
 		{
@@ -102,8 +94,6 @@ namespace input
 			logOut(LogLevel::Trace) << "cf.image.center.x " << cf.image.center.x << "\n";
 			logOut(LogLevel::Trace) << "cf.image.center.y " << cf.image.center.y << "\n";
 			logOut(LogLevel::Trace) << "cf.image.zoom " << cf.image.zoom << "\n";
-			app.textureColors = app.navPreviewImage;
-			app.imgBlocked = false;
 		}
 		if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && nav.draggingRotate)
 		{
@@ -112,8 +102,6 @@ namespace input
 			cf.image.angle += 180. / CL_M_PI * nav.dragAngle;
 			// Linked layers follow via layerSync::applyChanges next frame.
 			L.markChanged(Change::Navigation);
-			app.textureColors = app.navPreviewImage;
-			app.imgBlocked = false;
 		}
 	}
 }

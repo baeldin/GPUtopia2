@@ -44,12 +44,6 @@ void dragPan(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io);
 void dragZoom(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io);
 void dragRotate(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io);
 
-void offsetImageInBox(const std::vector<color>& image, std::vector<color>& offsetImage, 
-	clFractal& cf, fractalNavigationParameters& nav);
-void zoomImageInBox(const std::vector<color>& image, std::vector<color>& offsetImage,
-	clFractal& cf, fractalNavigationParameters& nav);
-void rotateImageInBox(const std::vector<color>& image, std::vector<color>& offsetImage,
-	clFractal& cf, fractalNavigationParameters& nav);
 cl_double2 imgCoordinateCenterAfterZoom(clFractal& cf, fractalNavigationParameters& nav);
 
 Complex<double> get_complex_offset(const int dx, const int dy, const clFractal& cf);

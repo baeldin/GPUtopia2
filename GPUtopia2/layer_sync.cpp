@@ -34,8 +34,6 @@ namespace layerSync
 				li.cf.image.updateComplexSubplane();
 				li.restartRender();
 			}
-			app.textureColors.resize(size.x * size.y);
-			app.navPreviewImage.resize(size.x * size.y);
 		}
 
 		void applyLayerChanges(AppState& app, FractalLayer& L)

@@ -65,28 +65,23 @@ void saveCLF(clFractal& cf)
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
-void savePNG(const std::vector<color>& image_data, const clSize& size)
+void savePNG(const std::vector<uint8_t>& rgba, const clSize& size)
 {
+	const size_t pixels = static_cast<size_t>(size.x) * size.y;
+	if (rgba.size() != 4 * pixels)
+		return; // nothing composited yet
 	bool success = false;
 	std::string fileName;
 	saveFileDialog(fileName, success, "png", "Portable Network Graphics (*.png)");
 	if (success)
 	{
-		std::vector<uint8_t> image_sRGB(3 * size.x * size.y);
-		float fMax = 0.f;
-		uint32_t iMax = 0;
-		for (unsigned int i = 0; i < 3 * size.x * size.y; i += 3) {
-			color col = image_data[i / 3];
-			image_sRGB[i] = uint8_t(col.r * 255);
-			image_sRGB[i + 1] = uint8_t(col.g * 255);
-			image_sRGB[i + 2] = uint8_t(col.b * 255);
-			if (col.r > fMax) fMax = col.r;
-			if (col.g > fMax) fMax = col.g;
-			if (col.b > fMax) fMax = col.b;
-			if (image_sRGB[i] > iMax) iMax = image_sRGB[i];
-			if (image_sRGB[i + 1] > iMax) iMax = image_sRGB[i + 1];
-			if (image_sRGB[i + 2] > iMax) iMax = image_sRGB[i + 2];
+		std::vector<uint8_t> rgb(3 * pixels);
+		for (size_t i = 0; i < pixels; i++)
+		{
+			rgb[3 * i] = rgba[4 * i];
+			rgb[3 * i + 1] = rgba[4 * i + 1];
+			rgb[3 * i + 2] = rgba[4 * i + 2];
 		}
-		stbi_write_png((char*)fileName.c_str(), size.x, size.y, 3, &image_sRGB[0], size.x * 3);
+		stbi_write_png(fileName.c_str(), size.x, size.y, 3, rgb.data(), size.x * 3);
 	}
 }

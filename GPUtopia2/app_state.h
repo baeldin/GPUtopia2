@@ -14,6 +14,8 @@
 // lives as a function-local static in mainView::mainViewPort, so the OpenCL
 // context is still created on the first frame rather than at static-init time.
 // Not copyable: it owns the GPU worker thread.
+namespace compositor { struct GpuState; }
+
 struct AppState
 {
 	// The one thread that talks to OpenCL, for all layers. The UI thread only
@@ -32,20 +34,14 @@ struct AppState
 	// or they write the previous layer's values into the new one.
 	bool layerChanged = false;
 
-	// viewport texture and the images feeding it
-	GLuint textureID = 0;          // RGBA8, recreated only when the image size changes
-	int textureWidth = 0;
-	int textureHeight = 0;
-	std::vector<uint8_t> textureRGBA8; // staging for the texture upload
-	bool updateTexture = false;
-	// Set by the Layers window when visibility, opacity or stacking order
-	// changed but no layer produced a new image; forces a re-blend anyway.
+	// The GPU compositor's textures and shaders (compositor.cpp); the main
+	// view shows compositor::viewportTexture(). Set when a layer image
+	// arrives, or by the Layers window when visibility, opacity, blend mode
+	// or stacking order changed, to composite again.
+	std::shared_ptr<compositor::GpuState> gpuComposite;
 	bool compositeDirty = false;
-	std::vector<color> textureColors;     // result of compositing all visible layers
-	std::vector<color> navPreviewImage;   // warped copy shown while dragging
 
 	fractalNavigationParameters nav;
-	bool imgBlocked = false;
 	bool viewportHovered = false;  // the mouse was over the fractal image last frame
 	bool dragFromViewport = false; // the current left-button press started on it
 	bool showErrorWindow = true;

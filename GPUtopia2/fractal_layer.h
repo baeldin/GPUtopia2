@@ -57,47 +57,6 @@ inline const char* const blendModeNames[] = {
 static_assert(sizeof(blendModeNames) / sizeof(blendModeNames[0]) == (size_t)BlendMode::Count,
     "blendModeNames must stay in step with BlendMode");
 
-// The separable blend functions, s = source channel, d = backdrop channel, both
-// in [0, 1]. Same formulas as the W3C compositing spec.
-//
-// The compositor feeds these LINEAR light, not the display-encoded values
-// Photoshop blends, because linear is what the rest of the pipeline works in.
-// Add and Screen therefore stack like real light, which is what a fractal stack
-// wants; the trade-off is that the contrast modes (Overlay, Soft Light, Hard
-// Light) pivot around linear 0.5 rather than mid-grey, so they bite harder than
-// their Photoshop namesakes.
-inline float blendChannel(const BlendMode mode, const float s, const float d)
-{
-    auto sat = [](const float x) { return (x < 0.f) ? 0.f : (x > 1.f) ? 1.f : x; };
-    switch (mode)
-    {
-    case BlendMode::Multiply:   return s * d;
-    case BlendMode::Screen:     return s + d - s * d;
-    case BlendMode::Overlay:    return (d <= 0.5f) ? 2.f * s * d
-                                                   : 1.f - 2.f * (1.f - s) * (1.f - d);
-    case BlendMode::Darken:     return (s < d) ? s : d;
-    case BlendMode::Lighten:    return (s > d) ? s : d;
-    case BlendMode::ColorDodge: return (d <= 0.f) ? 0.f
-                                     : (s >= 1.f) ? 1.f : sat(d / (1.f - s));
-    case BlendMode::ColorBurn:  return (d >= 1.f) ? 1.f
-                                     : (s <= 0.f) ? 0.f : 1.f - sat((1.f - d) / s);
-    case BlendMode::HardLight:  return (s <= 0.5f) ? 2.f * s * d
-                                                   : 1.f - 2.f * (1.f - s) * (1.f - d);
-    case BlendMode::SoftLight:
-    {
-        if (s <= 0.5f) return d - (1.f - 2.f * s) * d * (1.f - d);
-        const float dd = (d <= 0.25f) ? ((16.f * d - 12.f) * d + 4.f) * d : std::sqrt(d);
-        return d + (2.f * s - 1.f) * (dd - d);
-    }
-    case BlendMode::Difference: return (d > s) ? d - s : s - d;
-    case BlendMode::Exclusion:  return s + d - 2.f * s * d;
-    case BlendMode::Add:        return sat(s + d);
-    case BlendMode::Subtract:   return sat(d - s);
-    case BlendMode::Normal:
-    default:                    return s;
-    }
-}
-
 struct FractalLayer {
     clFractal cf;
     // Change:: flags marked since the last layerSync::applyChanges()
@@ -145,6 +104,7 @@ struct FractalLayer {
     // The compositor blends these: mixing the display-encoded values would
     // make a 50% blend land at ~21% of the light it should.
     std::vector<color> layerImageLinear;
+    uint64_t imageVersion = 0; // bumped with every new layerImageLinear
     std::string name = "Layer 0";
     bool visible = true;
     float opacity = 1.0f;

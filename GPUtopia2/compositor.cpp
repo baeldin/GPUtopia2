@@ -1,7 +1,8 @@
 #include "compositor.h"
 
 #include <cmath>
-#include <iostream>
+#include <string>
+#include <unordered_map>
 
 #include "log.h"
 
@@ -29,111 +30,436 @@ void makeTexture(GLuint& texture, const int sizeX, const int sizeY, std::vector<
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, sizeX, sizeY, 0, GL_RGBA, GL_FLOAT, imgData.data());
 }
 
-// Replace the contents of an existing texture of the same size, keeping its
-// storage and format (the viewport texture is 8-bit; GL converts the floats).
-void refreshTexture(GLuint& texture, const int sizeX, const int sizeY, std::vector<color>& imgData)
-{
-	glBindTexture(GL_TEXTURE_2D, texture);
-	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, sizeX, sizeY, GL_RGBA, GL_FLOAT, imgData.data());
-}
-
 namespace compositor
 {
+	// Everything the GPU compositor keeps between frames. Created with the
+	// first composite, when the GL context exists. Its GL objects are not
+	// deleted at exit: the context is gone by the time AppState is destroyed.
+	struct GpuState
+	{
+		bool initialised = false;
+		bool failed = false; // a shader did not build; nothing is composited
+		GLuint vertexArray = 0;
+		GLuint framebuffer = 0;
+		GLuint blendProgram = 0;
+		GLuint encodeProgram = 0;
+		GLuint previewProgram = 0;
+		// the stack so far, linear light, premultiplied; passes alternate
+		GLuint accumulator[2] = { 0, 0 };
+		GLuint viewport = 0; // RGBA8, sRGB-encoded composite: what the main view shows
+		GLuint preview = 0;  // RGBA8, the viewport moved by a navigation drag
+		bool showPreview = false;
+		int width = 0;
+		int height = 0;
+		struct LayerTexture
+		{
+			GLuint texture = 0;
+			int width = 0;
+			int height = 0;
+			uint64_t version = 0; // FractalLayer::imageVersion it holds
+		};
+		std::unordered_map<uint64_t, LayerTexture> layers; // by FractalLayer::id
+	};
+
+	namespace
+	{
+		// One triangle that covers the whole target; no vertex buffer needed.
+		const char* const fullScreenVertexShader = R"(#version 130
+void main()
+{
+    vec2 corner = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+
+		// Blends one layer onto the stack below it. The layer is straight
+		// linear colour plus coverage (alpha); the stack is premultiplied.
+		//
+		// The blend functions are the W3C compositing spec's, fed LINEAR light
+		// rather than the display-encoded values Photoshop blends, because
+		// linear is what the rest of the pipeline works in. Add and Screen
+		// therefore stack like real light, which is what a fractal stack
+		// wants; the trade-off is that the contrast modes (Overlay, Soft Light,
+		// Hard Light) pivot around linear 0.5 rather than mid-grey, so they
+		// bite harder than their Photoshop namesakes.
+		const char* const blendFragmentShader = R"(#version 130
+uniform sampler2D backdrop;
+uniform sampler2D layer;
+uniform int mode;       // BlendMode
+uniform float opacity;
+out vec4 fragColor;
+
+float sat(float x) { return clamp(x, 0.0, 1.0); }
+
+float blendChannel(float s, float d)
+{
+    if (mode == 1) return s * d;                                              // Multiply
+    if (mode == 2) return s + d - s * d;                                      // Screen
+    if (mode == 3) return (d <= 0.5) ? 2.0 * s * d : 1.0 - 2.0 * (1.0 - s) * (1.0 - d); // Overlay
+    if (mode == 4) return min(s, d);                                          // Darken
+    if (mode == 5) return max(s, d);                                          // Lighten
+    if (mode == 6) return (d <= 0.0) ? 0.0 : (s >= 1.0) ? 1.0 : sat(d / (1.0 - s));     // Color Dodge
+    if (mode == 7) return (d >= 1.0) ? 1.0 : (s <= 0.0) ? 0.0 : 1.0 - sat((1.0 - d) / s); // Color Burn
+    if (mode == 8) return (s <= 0.5) ? 2.0 * s * d : 1.0 - 2.0 * (1.0 - s) * (1.0 - d); // Hard Light
+    if (mode == 9)                                                            // Soft Light
+    {
+        if (s <= 0.5) return d - (1.0 - 2.0 * s) * d * (1.0 - d);
+        float dd = (d <= 0.25) ? ((16.0 * d - 12.0) * d + 4.0) * d : sqrt(d);
+        return d + (2.0 * s - 1.0) * (dd - d);
+    }
+    if (mode == 10) return abs(d - s);                                        // Difference
+    if (mode == 11) return s + d - 2.0 * s * d;                               // Exclusion
+    if (mode == 12) return sat(s + d);                                        // Add
+    if (mode == 13) return sat(d - s);                                        // Subtract
+    return s;                                                                 // Normal
+}
+
+void main()
+{
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec4 dst = texelFetch(backdrop, p, 0);
+    vec4 src = texelFetch(layer, p, 0);
+    // Coverage is the layer's own alpha scaled by its opacity; using opacity
+    // alone would let transparent parts of a flame layer occlude everything
+    // underneath.
+    float as = src.a * opacity;
+    if (mode == 0)
+    {
+        fragColor = vec4(src.rgb * as + dst.rgb * (1.0 - as), as + dst.a * (1.0 - as));
+        return;
+    }
+    // Blend functions are defined against a plain backdrop colour, so undo
+    // the premultiplication first. Where the backdrop is transparent there is
+    // nothing to blend with and the source shows through unblended: the
+    // (1 - ab) term of the compositing formula.
+    float ab = dst.a;
+    vec3 d = (ab > 0.0) ? dst.rgb / ab : vec3(0.0);
+    vec3 blended = vec3(blendChannel(src.r, d.r), blendChannel(src.g, d.g), blendChannel(src.b, d.b));
+    vec3 s = src.rgb * (1.0 - ab) + blended * ab;
+    fragColor = vec4(s * as + dst.rgb * (1.0 - as), as + ab * (1.0 - as));
+}
+)";
+
+		// Back to display space: the screen applies the sRGB curve to what it
+		// is handed. NaN maps to 0 (NaN > 0.0 is false).
+		const char* const encodeFragmentShader = R"(#version 130
+uniform sampler2D composite;
+out vec4 fragColor;
+
+float unit(float x) { return (x > 0.0) ? min(x, 1.0) : 0.0; }
+float encode(float x)
+{
+    x = unit(x);
+    return (x <= 0.0031308) ? x * 12.92 : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+void main()
+{
+    vec4 c = texelFetch(composite, ivec2(gl_FragCoord.xy), 0);
+    fragColor = vec4(encode(c.r), encode(c.g), encode(c.b), unit(c.a));
+}
+)";
+
+		// The viewport moved by a navigation drag. Pixel coordinates are
+		// texture rows as displayed (row 0 on top), the same as the mouse's.
+		// Each output pixel looks up where it came from; outside the image it
+		// is opaque black.
+		const char* const previewFragmentShader = R"(#version 130
+uniform sampler2D image;
+uniform int kind;          // 0 pan, 1 zoom, 2 rotate
+uniform vec2 offset;       // pan: drag distance in pixels
+uniform vec2 zoomCenter;   // zoom: the fixed point, in pixels
+uniform float zoomFactor;
+uniform vec2 rotation;     // rotate: conj(e^(i angle)) as (cos, -sin)
+uniform vec2 size;
+out vec4 fragColor;
+
+void main()
+{
+    vec2 p = floor(gl_FragCoord.xy);
+    vec2 from;
+    if (kind == 0)
+        from = p - offset;
+    else if (kind == 1)
+        from = trunc(zoomCenter - (zoomCenter - p) / zoomFactor);
+    else
+    {
+        vec2 c = size * 0.5;
+        vec2 q = p - c;
+        from = trunc(vec2(q.x * rotation.x - q.y * rotation.y, q.x * rotation.y + q.y * rotation.x) + c);
+    }
+    if (any(lessThan(from, vec2(0.0))) || any(greaterThanEqual(from, size)))
+        fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    else
+        fragColor = texelFetch(image, ivec2(from), 0);
+}
+)";
+
+		GLuint compileShader(const GLenum type, const char* source, const char* name)
+		{
+			const GLuint shader = glCreateShader(type);
+			glShaderSource(shader, 1, &source, nullptr);
+			glCompileShader(shader);
+			GLint ok = GL_FALSE;
+			glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+			if (!ok)
+			{
+				char log[4096] = {};
+				glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+				logErr(LogLevel::Error) << "[COMPOSITOR] " << name << " shader failed to compile:\n" << log << "\n";
+				glDeleteShader(shader);
+				return 0;
+			}
+			return shader;
+		}
+
+		GLuint linkProgram(const char* fragmentSource, const char* name)
+		{
+			const GLuint vs = compileShader(GL_VERTEX_SHADER, fullScreenVertexShader, name);
+			const GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragmentSource, name);
+			if (!vs || !fs) return 0;
+			const GLuint program = glCreateProgram();
+			glAttachShader(program, vs);
+			glAttachShader(program, fs);
+			glBindFragDataLocation(program, 0, "fragColor");
+			glLinkProgram(program);
+			glDeleteShader(vs);
+			glDeleteShader(fs);
+			GLint ok = GL_FALSE;
+			glGetProgramiv(program, GL_LINK_STATUS, &ok);
+			if (!ok)
+			{
+				char log[4096] = {};
+				glGetProgramInfoLog(program, sizeof(log), nullptr, log);
+				logErr(LogLevel::Error) << "[COMPOSITOR] " << name << " program failed to link:\n" << log << "\n";
+				glDeleteProgram(program);
+				return 0;
+			}
+			return program;
+		}
+
+		// A texture sampled with texelFetch only, so without filtering.
+		void allocateTexture(GLuint& texture, const GLint internalFormat, const int width, const int height)
+		{
+			if (texture == 0) glGenTextures(1, &texture);
+			glBindTexture(GL_TEXTURE_2D, texture);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, GL_RGBA,
+				internalFormat == GL_RGBA8 ? GL_UNSIGNED_BYTE : GL_FLOAT, nullptr);
+		}
+
+		// The displayed textures are minified with linear filtering, like before.
+		void allocateDisplayTexture(GLuint& texture, const int width, const int height)
+		{
+			allocateTexture(texture, GL_RGBA8, width, height);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		}
+
+		GpuState& state(AppState& app)
+		{
+			if (!app.gpuComposite) app.gpuComposite = std::make_shared<GpuState>();
+			GpuState& s = *app.gpuComposite;
+			if (!s.initialised)
+			{
+				s.initialised = true;
+				s.blendProgram = linkProgram(blendFragmentShader, "blend");
+				s.encodeProgram = linkProgram(encodeFragmentShader, "encode");
+				s.previewProgram = linkProgram(previewFragmentShader, "preview");
+				s.failed = !s.blendProgram || !s.encodeProgram || !s.previewProgram;
+				glGenVertexArrays(1, &s.vertexArray);
+				glGenFramebuffers(1, &s.framebuffer);
+			}
+			return s;
+		}
+
+		// The GL state the passes change, put back afterwards: ImGui draws the
+		// frame later and main() clears the default framebuffer.
+		struct SavedGLState
+		{
+			GLint framebuffer, program, vertexArray, texture0, texture1, activeTexture;
+			GLint viewport[4];
+			GLboolean blend, scissor, depth, cull;
+			SavedGLState()
+			{
+				glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
+				glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+				glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vertexArray);
+				glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
+				glActiveTexture(GL_TEXTURE1);
+				glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture1);
+				glActiveTexture(GL_TEXTURE0);
+				glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture0);
+				glGetIntegerv(GL_VIEWPORT, viewport);
+				blend = glIsEnabled(GL_BLEND);
+				scissor = glIsEnabled(GL_SCISSOR_TEST);
+				depth = glIsEnabled(GL_DEPTH_TEST);
+				cull = glIsEnabled(GL_CULL_FACE);
+				glDisable(GL_BLEND);
+				glDisable(GL_SCISSOR_TEST);
+				glDisable(GL_DEPTH_TEST);
+				glDisable(GL_CULL_FACE);
+			}
+			~SavedGLState()
+			{
+				glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+				glUseProgram(program);
+				glBindVertexArray(vertexArray);
+				glActiveTexture(GL_TEXTURE1);
+				glBindTexture(GL_TEXTURE_2D, texture1);
+				glActiveTexture(GL_TEXTURE0);
+				glBindTexture(GL_TEXTURE_2D, texture0);
+				glActiveTexture(activeTexture);
+				glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+				if (blend) glEnable(GL_BLEND);
+				if (scissor) glEnable(GL_SCISSOR_TEST);
+				if (depth) glEnable(GL_DEPTH_TEST);
+				if (cull) glEnable(GL_CULL_FACE);
+			}
+		};
+
+		// Render a full-screen triangle with the bound program into `target`.
+		void drawInto(GpuState& s, const GLuint target)
+		{
+			glBindFramebuffer(GL_FRAMEBUFFER, s.framebuffer);
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
+			glViewport(0, 0, s.width, s.height);
+			glBindVertexArray(s.vertexArray);
+			glDrawArrays(GL_TRIANGLES, 0, 3);
+		}
+	}
+
 	void storeLayerImage(FractalLayer& layer, std::vector<color>&& linearImage)
 	{
 		layer.layerImageLinear = std::move(linearImage);
+		layer.imageVersion++;
 	}
 
 	void compositeAndUpload(AppState& app)
 	{
-		if (app.compositeDirty) {
-			int pixelCount = app.layers[0]->cf.image.size.x * app.layers[0]->cf.image.size.y;
-			app.textureColors.resize(pixelCount);
-			for (auto& p : app.textureColors) p = color(0.f, 0.f, 0.f, 0.f);
-			// Back-to-front compositing, in linear light. textureColors holds the
-			// backdrop premultiplied by its own alpha.
-			for (auto& lp : app.layers) {
-				if (!lp->visible || (int)lp->layerImageLinear.size() != pixelCount) continue;
-				const float opacity = lp->opacity;
-				const BlendMode mode = lp->blend;
-				if (mode == BlendMode::Normal)
-				{
-					// Plain source-over, kept as its own loop because it is the
-					// common case and needs none of the work below.
-					for (int p = 0; p < pixelCount; p++) {
-						const color& src = lp->layerImageLinear[p];
-						color& dst = app.textureColors[p];
-						// Coverage is the layer's own alpha scaled by its opacity;
-						// using opacity alone would let transparent parts of a
-						// flame layer occlude everything underneath.
-						const float as = src.a * opacity;
-						const float invAs = 1.f - as;
-						dst.r = src.r * as + dst.r * invAs;
-						dst.g = src.g * as + dst.g * invAs;
-						dst.b = src.b * as + dst.b * invAs;
-						dst.a = as + dst.a * invAs;
-					}
-					continue;
-				}
-				for (int p = 0; p < pixelCount; p++) {
-					const color& src = lp->layerImageLinear[p];
-					color& dst = app.textureColors[p];
-					const float as = src.a * opacity;
-					const float ab = dst.a;
-					// Blend functions are defined against a plain backdrop
-					// colour, so undo the premultiplication first.
-					const float invAb = (ab > 0.f) ? 1.f / ab : 0.f;
-					const float db = dst.r * invAb, dg = dst.g * invAb, dbb = dst.b * invAb;
-					// Where the backdrop is transparent there is nothing to blend
-					// with, so the source shows through unblended - that is the
-					// (1 - ab) term of the compositing formula.
-					const float sr = src.r * (1.f - ab) + blendChannel(mode, src.r, db) * ab;
-					const float sg = src.g * (1.f - ab) + blendChannel(mode, src.g, dg) * ab;
-					const float sb = src.b * (1.f - ab) + blendChannel(mode, src.b, dbb) * ab;
-					const float invAs = 1.f - as;
-					dst.r = sr * as + dst.r * invAs;
-					dst.g = sg * as + dst.g * invAs;
-					dst.b = sb * as + dst.b * invAs;
-					dst.a = as + ab * invAs;
-				}
-			}
-			// Back to display space for the PNG export and the navigation
-			// preview, which expect encoded values, and to 8 bits per channel
-			// for the texture: the screen shows no more, and it is a quarter
-			// of the float data to upload.
-			app.textureRGBA8.resize(4 * app.textureColors.size());
-			uint8_t* out = app.textureRGBA8.data();
-			for (auto& p : app.textureColors)
-			{
-				const int r = transferLUTIndex(p.r), g = transferLUTIndex(p.g), b = transferLUTIndex(p.b);
-				const float a = (p.a < 0.f) ? 0.f : (p.a > 1.f) ? 1.f : p.a;
-				p = color(transferLUT.toSRGB[r], transferLUT.toSRGB[g], transferLUT.toSRGB[b], p.a);
-				*out++ = transferLUT.toSRGB8[r];
-				*out++ = transferLUT.toSRGB8[g];
-				*out++ = transferLUT.toSRGB8[b];
-				*out++ = static_cast<uint8_t>(a * 255.f + 0.5f);
-			}
-			app.compositeDirty = false;
-			app.updateTexture = true;
+		if (!app.compositeDirty) return;
+		app.compositeDirty = false;
+		GpuState& s = state(app);
+		if (s.failed) return;
+		const SavedGLState saved;
+
+		// the stack is as large as the image; all layers share its size
+		const clSize size = app.layers[0]->cf.image.size;
+		if (s.width != size.x || s.height != size.y || s.viewport == 0)
+		{
+			s.width = size.x;
+			s.height = size.y;
+			allocateTexture(s.accumulator[0], GL_RGBA32F, s.width, s.height);
+			allocateTexture(s.accumulator[1], GL_RGBA32F, s.width, s.height);
+			allocateDisplayTexture(s.viewport, s.width, s.height);
+			allocateDisplayTexture(s.preview, s.width, s.height);
 		}
-		// Upload into the existing texture; it is only recreated when the
-		// image size changes.
-		if (app.updateTexture) {
-			const clFractalImage& img = app.active().cf.image;
-			if (app.textureID == 0 || app.textureWidth != img.size.x || app.textureHeight != img.size.y)
-			{
-				glDeleteTextures(1, &app.textureID);
-				prepTexture(app.textureID);
-				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, img.size.x, img.size.y, 0, GL_RGBA, GL_UNSIGNED_BYTE, app.textureRGBA8.data());
-				app.textureWidth = img.size.x;
-				app.textureHeight = img.size.y;
-			}
-			else
-			{
-				glBindTexture(GL_TEXTURE_2D, app.textureID);
-				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, img.size.x, img.size.y, GL_RGBA, GL_UNSIGNED_BYTE, app.textureRGBA8.data());
-			}
-			app.updateTexture = false;
+		const size_t pixels = static_cast<size_t>(s.width) * s.height;
+
+		// Forget the textures of layers that are gone, and upload the layer
+		// images that changed.
+		for (auto it = s.layers.begin(); it != s.layers.end(); )
+		{
+			bool alive = false;
+			for (auto& lp : app.layers) alive = alive || lp->id == it->first;
+			if (alive) { ++it; continue; }
+			glDeleteTextures(1, &it->second.texture);
+			it = s.layers.erase(it);
 		}
+		for (auto& lp : app.layers)
+		{
+			const FractalLayer& L = *lp;
+			if (L.layerImageLinear.size() != pixels) continue; // not rendered at this size yet
+			GpuState::LayerTexture& t = s.layers[L.id];
+			if (t.texture != 0 && t.version == L.imageVersion && t.width == s.width && t.height == s.height)
+				continue;
+			if (t.texture == 0 || t.width != s.width || t.height != s.height)
+			{
+				allocateTexture(t.texture, GL_RGBA32F, s.width, s.height);
+				t.width = s.width;
+				t.height = s.height;
+			}
+			glBindTexture(GL_TEXTURE_2D, t.texture);
+			glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, s.width, s.height, GL_RGBA, GL_FLOAT, L.layerImageLinear.data());
+			t.version = L.imageVersion;
+		}
+
+		// Start from transparent black and blend the visible layers
+		// back-to-front, alternating between the two accumulators.
+		int current = 0;
+		glBindFramebuffer(GL_FRAMEBUFFER, s.framebuffer);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s.accumulator[current], 0);
+		glViewport(0, 0, s.width, s.height);
+		glClearColor(0.f, 0.f, 0.f, 0.f);
+		glClear(GL_COLOR_BUFFER_BIT);
+		glUseProgram(s.blendProgram);
+		glUniform1i(glGetUniformLocation(s.blendProgram, "backdrop"), 0);
+		glUniform1i(glGetUniformLocation(s.blendProgram, "layer"), 1);
+		for (auto& lp : app.layers)
+		{
+			const FractalLayer& L = *lp;
+			if (!L.visible || L.layerImageLinear.size() != pixels) continue;
+			glUniform1i(glGetUniformLocation(s.blendProgram, "mode"), static_cast<int>(L.blend));
+			glUniform1f(glGetUniformLocation(s.blendProgram, "opacity"), L.opacity);
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, s.accumulator[current]);
+			glActiveTexture(GL_TEXTURE1);
+			glBindTexture(GL_TEXTURE_2D, s.layers[L.id].texture);
+			drawInto(s, s.accumulator[1 - current]);
+			current = 1 - current;
+		}
+
+		glUseProgram(s.encodeProgram);
+		glUniform1i(glGetUniformLocation(s.encodeProgram, "composite"), 0);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, s.accumulator[current]);
+		drawInto(s, s.viewport);
+		s.showPreview = false;
+	}
+
+	void drawNavigationPreview(AppState& app, const Preview preview)
+	{
+		GpuState& s = state(app);
+		if (s.failed || s.viewport == 0) return;
+		const SavedGLState saved;
+		const fractalNavigationParameters& nav = app.nav;
+		const GLuint p = s.previewProgram;
+		glUseProgram(p);
+		glUniform1i(glGetUniformLocation(p, "image"), 0);
+		glUniform1i(glGetUniformLocation(p, "kind"), static_cast<int>(preview));
+		glUniform2f(glGetUniformLocation(p, "offset"), (float)nav.dragOffset.x, (float)nav.dragOffset.y);
+		glUniform2f(glGetUniformLocation(p, "zoomCenter"), (float)nav.dragStart.x, (float)nav.dragStart.y);
+		glUniform1f(glGetUniformLocation(p, "zoomFactor"), (float)nav.dragZoomFactor);
+		glUniform2f(glGetUniformLocation(p, "rotation"), std::cos((float)nav.dragAngle), -std::sin((float)nav.dragAngle));
+		glUniform2f(glGetUniformLocation(p, "size"), (float)s.width, (float)s.height);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, s.viewport);
+		drawInto(s, s.preview);
+		s.showPreview = true;
+	}
+
+	GLuint viewportTexture(const AppState& app)
+	{
+		if (!app.gpuComposite) return 0;
+		const GpuState& s = *app.gpuComposite;
+		return s.showPreview ? s.preview : s.viewport;
+	}
+
+	std::vector<uint8_t> readViewport(const AppState& app)
+	{
+		std::vector<uint8_t> rgba;
+		if (!app.gpuComposite || app.gpuComposite->viewport == 0) return rgba;
+		const GpuState& s = *app.gpuComposite;
+		rgba.resize(4 * static_cast<size_t>(s.width) * s.height);
+		GLint previous = 0;
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+		glBindTexture(GL_TEXTURE_2D, s.viewport);
+		glPixelStorei(GL_PACK_ALIGNMENT, 1);
+		glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+		glBindTexture(GL_TEXTURE_2D, previous);
+		return rgba;
 	}
 }

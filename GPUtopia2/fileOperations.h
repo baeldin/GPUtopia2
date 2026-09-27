@@ -12,4 +12,5 @@ std::string getFileFromPath(std::string& fullPath);
 void newCLF(FractalLayer& L);
 void openCLF(FractalLayer& L);
 void saveCLF(clFractal& cf);
-void savePNG(const std::vector<color>& image_data, const clSize& size);
+// Save 8-bit RGBA pixels (rows top first) as an RGB PNG, asking for the file name.
+void savePNG(const std::vector<uint8_t>& rgba, const clSize& size);
