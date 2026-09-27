@@ -279,6 +279,54 @@ int main()
 		CHECK(transferLUTIndex(INFINITY) == transferLUTSize - 1);
 	}
 
+	std::printf("P tonemap change during a long render job\n");
+	{
+		// Jobs run to the next preview point (1, 2, 4, ... samples). A
+		// brightness change used to wait for the running job and then for
+		// the next one, minutes at high quality.
+		for (auto& lp : app.layers) lp->visible = (lp.get() == &L());
+		L().cf.fractalCLFragmentFile = "clFragments/fractalFormulas/gnarl_switch4scaleD.cl";
+		L().markChanged(Change::Fragments);
+		L().cf.mode = 0;
+		L().markChanged(Change::Code);
+		L().cf.image.size = clSize(1280, 720);
+		L().markChanged(Change::Size);
+		L().cf.maxIter = 200;
+		L().cf.image.targetQuality = 14;
+		L().markChanged(Change::Render);
+		using clk = std::chrono::steady_clock;
+		auto seconds = [](clk::time_point a) { return std::chrono::duration<double>(clk::now() - a).count(); };
+		// images keep coming while the samples between preview points grow
+		const auto t0 = clk::now();
+		auto lastImage = t0;
+		uint32_t lastCount = 0;
+		double longestGap = 0.;
+		while (L().cf.image.current_sample_count < 128 && seconds(t0) < 60)
+		{
+			frame(app);
+			if (L().cf.image.current_sample_count != lastCount)
+			{
+				if (lastCount > 0) longestGap = std::max(longestGap, seconds(lastImage));
+				lastCount = L().cf.image.current_sample_count;
+				lastImage = clk::now();
+			}
+		}
+		std::printf("  %.1f ms per sample, longest time between images %.1f s\n",
+			L().cf.timings.empty() ? 0. : 1000. * L().cf.timings.back(), longestGap);
+		CHECK(L().cf.image.current_sample_count >= 128);
+		CHECK(longestGap < 2.5);
+		// change the brightness in the middle of a job
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));
+		L().cf.frs.brightness *= 0.5f;
+		L().markChanged(Change::Tonemap);
+		const auto edit = clk::now();
+		do frame(app); while (L().tonemapPending && seconds(edit) < 30);
+		app.compositeDirty = false;
+		do frame(app); while (!app.compositeDirty && seconds(edit) < 30);
+		std::printf("  new brightness shown after %.2f s\n", seconds(edit));
+		CHECK(seconds(edit) < 3.);
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }

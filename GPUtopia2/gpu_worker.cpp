@@ -131,8 +131,15 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 		const int imagePixels = ls.currentRenderSize;
 		const uint32_t target = cf.image.target_sample_count;
 		uint32_t current = job.sampleStart;
+		const auto jobStart = clock::now();
 		while (current < job.sampleEnd)
 		{
+			// Hand back what there is once the time is up, so the UI gets an
+			// image, and a chance to send other work, regularly. Always at a
+			// sample boundary: a half-done sample would show as a band.
+			if (current > job.sampleStart && job.maxSeconds > 0. &&
+				std::chrono::duration<double>(clock::now() - jobStart).count() >= job.maxSeconds)
+				break;
 			if (cancelled()) { result.cancelled = true; break; }
 			const cl_int3 sampling_info = {
 				static_cast<cl_int>(current),
