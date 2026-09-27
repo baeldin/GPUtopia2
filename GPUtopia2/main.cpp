@@ -11,6 +11,8 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include <stdio.h>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <unistd.h>
 #if defined(IMGUI_IMPL_OPENGL_ES2)
@@ -44,6 +46,49 @@ static void GLErrorCallback(GLenum source, GLenum type, GLuint id,
     fprintf(stderr, " -- GL: %s type = 0x%x, severity = %s, \n message = %s\n",
         (type == GL_DEBUG_TYPE_ERROR ? "** GL ERROR **" : ""), type,
         severityStr, message);
+}
+
+// The app icon (GPUtopia2/lincantea_256.ico), compiled in by CMake.
+extern const unsigned char appIconIco[];
+extern const std::size_t appIconIco_size;
+
+// Use the largest image in the embedded .ico as the window icon. Only
+// PNG-compressed entries are supported, which is what 256x256 icons use.
+static void setWindowIcon(GLFWwindow* window)
+{
+    const unsigned char* ico = appIconIco;
+    auto u16 = [ico](std::size_t at) { return unsigned(ico[at] | ico[at + 1] << 8); };
+    auto u32 = [ico](std::size_t at) { return std::uint32_t(ico[at] | ico[at + 1] << 8 | ico[at + 2] << 16 | std::uint32_t(ico[at + 3]) << 24); };
+    if (appIconIco_size < 6 || u16(0) != 0 || u16(2) != 1)
+        return; // not an icon file
+    const unsigned count = u16(4);
+    std::size_t bestOffset = 0, bestSize = 0;
+    unsigned bestWidth = 0;
+    for (unsigned i = 0; i < count; i++)
+    {
+        const std::size_t entry = 6 + 16 * std::size_t(i);
+        if (entry + 16 > appIconIco_size) break;
+        const unsigned width = ico[entry] ? ico[entry] : 256; // 0 means 256
+        const std::uint32_t size = u32(entry + 8), offset = u32(entry + 12);
+        if (width > bestWidth && offset < appIconIco_size && size <= appIconIco_size - offset)
+        {
+            bestWidth = width;
+            bestOffset = offset;
+            bestSize = size;
+        }
+    }
+    if (bestSize == 0)
+        return;
+    int width, height, channels;
+    unsigned char* pixels = stbi_load_from_memory(ico + bestOffset, int(bestSize), &width, &height, &channels, 4);
+    if (!pixels)
+        return;
+    GLFWimage image;
+    image.width = width;
+    image.height = height;
+    image.pixels = pixels;
+    glfwSetWindowIcon(window, 1, &image);
+    stbi_image_free(pixels);
 }
 
 static void glfw_error_callback(int error, const char* description)
@@ -96,17 +141,7 @@ int main(int, char**)
     if (window == NULL)
         return 1;
 
-    // Set window icon
-    int width, height, channels;
-    unsigned char* pixels = stbi_load("lincantea_1024.png", &width, &height, &channels, 4);
-    if (pixels) {
-        GLFWimage image;
-        image.width = width;
-        image.height = height;
-        image.pixels = pixels;
-        glfwSetWindowIcon(window, 1, &image);
-        stbi_image_free(pixels);
-    }
+    setWindowIcon(window);
 
     glfwMakeContextCurrent(window);
     glewInit();
