@@ -148,4 +148,19 @@ if(GPUTOPIA2_BUILD_TESTS)
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     # exit code 77: no usable OpenCL device
     set_tests_properties(scheduler PROPERTIES SKIP_RETURN_CODE 77)
+
+    # Fragment parser goldens: runs on the fragments in the source tree, needs
+    # no GPU. After an intended parser change, review the diff and run
+    # `cmake --build . --target update-fragment-goldens`.
+    add_executable(fragment_golden_test tests/fragment_golden_test.cpp)
+    target_link_libraries(fragment_golden_test PRIVATE GPUtopia2Core)
+    set(FRAGMENT_GOLDEN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/tests/golden)
+    add_test(NAME fragment_golden
+        COMMAND fragment_golden_test ${FRAGMENT_GOLDEN_DIR}
+            --actual-dir ${CMAKE_CURRENT_BINARY_DIR}/golden-actual
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2)
+    add_custom_target(update-fragment-goldens
+        COMMAND fragment_golden_test ${FRAGMENT_GOLDEN_DIR} --update
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2
+        VERBATIM)
 endif()

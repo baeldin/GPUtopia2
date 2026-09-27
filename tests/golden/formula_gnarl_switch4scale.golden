@@ -1,0 +1,412 @@
+# case: formula_gnarl_switch4scale
+# fractal: clFragments/fractalFormulas/gnarl_switch4scale.cl
+# inside: clFragments/coloringAlgorithms/gaussian_integer.cl
+# outside: clFragments/coloringAlgorithms/by_iteration.cl
+# useDouble: 0, mode: 0
+# makeCLCode: ok
+# fragment status: fractal=0 inside=0 outside=0
+## parameters
+{
+  "fractalParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {
+      "c1": [
+        0.1,
+        1
+      ],
+      "c2": [
+        0.1,
+        4
+      ],
+      "c3": [
+        0.1,
+        7
+      ],
+      "f1": [
+        1.0,
+        2
+      ],
+      "f2": [
+        1.0,
+        5
+      ],
+      "f3": [
+        1.0,
+        8
+      ],
+      "scale": [
+        1.0,
+        9
+      ]
+    },
+    "complexParameters": {},
+    "enumParameters": {
+      "Type1": [
+        {
+          "value": 0,
+          "labels": [
+            "Square",
+            "Trignarls",
+            "Pentarls"
+          ]
+        },
+        0
+      ],
+      "Type2": [
+        {
+          "value": 0,
+          "labels": [
+            "Square",
+            "Trignarls",
+            "Pentarls"
+          ]
+        },
+        3
+      ],
+      "Type3": [
+        {
+          "value": 0,
+          "labels": [
+            "Square",
+            "Trignarls",
+            "Pentarls"
+          ]
+        },
+        6
+      ]
+    }
+  },
+  "outsideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {
+      "colorDensity": [
+        1.0,
+        11
+      ]
+    },
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "insideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {
+      "colorDensity": [
+        1.0,
+        10
+      ]
+    },
+    "complexParameters": {},
+    "enumParameters": {}
+  }
+}
+## kernel
+//@__DOUBLE
+//@__MODE
+#ifdef USE_DOUBLE
+typedef double real;
+typedef double2 real2;
+typedef double4 real4;
+#else
+typedef float real;
+typedef float2 real2;
+typedef float4 real4;
+#endif
+
+<<included: clFragments/colors.cl>>
+<<included: clFragments/anti_aliasing.cl>>
+<<included: clFragments/complex.cl>>
+
+//=| functions which are usable in the init, loop, and bailout parts
+__constant real fFunc_i6f = 1. / 6.;
+// TRIGNARL CONSTANTS
+__constant real fFunc_isqrt3 = 0.57735026918962576450914878050195745564760175127012687601860232648397767230;
+__constant real fFunc_isqrt3x2 = 1.15470053837925152901829756100391491129520350254025375203720465296795534460;
+real2 fVar_trignarl_func(const complex z)
+{
+    real f = sin(fFunc_isqrt3x2 * z.x);
+    real g = sin(fFunc_isqrt3 * z.x + z.y);
+    real h = sin(fFunc_isqrt3 * z.x - z.y);
+    real gy = cos(fFunc_isqrt3 * z.x + z.y);
+    real hy = -cos(fFunc_isqrt3 * z.x - z.y);
+    real fx = 2. * fFunc_isqrt3 * cos(fFunc_isqrt3x2 * z.x);
+    real gx = fFunc_isqrt3 * cos(fFunc_isqrt3 * z.x + z.y);
+    real hx = fFunc_isqrt3 * cos(fFunc_isqrt3 * z.x - z.y);
+    return (real2)(f*gy*h + f*g*hy, -(fx*g*h + f*gx*h + f*g*hx));
+}
+complex fVar_RK4_tri(complex v, real h)
+{
+    const complex k1 = fVar_trignarl_func(v);
+    const complex k2 = fVar_trignarl_func(v + (real)0.5 * h * k1);
+    const complex k3 = fVar_trignarl_func(v + (real)0.5 * h * k2);
+    const complex k4 = fVar_trignarl_func(v + h * k3);
+    return fFunc_i6f * h * (k1 + (real)2. * k2 + (real)2. * k3 + k4);
+}
+// PENTARL CONSTANTS
+// Pa3 =  Pa1, Pa4 =  Pa2 because cos has even parity
+// Pb3 = -Pb1, Pb4 = -Pb2 because sin has odd parity
+complex stream_func_pentarls2_X(const complex z)
+{
+    const real Pa1 = 0.30901699437494742410229341718281905886015458990288143106772431135263023140;
+    const real Pa2 = -0.8090169943749474241022934171828190588601545899028814310677243113526302314;
+    const real Pb1 = 0.95105651629515357211643933337938214340569863412575022244730564443015317008;
+    const real Pb2 = 0.58778525229247312916870595463907276859765243764314599107227248075727847416;
+    real gy = -Pb1*sin(Pa1*z.x+Pb1*z.y);
+    real hy = -Pb2*sin(Pa2*z.x+Pb2*z.y);
+    real iy =  Pb1*sin(Pa1*z.x-Pb1*z.y);
+    real jy =  Pb2*sin(Pa2*z.x-Pb2*z.y);
+    real fx = -sin(z.x);
+    real gx = -Pa1*sin(Pa1*z.x+Pb1*z.y);
+    real hx = -Pa2*sin(Pa2*z.x+Pb2*z.y);
+    real ix = -Pa1*sin(Pa1*z.x-Pb1*z.y);
+    real jx = -Pa2*sin(Pa2*z.x-Pb2*z.y);
+    return (complex)(gy+hy+iy+jy, -(fx+gx+hx+ix+jx));
+}
+complex RK4_pent(complex v, real h)
+{
+    const real fFunc_i6f = 1. / 6.;
+    const complex k1 = stream_func_pentarls2_X(v);
+    const complex k2 = stream_func_pentarls2_X(v + (real)0.5 * h * k1);
+    const complex k3 = stream_func_pentarls2_X(v + (real)0.5 * h * k2);
+    const complex k4 = stream_func_pentarls2_X(v + h * k3);
+    return fFunc_i6f * h * (k1 + (real)2. * k2 + (real)2. * k3 + k4);
+}
+// square gnarl
+complex f(const complex z)
+{
+    return (complex)(cos(z.y), cos(z.x));
+}
+complex RK4_square(complex v, real h)
+{
+    const complex k1 = f(v);
+    const complex k2 = f(v + (real)0.5 * h * k1);
+    const complex k3 = f(v + (real)0.5 * h * k2);
+    const complex k4 = f(v + h * k3);
+    return fFunc_i6f * h * (k1 + (real)2. * k2 + (real)2. * k3 + k4);
+}
+// void
+// empty
+
+
+complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
+{
+    complex z = (complex)(
+        (xy.x / (real)img_size.x - 0.5f) * cz.z, 
+        (xy.y / (real)img_size.y - 0.5f) * cz.w);
+    z = cmul(z, rot);
+    return z + cz.xy;
+}
+
+int2 revert_complex_coordinates(const real2 z, const int2 img_size, const real4 cz, const real2 rot)
+{
+    complex z_tmp = z - cz.xy;
+    z_tmp = cmul(z_tmp, conj(rot));
+    return (int2)(
+        floor((z_tmp.x / cz.z + 0.5f) * (img_size.x - 1)),
+        floor((z_tmp.y / cz.w + 0.5f) * (img_size.y - 1)));
+}
+
+__kernel void computeLoop(
+    const int2 image_size,             // 0:  image sizeX, image sizeY
+    const real4 complex_subplane,      // 1:  {centerX, centerY, width, width / aspectRatio}
+    const real2 rot,                   // 2:  complex rotation
+    const int3 sampling,               // 3:  {sampleStart, sampleEnd, nSamplesTotal}
+    const int maxIterations,           // 4:  maxIterations
+    const float bailout,               // 5:  bailout value
+    const int nColors,                 // 6:  colors in gradient
+    __global const float4* gradient,   // 7:  gradient
+#ifdef FLAME
+    __global atomic_uint* colorsRGBA,  // 8:  output R
+#else
+    __global uint* colorsRGBA,  // 8:  output R
+#endif
+    const int flamePointSelection,     // 9: discard points, used for flame
+    const int flameWarmup,             // 10: warmup before splatting flame samples
+    const int mode,                    // 11: mode (0 = escape time, 1 = flame)
+    const int fPar_Type1,
+    const real fPar_c1,
+    const real fPar_f1,
+    const int fPar_Type2,
+    const real fPar_c2,
+    const real fPar_f2,
+    const int fPar_Type3,
+    const real fPar_c3,
+    const real fPar_f3,
+    const real fPar_scale,
+    const real ciPar_colorDensity,
+    const real coPar_colorDensity)
+{
+    // Get Parallel Index
+    unsigned int i = get_global_id(0);
+    // the global size is rounded up to a multiple of the work-group size
+    if (i >= (unsigned int)(image_size.x * image_size.y))
+        return;
+    const int pixelIdx = i;
+    const int y = (image_size.y - 1) - pixelIdx / image_size.x;
+    const int x = pixelIdx - image_size.x * (image_size.y - y - 1);
+    const int sample_count = sampling.y - sampling.x;
+    const int offset_fac = min(1, sampling.z - 1);
+    bool use_point = true;
+#ifdef FLAME
+    // Precompute gaussian sampling parameters for mode 2
+    // sigma = image diagonal in pixels (which equals diagonal in complex space,
+    // since the pixel-to-complex scale is uniform)
+    const real gaussian_sigma = sqrt((real)(image_size.x * image_size.x + image_size.y * image_size.y));
+    const real2 image_center_px = (real2)(image_size.x * 0.5f, image_size.y * 0.5f);
+#endif
+    // check if point is to be used
+    {
+        int4 outColor = { 0, 0, 0, 0 };
+        for (int s = sampling.x; s < sampling.y; s++)
+        {
+            const real2 R2 = R2_offset(pixelIdx, s);
+#ifdef FLAME
+            real2 sample_position;
+            if (mode == 2)
+            {
+                // Gaussian importance sampling: sample from a single gaussian
+                // centered on the image, with sigma = image diagonal length
+                sample_position = image_center_px + gaussian_sigma * gaussian_tent(R2);
+            }
+            else
+            {
+                sample_position = (real2)(x, y) + offset_fac * (real2)(
+                    tent(R2.x),
+                    tent(R2.y));
+            }
+#else
+            real2 sample_position = (real2)(x, y) + offset_fac * (real2)(
+                tent(R2.x),
+                tent(R2.y));
+#endif
+            if (flamePointSelection > 0)
+            {
+                int iter = 0;
+                const real2 z0 = get_complex_coordinates(sample_position, image_size, complex_subplane, rot);
+                //=====| fractal formula init
+        real2 z = z0;
+
+                bool bailedOut = false;
+                while (!bailedOut && iter < maxIterations)
+                {
+                    //=========| fractal formula loop
+        if (fPar_Type1 == 0)
+            z += fPar_c1 * RK4_square(fPar_f1 * z, fPar_scale * fPar_c1);
+        else if (fPar_Type1 == 1)
+            z += fPar_scale * fPar_c1 * fVar_RK4_tri(fPar_f1 * z, fPar_scale * fPar_c1);
+        else if (fPar_Type1 == 2)
+            z += fPar_scale * fPar_c1 * RK4_pent(fPar_f1 * z, fPar_scale * fPar_c1);
+        if (fPar_Type2 == 0)
+            z += fPar_scale * fPar_c2 * RK4_square(fPar_f2 * z, fPar_scale * fPar_c2);
+        else if (fPar_Type2 == 1)
+            z += fPar_scale * fPar_c2 * fVar_RK4_tri(fPar_f2 * z, fPar_scale * fPar_c2);
+        else if (fPar_Type2 == 2)
+            z += fPar_scale * fPar_c2 * RK4_pent(fPar_f2 * z, fPar_scale * fPar_c2);
+        if (fPar_Type3 == 0)
+            z += fPar_scale * fPar_c3 * RK4_square(fPar_f3 * z, fPar_scale * fPar_c3);
+        else if (fPar_Type3 == 1)
+            z += fPar_scale * fPar_c3 * fVar_RK4_tri(fPar_f3 * z, fPar_scale * fPar_c3);
+        else if (fPar_Type3 == 2)
+            z += fPar_scale * fPar_c3 * RK4_pent(fPar_f3 * z, fPar_scale * fPar_c3);
+
+                    //=| factal bailout function
+    // must always define bailedOut!!!
+    bailedOut = (dot(z, z) > bailout*bailout);
+
+                    iter++;
+                }
+                if (bailedOut)
+                {
+                    use_point = flamePointSelection == 1 ? true : false;
+                }
+                else
+                {
+                    use_point = flamePointSelection == 2 ? true : false;
+                }
+            }
+            if (use_point)
+            {
+                int iter = 0;
+                const real2 z0 = get_complex_coordinates(sample_position, image_size, complex_subplane, rot);
+                //=====| fractal formula init
+        real2 z = z0;
+
+                //=====| coloring init
+        real ciVar_min_distance = 1e20;
+	real ciVar_d;
+
+                //=====| coloring init 
+
+
+                bool bailedOut = false;
+                while (!bailedOut && iter < maxIterations)
+                {
+                    //=========| fractal formula loop
+        if (fPar_Type1 == 0)
+            z += fPar_c1 * RK4_square(fPar_f1 * z, fPar_scale * fPar_c1);
+        else if (fPar_Type1 == 1)
+            z += fPar_scale * fPar_c1 * fVar_RK4_tri(fPar_f1 * z, fPar_scale * fPar_c1);
+        else if (fPar_Type1 == 2)
+            z += fPar_scale * fPar_c1 * RK4_pent(fPar_f1 * z, fPar_scale * fPar_c1);
+        if (fPar_Type2 == 0)
+            z += fPar_scale * fPar_c2 * RK4_square(fPar_f2 * z, fPar_scale * fPar_c2);
+        else if (fPar_Type2 == 1)
+            z += fPar_scale * fPar_c2 * fVar_RK4_tri(fPar_f2 * z, fPar_scale * fPar_c2);
+        else if (fPar_Type2 == 2)
+            z += fPar_scale * fPar_c2 * RK4_pent(fPar_f2 * z, fPar_scale * fPar_c2);
+        if (fPar_Type3 == 0)
+            z += fPar_scale * fPar_c3 * RK4_square(fPar_f3 * z, fPar_scale * fPar_c3);
+        else if (fPar_Type3 == 1)
+            z += fPar_scale * fPar_c3 * fVar_RK4_tri(fPar_f3 * z, fPar_scale * fPar_c3);
+        else if (fPar_Type3 == 2)
+            z += fPar_scale * fPar_c3 * RK4_pent(fPar_f3 * z, fPar_scale * fPar_c3);
+
+                    //=========| coloring loop
+			// empty for smooth mandelbrot
+			ciVar_d = length(z - round(z));
+			if (ciVar_d < ciVar_min_distance)
+			{
+				ciVar_min_distance = ciVar_d;
+			}
+			
+
+                    //=========| coloring loop
+
+                    //=| factal bailout function
+    // must always define bailedOut!!!
+    bailedOut = (dot(z, z) > bailout*bailout);
+
+                    iter++;
+                }
+                if (bailedOut)
+                {
+                    //=====| coloring final
+// 		// this part has to use setColors(), the components have
+// 		// to be in [0., 1.]
+//
+		outColor += getColor(gradient, coPar_colorDensity * 0.01f * iter, nColors);
+		// setColor(colorsRGBA, outColor, pixelIdx);
+
+		        }
+                else
+                {
+                    //=====| coloring final
+// 		// this part has to set colors[i], the components have
+// 		// to be in [0., 1.)
+//
+		// float c = 0.01f * ((float)iter + il * lp - il * log(0.5f * log(dot(z, z))));
+
+		// c = sqrt(c);
+		int4 outColor = getColor(gradient, ciPar_colorDensity * ciVar_min_distance, nColors);
+		setColor(colorsRGBA, outColor, pixelIdx);
+
+		        }
+            }
+        }
+        setColor(colorsRGBA, outColor, pixelIdx);
+    }
+}
+
+
