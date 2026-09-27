@@ -2,7 +2,7 @@ __parameters:
     enum parameter Type1 = 0;
     Square, Trignarls, Pentarls, Round
     float parameter c1 = 0.1f;
-    float parameter f1 = 1.f
+    float parameter f1 = 1.f;
     float parameter N1 = 3.f;
     complex parameter shift1 = (0., 0.);
     float parameter rot1 = 0.f;

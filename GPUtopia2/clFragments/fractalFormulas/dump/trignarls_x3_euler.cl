@@ -1,10 +1,10 @@
 __parameters:
     float parameter c1 = 0.01f;
-    float parameter f1 = 5.f
+    float parameter f1 = 5.f;
     float parameter c2 = 0.01f;
-    float parameter f2 = 10.f
+    float parameter f2 = 10.f;
     float parameter c3 = 0.01f;
-    float parameter f3 = 15.f
+    float parameter f3 = 15.f;
     float parameter pentarlOffset = 0.2f;
     float parameter offsetReal = 0.f;
     float parameter offsetImag = 0.001f;
