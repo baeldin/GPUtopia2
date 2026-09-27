@@ -5,6 +5,8 @@
 The project uses vcpkg manifest to install package dependencies during build.  
 Make sure to run `vcpkg integrate install` and `vcpkg x-update-baseline` before build. Note that you may have to use the full path to your vcpkg executable.
 
+Without a build type, CMake builds `RelWithDebInfo` (optimised, with debug info). For an unoptimised debug build, configure with `-DCMAKE_BUILD_TYPE=Debug`. An existing build directory that was configured without a build type switches over on its next configure; if it still links `debug/lib/libOpenCL.a`, run `cmake -U OpenCL_LIBRARY .` once.
+
 ## Desktop entry (Linux)
 
 A Linux executable carries no icon of its own; panels, menus and file managers take it from a `.desktop` launcher. To get a launcher for your build, with the app icon, run from the build directory:
