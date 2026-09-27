@@ -33,8 +33,11 @@ Gradient::Gradient(const gradientContainer& gc)
 {
 	this->name = gc.name;
 	this->length = gc.length;
-	this->nodeIndex = std::vector<int>(gc.colors.size());
-	for (int ii = 0; ii < gc.colors.size(); ii++)
+	// nodeCount drives the fill order and the interpolation; left at its
+	// default, a loaded gradient (undo, File > Open) used only its first 4 nodes
+	this->nodeCount = static_cast<int>(std::min(gc.colors.size(), gc.indices.size()));
+	this->nodeIndex = std::vector<int>(nodeCount);
+	for (int ii = 0; ii < nodeCount; ii++)
 	{
 		this->nodeColors.push_back(color(gc.colors[ii]));
 		this->nodeLocations.push_back(gc.indices[ii]);

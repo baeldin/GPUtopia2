@@ -332,6 +332,34 @@ int main()
 		CHECK(seconds(edit) < 3.);
 	}
 
+	std::printf("Q undo keeps a gradient with more than four nodes\n");
+	{
+		// Loading a gradient (undo, File > Open) used to leave nodeCount at
+		// its default of 4, so only the first four nodes were used.
+		std::vector<color> colors;
+		for (const uint32_t c : { 16777197u, 13478226u, 0u, 591693u, 855453u, 5278714u, 12975604u })
+			colors.push_back(color(c)); // 8-bit colours survive saving exactly
+		L().cf.image.targetQuality = 3; // short renders; scenario P left 610 samples
+		L().cf.gradient = Gradient(400, colors, { 0, 33, 122, 152, 199, 286, 376 });
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		const Gradient before = L().cf.gradient;
+		L().cf.maxIter += 1;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		undo(L());
+		runUntilIdle(app);
+		const Gradient& after = L().cf.gradient;
+		double largest = 0.;
+		for (int i = 0; i < before.fineLength && i < after.fineLength; i++)
+			largest = std::max({ largest, (double)std::fabs(before.fineColors[i].r - after.fineColors[i].r),
+				(double)std::fabs(before.fineColors[i].g - after.fineColors[i].g),
+				(double)std::fabs(before.fineColors[i].b - after.fineColors[i].b) });
+		std::printf("  nodes after undo %d, largest colour difference %.4f\n", after.nodeCount, largest);
+		CHECK(after.nodeCount == 7);
+		CHECK(largest < 1e-6);
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }
