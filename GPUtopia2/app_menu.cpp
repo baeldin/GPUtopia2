@@ -3,6 +3,7 @@
 #include "clipboard.h"
 #include "fileOperations.h"
 #include "history.h"
+#include "selectFile.h"
 
 namespace menu
 {
@@ -43,12 +44,15 @@ namespace menu
 				}
 				if (ImGui::MenuItem("TODO: Paste"))
 				{
-					std::string jsonStr = ReadStringFromClipboard();
-					json json = json::parse(jsonStr);
-					const std::string name = cf.name;
-					cf = clFractalContainer(json);
-					cf.name = name;
-					L.markChanged(Change::Replaced);
+					try {
+						clFractal pasted(json::parse(ReadStringFromClipboard()).get<clFractalContainer>());
+						pasted.name = cf.name;
+						cf = pasted;
+						L.markChanged(Change::Replaced);
+					}
+					catch (const json::exception& e) {
+						showErrorMessage("Paste fractal", std::string("The clipboard does not hold a fractal:\n") + e.what());
+					}
 				}
 				if (ImGui::MenuItem("TODO: Copy Image"))
 				{

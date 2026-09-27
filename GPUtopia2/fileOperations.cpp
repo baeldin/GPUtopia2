@@ -28,13 +28,16 @@ void openCLF(FractalLayer& L)
 	if (success)
 	{
 		std::ifstream inFile(path);
-		std:cout << path << "\n";
 		std::stringstream strStream;
 		strStream << inFile.rdbuf();
-		std::string jsonStr = strStream.str();
-		json back_json = json::parse(jsonStr);
-		auto cf_inC = back_json.get<clFractalContainer>();
-		clFractal cf_in(cf_inC);
+		clFractal cf_in;
+		try {
+			cf_in = clFractal(json::parse(strStream.str()).get<clFractalContainer>());
+		}
+		catch (const json::exception& e) {
+			showErrorMessage("Open fractal", "Could not read " + path + ":\n" + e.what());
+			return;
+		}
 		cf_in.name = getFileFromPath(path);
 		L.cf = cf_in;
 		L.cf.gradient.isNew = true;

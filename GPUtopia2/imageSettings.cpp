@@ -1,6 +1,8 @@
 
 #include "imageSettings.h"
 
+#include <algorithm>
+
 #include "fractal_layer.h"
 
 void imageSettingsWindow(FractalLayer& L)
@@ -33,10 +35,19 @@ void imageSettingsWindow(FractalLayer& L)
 	}
 	if (ImGui::SliderInt("Target Quality", &cf.image.targetQuality, 1, 30))
 		L.markChanged(Change::Render);
+	// 16384 is the largest texture most GPUs take; 0 or less would leave
+	// the buffers empty.
+	constexpr int maxImageSide = 16384;
 	if (ImGui::InputInt("Width", &cf.image.size.x))
+	{
+		cf.image.size.x = std::clamp(cf.image.size.x, 1, maxImageSide);
 		L.markChanged(Change::Size);
+	}
 	if (ImGui::InputInt("Height", &cf.image.size.y))
+	{
+		cf.image.size.y = std::clamp(cf.image.size.y, 1, maxImageSide);
 		L.markChanged(Change::Size);
+	}
 	const char* tonemappingItems[] = { "Escape Time", "Flame", "Flame (Gaussian)" };
 	const int previousMode = cf.mode;
 	if (ImGui::Combo("Tonemapping Mode", &cf.mode, tonemappingItems, IM_ARRAYSIZE(tonemappingItems)))
