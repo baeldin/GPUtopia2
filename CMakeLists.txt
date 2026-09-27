@@ -63,7 +63,24 @@ target_link_libraries(GPUtopia2Core PUBLIC
     tinyfiledialogs::tinyfiledialogs
 )
 
-add_executable(${PROJECT_NAME} GPUtopia2/main.cpp)
+# The app icon is compiled into the executable, so the window icon does not
+# depend on a file next to it. On Windows the resource script also gives the
+# .exe file itself the icon.
+set(APP_ICON ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2/lincantea_256.ico)
+set(APP_ICON_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/generated/app_icon_data.cpp)
+add_custom_command(
+    OUTPUT ${APP_ICON_SOURCE}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${APP_ICON} -DOUTPUT=${APP_ICON_SOURCE} -DSYMBOL=appIconIco
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS ${APP_ICON} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_file.cmake
+    COMMENT "Embedding app icon"
+    VERBATIM
+)
+
+add_executable(${PROJECT_NAME} GPUtopia2/main.cpp ${APP_ICON_SOURCE})
+if(WIN32)
+    target_sources(${PROJECT_NAME} PRIVATE GPUtopia2/appicon.rc)
+endif()
 target_link_libraries(${PROJECT_NAME} PRIVATE GPUtopia2Core)
 
 # Copy runtime assets to the build directory
