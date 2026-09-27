@@ -11,4 +11,7 @@
 #include "gradient.h"
 #include "display.h"
 
-void imageSettingsWindow(clFractal& cf);
+struct FractalLayer;
+
+// Edits go to L.cf and are marked on L as Change:: flags.
+void imageSettingsWindow(FractalLayer& L);

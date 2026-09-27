@@ -10,76 +10,80 @@
 
 namespace layerSync
 {
-	void applyChanges(AppState& app)
+	namespace
 	{
-		FractalLayer& L = app.active();
-		clFractal& cf = L.cf;
-		clFractal& cf_old = L.cf_old;
-
-		// only order rerun of imgKernel if flameRenderSettings change
-		if (cf.frs != cf_old.frs)
+		void recordHistory(FractalLayer& L)
 		{
-			L.tonemapPending = true;
-			if (L.historyIndex < L.history.size() - 1)
+			// A change after an undo drops the steps that could have been redone.
+			if (L.historyIndex < (int)L.history.size() - 1)
 				popHistory(L.history, &L.historyIndex);
-			L.history.push_back(json(cf.toExport()));
+			L.history.push_back(L.cf.toExport());
 			L.historyIndex++;
-			L.undone = false;
-			L.redone = false;
-			logOut(LogLevel::Trace) << "RENDER SETTINGS CHANGED: History index = " << L.historyIndex << " and length of history vector is " << L.history.size() << "\n";
-			cf_old.frs = cf.frs;
+			logOut(LogLevel::Trace) << L.name << ": history index = " << L.historyIndex
+				<< ", length = " << L.history.size() << "\n";
 		}
-		//
-		if (cf != cf_old) {
-			// No need to wait for the layer's GPU work: restartRender() below
-			// cancels it, and the worker only ever sees copies of cf.
+
+		// Give every layer the image size `source` was set to.
+		void applySize(AppState& app, const FractalLayer& source)
+		{
+			const clSize size = source.cf.image.size;
+			for (auto& lp : app.layers) {
+				FractalLayer& li = *lp;
+				li.cf.image.size = size;
+				li.appliedImage.size = size;
+				li.cf.image.updateComplexSubplane();
+				li.restartRender();
+			}
+			app.textureColors.resize(size.x * size.y);
+			app.navPreviewImage.resize(size.x * size.y);
+		}
+
+		void applyLayerChanges(AppState& app, FractalLayer& L)
+		{
+			const unsigned changes = L.pendingChanges;
+			L.pendingChanges = Change::None;
+			clFractal& cf = L.cf;
+
+			if (changes & (Change::Fragments | Change::Code))
 			{
-				if (cf.newCLFragmentQueued())
-				{
-					if (cf.newFractalCLFragmentQueued())
-						cf.popFractalCLFragmentQueue();
-					if (cf.newOutsideColoringCLFragmentQueued())
-						cf.popOutsideColoringCLFragmentQueue();
-					if (cf.newInsideColoringCLFragmentQueued())
-						cf.popInsideColoringCLFragmentQueue();
-					if (cf.makeCLCode(NEW_FILES))
-					{
-						scheduler::requestCompile(app, L);
-						cf.buildKernel = false;
-					}
-					else
-					{
-						cf.status.filesOK = false;
-						cf_old = cf;
-						ImGui::OpenPopup("Could not open fragments");
-					}
-				}
-				if (cf.useDouble != cf_old.useDouble ||
-					(cf.mode >= 1) != (cf_old.mode >= 1))
-				{
-					cf.makeCLCode(SAME_FILES);
+				// New fragments bring their own parameters with default values;
+				// everything else keeps the parameters the layer has.
+				if (cf.makeCLCode((changes & Change::Fragments) ? NEW_FILES : SAME_FILES))
 					scheduler::requestCompile(app, L);
-					cf.buildKernel = false;
+				else
+				{
+					// Missing or unparsable fragment: the error log says which,
+					// and the layer stops rendering until it is fixed.
+					cf.status.filesOK = false;
+					L.fractalBuild.errors.parseError = 1;
 				}
+			}
+			if (changes & (Change::Fragments | Change::Code | Change::Render | Change::Navigation | Change::Size))
+			{
 				cf.image.updateComplexSubplane();
 				L.restartRender();
-				logOut(LogLevel::Trace) << "Or here?\n";
-				if (L.historyIndex < L.history.size() - 1 and !L.undone and !L.redone)
-					popHistory(L.history, &L.historyIndex);
-				L.history.push_back(json(cf.toExport()));
-				L.historyIndex++;
-				L.undone = false;
-				L.redone = false;
-				logOut(LogLevel::Trace) << "FRACTAL CHANGED: \nHistory index = " << L.historyIndex << " and length of history vector is " << L.history.size() << "\n";
-				// Only propagate navigation to linked layers if navigation changed
-				bool navChanged = (cf.image.center != cf_old.image.center ||
-					cf.image.zoom != cf_old.image.zoom ||
-					cf.image.angle != cf_old.image.angle);
-				if (navChanged) {
-					layers::propagateNavigation(app, L, layers::Center | layers::Zoom | layers::Angle);
-				}
-				cf_old = cf;
 			}
+			else if (changes & Change::Tonemap)
+				L.tonemapPending = true;
+			if (changes & Change::Navigation)
+				layers::propagateNavigation(app, L, layers::Center | layers::Zoom | layers::Angle);
+			L.appliedImage = cf.image;
+			if (!(changes & Change::NoHistory))
+				recordHistory(L);
 		}
+	}
+
+	void applyChanges(AppState& app)
+	{
+		// A size change applies to every layer, so it goes first; the layer
+		// that was edited decides the size.
+		for (auto& lp : app.layers)
+			if (lp->pendingChanges & Change::Size) {
+				applySize(app, *lp);
+				break;
+			}
+		for (auto& lp : app.layers)
+			if (lp->pendingChanges != Change::None && !lp->needsStartup)
+				applyLayerChanges(app, *lp);
 	}
 }

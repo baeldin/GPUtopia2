@@ -1,9 +1,11 @@
 #include "gradientWindow.h"
+#include "fractal_layer.h"
 #include "compositor.h" // makeTexture
 #include "test_gradients.h" // built-in gradients offered in the preset combo
 
-void gradientWindow(clFractal& cf)
+void gradientWindow(FractalLayer& L)
 {
+    clFractal& cf = L.cf;
     ImGui::Begin("Gradient", nullptr);
     ImGuiIO& io = ImGui::GetIO();
     static Gradient workGradientOld = cf.gradient;
@@ -69,6 +71,7 @@ void gradientWindow(clFractal& cf)
         // Edited in this window: the widgets below write into workGradient, so
         // the change lands in cf on the following frame.
         cf.gradient = workGradient;
+        L.markChanged(Change::Render);
         workGradientOld = workGradient;
         gradientReplaced = true;
     }

@@ -18,8 +18,8 @@ Complex<double> clFractalImage::image2complex(const cl_double2 xy) const
 bool applyNavigationDelta(clFractalImage& dst, const clFractalImage& from,
     const clFractalImage& to, const bool doCenter, const bool doZoom, const bool doAngle)
 {
-    // zoom <= 0 is never a real view; layers::beginFrame parks cf_old.image.zoom
-    // at -1 as a startup sentinel and the ratio below would come out negative.
+    // zoom <= 0 is never a real view, and the ratio below would come out
+    // negative or infinite.
     if (from.zoom <= 0. || to.zoom <= 0. || dst.zoom <= 0.) return false;
     // The navigation step as a relative change. Adopting `to` outright would
     // snap dst onto it and discard whatever offset dst was given.

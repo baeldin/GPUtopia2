@@ -250,23 +250,14 @@ public:
 	paramCollector params;
 	clFractalImage image;
 	Gradient gradient = volcano_under_a_glacier2;
-	// TODO: think of a better solution to avoid collisions from the two places that can set
-	// a new file: load function vs. undo/redo :-(
 	std::string fractalCLFragmentFile = "clFragments/fractalFormulas/mandelbrot.cl";
-	std::string fractalCLFragmentFileUi = "clFragments/fractalFormulas/mandelbrot.cl";
-	std::string fractalCLFragmentFileHist = "clFragments/fractalFormulas/mandelbrot.cl";
 	std::string outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_iteration.cl";
-	std::string outsideColoringCLFragmentFileUi = "clFragments/coloringAlgorithms/by_iteration.cl";
-	std::string outsideColoringCLFragmentFileHist = "clFragments/coloringAlgorithms/by_iteration.cl";
 	std::string insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/gaussian_integer.cl";
-	std::string insideColoringCLFragmentFileUi = "clFragments/coloringAlgorithms/gaussian_integer.cl";
-	std::string insideColoringCLFragmentFileHist = "clFragments/coloringAlgorithms/gaussian_integer.cl";
 	std::string fullCLcode = "";
 	std::vector<float> timings;
 	bool useDouble = false;
 	bool vomit = false;
 	int mode = 0;
-	bool buildKernel = false;
 	int maxIter = 100;
 	float bailout = 4.f;
 	int samples_per_kernel_run = 1;
@@ -279,85 +270,6 @@ public:
 	clFractal() {}
 	clFractal(const clFractalContainer& cfc);
 	bool makeCLCode(const bool sameFiles = NEW_FILES);
-	bool newFractalCLFragmentQueued() const
-	{
-		return (
-			this->fractalCLFragmentFile != this->fractalCLFragmentFileHist ||
-			this->fractalCLFragmentFile != this->fractalCLFragmentFileUi);
-	}
-	bool newInsideColoringCLFragmentQueued() const
-	{
-		return (
-			this->insideColoringCLFragmentFile != this->insideColoringCLFragmentFileHist ||
-			this->insideColoringCLFragmentFile != this->insideColoringCLFragmentFileUi);
-	}
-	bool newOutsideColoringCLFragmentQueued() const
-	{
-		return (
-			this->outsideColoringCLFragmentFile != this->outsideColoringCLFragmentFileHist ||
-			this->outsideColoringCLFragmentFile != this->outsideColoringCLFragmentFileUi);
-	}
-	std::string getQueuedFractalCLFile() const
-	{
-		if (fractalCLFragmentFile != fractalCLFragmentFileUi)
-			return fractalCLFragmentFileUi;
-		if (fractalCLFragmentFile != fractalCLFragmentFileHist)
-			return fractalCLFragmentFileHist;
-		else // this should never happen
-			return std::string("void");
-	}
-	std::string getQueuedOutsideColoringCLFile() const
-	{
-		if (outsideColoringCLFragmentFile != outsideColoringCLFragmentFileUi)
-			return outsideColoringCLFragmentFileUi;
-		if (outsideColoringCLFragmentFile != outsideColoringCLFragmentFileHist)
-			return outsideColoringCLFragmentFileHist;
-		else // this should never happen
-			return std::string("void");
-	}
-	std::string getQueuedInsideColoringCLFile() const
-	{
-		if (insideColoringCLFragmentFile != insideColoringCLFragmentFileUi)
-			return insideColoringCLFragmentFileUi;
-		if (insideColoringCLFragmentFile != insideColoringCLFragmentFileHist)
-			return insideColoringCLFragmentFileHist;
-		else // this should never happen
-			return std::string("void");
-	}
-	void popFractalCLFragmentQueue()
-	{
-		const std::string newFractalCLFile = this->getQueuedFractalCLFile();
-		this->fractalCLFragmentFile = newFractalCLFile;
-		this->fractalCLFragmentFileHist = newFractalCLFile;
-		this->fractalCLFragmentFileUi = newFractalCLFile;
-	}
-	void popOutsideColoringCLFragmentQueue()
-	{
-		const std::string newOutsideColoringCLFile = this->getQueuedOutsideColoringCLFile();
-		this->outsideColoringCLFragmentFile = newOutsideColoringCLFile;
-		this->outsideColoringCLFragmentFileHist = newOutsideColoringCLFile;
-		this->outsideColoringCLFragmentFileUi = newOutsideColoringCLFile;
-	}
-	void popInsideColoringCLFragmentQueue()
-	{
-		const std::string newInsideColoringCLFile = this->getQueuedInsideColoringCLFile();
-		this->insideColoringCLFragmentFile = newInsideColoringCLFile;
-		this->insideColoringCLFragmentFileHist = newInsideColoringCLFile;
-		this->insideColoringCLFragmentFileUi = newInsideColoringCLFile;
-	}
-	void resetCLFragmentQueue()
-	{
-		this->fractalCLFragmentFileHist = this->fractalCLFragmentFile;
-		this->fractalCLFragmentFileUi = this->fractalCLFragmentFile;
-		this->insideColoringCLFragmentFileHist = this->insideColoringCLFragmentFile;
-		this->insideColoringCLFragmentFileUi = this->insideColoringCLFragmentFile;
-		this->outsideColoringCLFragmentFileHist = this->outsideColoringCLFragmentFile;
-		this->outsideColoringCLFragmentFileUi = this->outsideColoringCLFragmentFile;
-	}
-	bool newCLFragmentQueued() { return (
-		newFractalCLFragmentQueued() ||
-		newOutsideColoringCLFragmentQueued() ||
-		newInsideColoringCLFragmentQueued()); }
 	bool clFragmentExists(const std::string& fileName) const
 	{
 		std::ifstream f(fileName.c_str());
@@ -409,50 +321,4 @@ public:
 	//	params, gradient, fractalCLFragmentFile, insideColoringCLFragmentFile, outsideColoringCLFragmentFile); 
 };
 
-inline const bool operator==(const clFractal& lhs, const clFractal& rhs)
-{
-	//std::cout << "lhs.params == rhs.params " << (lhs.params == rhs.params) << "\n";
-	//std::cout << "lhs.image == rhs.image " << (lhs.image == rhs.image) << "\n";
-	//std::cout << "lhs.fractalCLFragmentFile == rhs.fractalCLFragmentFile " << (lhs.fractalCLFragmentFile == rhs.fractalCLFragmentFile) << "\n";
-	//std::cout << "lhs.fractalCLFragmentFileHist == rhs.fractalCLFragmentFileHist " << (lhs.fractalCLFragmentFileHist == rhs.fractalCLFragmentFileHist) << "\n";
-	//std::cout << "lhs.fractalCLFragmentFileUi == rhs.fractalCLFragmentFileUi " << (lhs.fractalCLFragmentFileUi == rhs.fractalCLFragmentFileUi) << "\n";
-	//std::cout << "lhs.coloringCLFragmentFile == rhs.coloringCLFragmentFile " << (lhs.coloringCLFragmentFile == rhs.coloringCLFragmentFile) << "\n";
-	//std::cout << "lhs.coloringCLFragmentFileHist == rhs.coloringCLFragmentFileHist " << (lhs.coloringCLFragmentFileHist == rhs.coloringCLFragmentFileHist) << "\n";
-	//std::cout << "lhs.coloringCLFragmentFileUi == rhs.coloringCLFragmentFileUi " << (lhs.coloringCLFragmentFileUi == rhs.coloringCLFragmentFileUi) << "\n";
-	//std::cout << "lhs.maxIter == rhs.maxIter " << (lhs.maxIter == rhs.maxIter) << "\n";
-	//std::cout << "lhs.bailout == rhs.bailout " << (lhs.bailout == rhs.bailout) << "\n";
-	//std::cout << "lhs.useDouble == rhs.useDouble " << (lhs.useDouble == rhs.useDouble) << "\n";
-	//std::cout << "lhs.gradient == rhs.gradient " << (lhs.gradient == rhs.gradient) << "\n";
-	//std::cout << "lhs.mode == rhs.mode " << (lhs.mode == rhs.mode) << "\n";
-	//std::cout << "lhs.flamePointSelection == rhs.flamePointSelection " << (lhs.flamePointSelection == rhs.flamePointSelection) << "\n";
-	//std::cout << "lhs.vomit == rhs.vomit " << (lhs.vomit == rhs.vomit) << "\n";
-	return (
-		lhs.params == rhs.params &&
-		lhs.image == rhs.image &&
-		// lhs.buildKernel == rhs.buildKernel &&
-		lhs.fractalCLFragmentFile == rhs.fractalCLFragmentFile &&
-		lhs.fractalCLFragmentFileHist == rhs.fractalCLFragmentFileHist &&
-		lhs.fractalCLFragmentFileUi == rhs.fractalCLFragmentFileUi &&
-		lhs.outsideColoringCLFragmentFile == rhs.outsideColoringCLFragmentFile &&
-		lhs.outsideColoringCLFragmentFileHist == rhs.outsideColoringCLFragmentFileHist &&
-		lhs.outsideColoringCLFragmentFileUi == rhs.outsideColoringCLFragmentFileUi &&
-		lhs.insideColoringCLFragmentFile == rhs.insideColoringCLFragmentFile &&
-		lhs.insideColoringCLFragmentFileHist == rhs.insideColoringCLFragmentFileHist &&
-		lhs.insideColoringCLFragmentFileUi == rhs.insideColoringCLFragmentFileUi &&
-		// lhs.fullCLcode == rhs.fullCLcode &&
-		lhs.maxIter == rhs.maxIter &&
-		lhs.bailout == rhs.bailout &&
-		lhs.useDouble == rhs.useDouble &&
-		lhs.gradient == rhs.gradient &&
-		lhs.mode == rhs.mode &&
-		// lhs.flameRenderSettings == rhs.flameRenderSettings &&
-		lhs.flamePointSelection == rhs.flamePointSelection &&
-		lhs.flameWarmup == rhs.flameWarmup &&
-		lhs.vomit == rhs.vomit);
-}
-
-inline const bool operator!=(const clFractal& lhs, const clFractal& rhs)
-{
-	return !(lhs == rhs);
-}
 

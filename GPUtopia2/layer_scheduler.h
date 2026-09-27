@@ -15,9 +15,8 @@ namespace scheduler
 	// layer is destroyed.
 	void releaseLayer(AppState& app, FractalLayer& L);
 
-	// Rebuild the active layer's fractal kernel if it was flagged, and show the
-	// modal that blocks the UI while a kernel compiles.
-	void compileActiveIfNeeded(AppState& app);
+	// Show the modal that blocks the UI while the active layer's kernel compiles.
+	void showCompileModal(AppState& app);
 
 	// Apply finished GPU work to the layers, then give every visible layer
 	// that is idle its next job. Each layer has at most one render or tonemap

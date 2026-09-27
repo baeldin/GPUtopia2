@@ -4,8 +4,8 @@
 // coloring). They share their layout via helpers in settingsPanels.cpp and
 // differ only in which fragment file and parameter set they edit.
 
-class clFractal;
+struct FractalLayer;
 
-void formulaSettingsWindow(clFractal& cf);
-void insideSettingsWindow(clFractal& cf);
-void outsideSettingsWindow(clFractal& cf);
+void formulaSettingsWindow(FractalLayer& L);
+void insideSettingsWindow(FractalLayer& L);
+void outsideSettingsWindow(FractalLayer& L);

@@ -31,14 +31,13 @@ namespace
 	void drawPanels(AppState& app, ImFont* font_mono)
 	{
 		FractalLayer& L = app.active();
-		clFractal& cf = L.cf;
-		formulaSettingsWindow(cf);
-		outsideSettingsWindow(cf);
-		insideSettingsWindow(cf);
-		imageSettingsWindow(cf);
-		flameRenderSettingsWindow(cf);
+		formulaSettingsWindow(L);
+		outsideSettingsWindow(L);
+		insideSettingsWindow(L);
+		imageSettingsWindow(L);
+		flameRenderSettingsWindow(L);
 		infoWindow(L, app.nav, font_mono);
-		gradientWindow(cf);
+		gradientWindow(L);
 		layers::drawLayerWindow(app);
 	}
 }
@@ -51,8 +50,7 @@ namespace mainView
 
 		layers::beginFrame(app);
 		layers::syncViewportSize(app);
-		layers::syncImageSize(app);
-		scheduler::compileActiveIfNeeded(app);
+		scheduler::showCompileModal(app);
 		drawErrorLog(app, font_mono);
 		menu::drawMainMenuBar(app);
 		input::handleShortcuts(app);
