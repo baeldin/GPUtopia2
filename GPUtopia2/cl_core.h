@@ -81,6 +81,9 @@ struct clLayerState {
     cl::Buffer imgIntRGBABuffer;
     cl::Buffer imgFloatBuffer;
     int currentRenderSize = 0;
+    // Pixels per fractal kernel launch, adapted by the GPU worker so that one
+    // launch takes about GpuWorker's target time (0: not measured yet).
+    int launchPixels = 0;
 };
 
 class clCore
@@ -91,6 +94,9 @@ public:
     cl::Device device;
     cl::Context context;
     cl::CommandQueue queue;
+    // A second queue for fractal kernel bands: alternating the bands between
+    // two queues lets one band start while the previous one is finishing.
+    cl::CommandQueue secondQueue;
     cl_int queueError = CL_SUCCESS;
 
     clCore()
@@ -100,6 +106,7 @@ public:
     }
     void setContext();
     void setQueue();
+    cl::CommandQueue makeQueue();
     // fractal kernel
     cl_int compileNewKernel(clKernelContainer& kc, const std::string& fullCLcode,
         const std::string kernelFunctionName);
@@ -220,8 +227,11 @@ public:
     void setImgKernelArguments(clLayerState& ls, const clFractal& cf, const flameRenderSettings& frs, uint32_t samples);
     void setDefaultFractalArguments(clLayerState& ls, const clFractal& cf);
 
-    // Run kernels; runFractalKernel returns the execution time in seconds
-    float runFractalKernel(clLayerState& ls) const;
+    // Enqueue the fractal kernel for pixels [firstPixel, firstPixel + pixelCount)
+    // on queue 0 (queue) or 1 (secondQueue); `done` signals its completion.
+    void enqueueFractalBand(clLayerState& ls, int firstPixel, int pixelCount, int queueIndex, cl::Event& done) const;
+    // Wait until both queues are idle.
+    void finishQueues() const;
     void runImgKernel(clLayerState& ls, bool vomit) const;
 
     // Read image data from buffer

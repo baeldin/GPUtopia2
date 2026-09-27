@@ -1,8 +1,38 @@
 #include "gpu_worker.h"
 
 #include <algorithm>
+#include <chrono>
 
 #include "log.h"
+
+namespace
+{
+	using clock = std::chrono::steady_clock;
+
+	// A whole-image kernel launch can run for seconds, and a render can only
+	// be cancelled between launches. Each sample is therefore computed in
+	// bands of pixels, sized so that one band takes about this long.
+	//
+	// Bands alternate between two queues with at most two in flight: the end
+	// of every launch leaves most of the GPU idle while its last work-groups
+	// finish, and the second queue fills that gap. With one queue, 30 ms bands
+	// cost about a quarter of the throughput; with two, none (measured at 4K).
+	constexpr double targetBandSeconds = 0.03;
+	// Bounds for the band, in pixels: enough work-items to keep the GPU busy,
+	// and a multiple of the work-group size.
+	constexpr int minBandPixels = 32 * WG_SIZE;
+	constexpr int firstBandPixels = 128 * WG_SIZE;
+
+	// The next band size: scaled towards the target time, by at most a factor
+	// of two per band so that a single slow or fast band cannot swing it.
+	int adaptBandPixels(const int current, const int measuredPixels, const double seconds, const int imagePixels)
+	{
+		const double wanted = measuredPixels * targetBandSeconds / std::max(seconds, 1e-5);
+		const double next = std::clamp(wanted, current * 0.5, current * 2.0);
+		const int maxPixels = (imagePixels + WG_SIZE - 1) / WG_SIZE * WG_SIZE;
+		return std::clamp(static_cast<int>(next) / WG_SIZE * WG_SIZE, minBandPixels, std::max(minBandPixels, maxPixels));
+	}
+}
 
 GpuWorker::GpuWorker()
 	: thread([this](std::stop_token stop) { run(stop); })
@@ -94,7 +124,11 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 		{
 			core.setDefaultFractalArguments(ls, cf);
 			core.setFractalParameterArgs(ls, cf);
+			// the cost per pixel may have changed completely: measure again
+			ls.launchPixels = firstBandPixels;
 		}
+		if (ls.launchPixels <= 0) ls.launchPixels = firstBandPixels;
+		const int imagePixels = ls.currentRenderSize;
 		const uint32_t target = cf.image.target_sample_count;
 		uint32_t current = job.sampleStart;
 		while (current < job.sampleEnd)
@@ -106,7 +140,36 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 				static_cast<cl_int>(target)
 			};
 			core.setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::SAMPLING_INFO), sampling_info, "sampling_info", cf.verbosity);
-			result.timings.push_back(core.runFractalKernel(ls));
+			const auto sampleStart = clock::now();
+			auto lastDone = sampleStart;
+			cl::Event pending[2];
+			int pendingPixels[2] = { 0, 0 };
+			int band = 0;
+			for (int first = 0; first < imagePixels; band++)
+			{
+				if (cancelled()) { result.cancelled = true; break; }
+				// Before reusing a queue, wait for the band it still runs. In
+				// steady state the time between two such waits is how long one
+				// band takes, which sets the size of the next.
+				const int slot = band % 2;
+				if (pending[slot]())
+				{
+					pending[slot].wait();
+					const auto now = clock::now();
+					const double seconds = std::chrono::duration<double>(now - lastDone).count();
+					lastDone = now;
+					if (band >= 3) // the first bands still overlap with the start-up
+						ls.launchPixels = adaptBandPixels(ls.launchPixels, pendingPixels[slot], seconds, imagePixels);
+				}
+				const int count = std::min(ls.launchPixels, imagePixels - first);
+				core.enqueueFractalBand(ls, first, count, slot, pending[slot]);
+				pendingPixels[slot] = count;
+				first += count;
+			}
+			// both queues idle before the arguments change or the buffers are read
+			core.finishQueues();
+			if (result.cancelled) break;
+			result.timings.push_back(std::chrono::duration<float>(clock::now() - sampleStart).count());
 			current = sampling_info.y;
 		}
 		result.samplesDone = current;
