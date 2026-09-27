@@ -73,16 +73,6 @@ namespace layers
 		}
 	}
 
-	void syncViewportSize(AppState& app)
-	{
-		if (app.mainViewportSize.x != ImGui::GetContentRegionAvail().x ||
-			app.mainViewportSize.y != ImGui::GetContentRegionAvail().y)
-		{
-			app.mainViewportSize = ImGui::GetContentRegionAvail();
-			app.mainViewportSize.y < 1 ? app.mainViewportSize.y = 1 : app.mainViewportSize.y;
-		}
-	}
-
 	void propagateNavigation(AppState& app, const FractalLayer& source, unsigned fields)
 	{
 		const clFractalImage& src = source.cf.image;
