@@ -43,3 +43,12 @@ void saveFileDialog(std::string& fileName,
         success = true;
     }
 }
+
+void showErrorMessage(const std::string& title, const std::string& message)
+{
+    // tinyfiledialogs rejects quotes in the text it hands to the system dialog
+    std::string text = message;
+    for (char& c : text)
+        if (c == '\'' || c == '"') c = '`';
+    tinyfd_messageBox(title.c_str(), text.c_str(), "ok", "error", 1);
+}

@@ -340,7 +340,7 @@ void infoWindow(FractalLayer& L, fractalNavigationParameters& nav, ImFont* font_
 		for (double t : cf.timings)
 		{
 			const std::string num = std::to_string(t);
-			ImGui::Text(num.c_str());
+			ImGui::TextUnformatted(num.c_str());
 		}
 		ImGui::TreePop();
 	}

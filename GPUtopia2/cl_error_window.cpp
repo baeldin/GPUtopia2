@@ -91,7 +91,7 @@ void showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
 		ImGui::TextColored(colorErr, "imgBuild.errors.programError = %d", imgBuild.errors.programError);
 	for (std::string line; std::getline(issImgKernelBuildLog, line); )
 	{
-		ImGui::Text(line.c_str());
+		ImGui::TextUnformatted(line.c_str());
 	}
 	fragmentStatus("Fractal fragment file parsing:", cf.status.fractalFragmentStatus,
 		cf.status.fractalFragmentMessage, colorOk, colorErr);
@@ -118,7 +118,7 @@ void showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
 		ImGui::TextColored(colorOk, "Fractal Kernel Build sucessful.");
 	for (std::string line; std::getline(issFractalKernelBuildLog, line); )
 	{
-		ImGui::Text(line.c_str());
+		ImGui::TextUnformatted(line.c_str());
 	}
 	ImGui::PopFont();
 	ImGui::End();

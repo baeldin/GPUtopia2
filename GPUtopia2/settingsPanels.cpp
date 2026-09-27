@@ -31,7 +31,7 @@ namespace
 				L.markChanged(Change::Fragments);
 			}
 		}
-		ImGui::Text(fragmentName.c_str());
+		ImGui::TextUnformatted(fragmentName.c_str());
 		if (ImGui::Button("Reload CL Fragments"))
 			L.markChanged(Change::Code);
 	}

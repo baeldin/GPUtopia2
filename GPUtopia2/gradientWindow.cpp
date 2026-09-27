@@ -2,6 +2,7 @@
 #include "fractal_layer.h"
 #include "compositor.h" // makeTexture
 #include "test_gradients.h" // built-in gradients offered in the preset combo
+#include "selectFile.h"
 
 void gradientWindow(FractalLayer& L)
 {
@@ -47,11 +48,12 @@ void gradientWindow(FractalLayer& L)
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false) && ImGui::IsWindowFocused())
     {
         // paste gradient
-        std::string jsonStr = ReadStringFromClipboard();
-        std::cout << jsonStr << "\n";
-        json back_json = json::parse(jsonStr);
-        auto grad = back_json.get<gradientContainer>();
-        workGradient = Gradient(grad);
+        try {
+            workGradient = Gradient(json::parse(ReadStringFromClipboard()).get<gradientContainer>());
+        }
+        catch (const json::exception& e) {
+            showErrorMessage("Paste gradient", std::string("The clipboard does not hold a gradient:\n") + e.what());
+        }
     }
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false) && ImGui::IsWindowFocused())
     {
