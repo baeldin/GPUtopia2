@@ -55,6 +55,13 @@ __kernel void imgProcessing(
     {
 
         float4 tmpColor = inv256 * convert_float4(inColorsRGBA[i]);
+        // A pixel no orbit point landed on: nothing to show. The log-density
+        // scale below would divide 0 by 0 and make it NaN.
+        if (tmpColor.w <= 0.f)
+        {
+            outColors[i] = (float4)(0.f, 0.f, 0.f, 0.f);
+            return;
+        }
         float ls = log10(1.f + brightness * tmpColor.w / (float)inColorsMaxValues) / (float)tmpColor.w;
         tmpColor = ls * tmpColor;
         tmpColor = pow(tmpColor, inv_gamma);
