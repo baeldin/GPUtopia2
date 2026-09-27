@@ -174,6 +174,11 @@ if(GPUTOPIA2_BUILD_TESTS)
         COMMAND fragment_golden_test ${FRAGMENT_GOLDEN_DIR}
             --actual-dir ${CMAKE_CURRENT_BINARY_DIR}/golden-actual
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2)
+    # GPU compositor against a CPU reference; needs an OpenGL context
+    add_executable(compositor_test tests/compositor_test.cpp)
+    target_link_libraries(compositor_test PRIVATE GPUtopia2Core)
+    add_test(NAME compositor COMMAND compositor_test WORKING_DIRECTORY )
+    set_tests_properties(compositor PROPERTIES SKIP_RETURN_CODE 77)
     add_custom_target(update-fragment-goldens
         COMMAND fragment_golden_test ${FRAGMENT_GOLDEN_DIR} --update
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2

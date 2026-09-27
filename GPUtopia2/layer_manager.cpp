@@ -20,9 +20,6 @@ namespace layers
 			nl->cf.image = app.layers[0]->cf.image;
 			app.layers.push_back(std::move(nl));
 			logErr(LogLevel::Trace) << "[LAYERS] Created default layer 1\n";
-			const int pixelCount = app.layers[0]->cf.image.size.x * app.layers[0]->cf.image.size.y;
-			app.textureColors.resize(pixelCount);
-			app.navPreviewImage.resize(pixelCount);
 		}
 		// Deferred layer removal (safe: before binding references). Layers below
 		// the selection shift down, so the selection has to shift with them or

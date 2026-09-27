@@ -20,6 +20,7 @@ It installs `gputopia2.desktop` and the icon under `~/.local/share` (or `$XDG_DA
 ## Tests
 
 - `tests/scheduler_test.cpp` drives the layer scheduler, the GPU worker and the change events headlessly (no window) through a series of edits. It needs an OpenCL device and is skipped without one.
+- `tests/compositor_test.cpp` checks the GPU layer compositor against a CPU reference for every blend mode, and the navigation drag previews against their pixel mappings. It needs an OpenGL context and is skipped without one.
 - `tests/fragment_golden_test.cpp` runs the CL fragment parser on every fractal formula and coloring algorithm in `clFragments/` (plus a few variants) and compares the generated kernel source and parameters with `tests/golden/`. The goldens record what the parser does today, known bugs included, so a difference means the output changed, not necessarily that something broke. It needs no GPU and reads the fragments from the source tree.
 
 From the build directory:

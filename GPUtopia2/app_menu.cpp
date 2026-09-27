@@ -1,6 +1,7 @@
 #include "app_menu.h"
 
 #include "clipboard.h"
+#include "compositor.h"
 #include "fileOperations.h"
 #include "history.h"
 #include "selectFile.h"
@@ -23,7 +24,7 @@ namespace menu
 				if (ImGui::MenuItem("Save As", "Ctrl+Shift+S"))
 					saveCLF(cf);
 				if (ImGui::MenuItem("Export Image", "Ctrl+E"))
-					savePNG(app.textureColors, cf.image.size);
+					savePNG(compositor::readViewport(app), cf.image.size);
 				ImGui::EndMenu();
 			}
 			if (ImGui::BeginMenu("Edit"))

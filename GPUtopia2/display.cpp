@@ -64,7 +64,7 @@ namespace mainView
 		scheduler::step(app);
 		compositor::compositeAndUpload(app);
 		input::handleMouse(app);
-		ImGui::Image((void*)(intptr_t)app.textureID, ImVec2(
+		ImGui::Image((void*)(intptr_t)compositor::viewportTexture(app), ImVec2(
 			cf.image.size.x, cf.image.size.y));
 		app.viewportHovered = ImGui::IsItemHovered();
 		ImGui::End();
