@@ -14,7 +14,7 @@ namespace layers
 		Angle = 4u
 	};
 
-	// Create the default layers on the first frame, drop layers flagged for
+	// Create the default layer on the first frame, drop layers flagged for
 	// removal, clamp the active index and run per-layer startup (imgKernel
 	// compilation and the initial CL code generation).
 	void beginFrame(AppState& app);

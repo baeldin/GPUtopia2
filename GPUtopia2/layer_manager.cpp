@@ -12,14 +12,11 @@ namespace layers
 {
 	void beginFrame(AppState& app)
 	{
+		// Start with a single layer. (A second default layer on top of it used
+		// to hide every edit made to the selected one below.)
 		if (app.layers.empty()) {
 			app.layers.push_back(std::make_unique<FractalLayer>());
 			logErr(LogLevel::Trace) << "[LAYERS] Created default layer 0\n";
-			auto nl = std::make_unique<FractalLayer>();
-			nl->name = "Layer 1";
-			nl->cf.image = app.layers[0]->cf.image;
-			app.layers.push_back(std::move(nl));
-			logErr(LogLevel::Trace) << "[LAYERS] Created default layer 1\n";
 		}
 		// Deferred layer removal (safe: before binding references). Layers below
 		// the selection shift down, so the selection has to shift with them or
