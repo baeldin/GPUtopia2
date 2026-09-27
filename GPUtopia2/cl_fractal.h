@@ -3,7 +3,6 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
-#include <mutex>
 
 #include "json.hpp"
 using json = nlohmann::ordered_json;
@@ -188,11 +187,6 @@ bool applyNavigationDelta(clFractalImage& dst, const clFractalImage& from,
 
 struct clFractalStatus
 {
-	bool kernelRunning = false;
-	bool imgKernelRunning = false;
-	bool runKernel = false;
-	bool runImgKernel = false;
-	bool updateImage = false;
 	bool done = false;
 	bool filesOK = false;
 	int fractalFragmentStatus = 0;
@@ -201,8 +195,6 @@ struct clFractalStatus
 };
 
 class clFractal;
-
-inline std::mutex timingMutex;
 
 struct flameRenderSettings
 {
@@ -270,10 +262,7 @@ public:
 	std::string insideColoringCLFragmentFileUi = "clFragments/coloringAlgorithms/gaussian_integer.cl";
 	std::string insideColoringCLFragmentFileHist = "clFragments/coloringAlgorithms/gaussian_integer.cl";
 	std::string fullCLcode = "";
-	std::vector<int> imgIntRGBAData;
-	std::vector<color> imgData;
 	std::vector<float> timings;
-	bool stop = false;
 	bool useDouble = false;
 	bool vomit = false;
 	int mode = 0;
@@ -290,9 +279,6 @@ public:
 	clFractal() {}
 	clFractal(const clFractalContainer& cfc);
 	bool makeCLCode(const bool sameFiles = NEW_FILES);
-	bool running() {
-		return this->status.kernelRunning or this->status.imgKernelRunning;
-	}
 	bool newFractalCLFragmentQueued() const
 	{
 		return (
@@ -391,7 +377,7 @@ public:
 		else
 			return false;
 	}
-	bool parseError()
+	bool parseError() const
 	{
 		return (this->status.fractalFragmentStatus + this->status.insideColoringFragmentStatus + this->status.outsideColoringFragmentStatus > 0);
 	}

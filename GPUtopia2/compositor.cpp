@@ -89,28 +89,20 @@ namespace
 
 namespace compositor
 {
-	void readbackCompositeAndUpload(AppState& app)
+	void storeLayerImage(FractalLayer& layer, std::vector<color>&& image)
 	{
-		// Per-layer image readback
-		bool anyUpdated = false;
-		for (auto& lp : app.layers) {
-			FractalLayer& li = *lp;
-			if (li.cf.status.updateImage and !li.cf.running())
-			{
-				logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": readback image, size=" << li.cf.image.size.x << "x" << li.cf.image.size.y << "\n";
-				const int pixels = li.cf.image.size.x * li.cf.image.size.y;
-				li.layerImage.resize(pixels);
-				app.core.getImg(li.kernelState, li.layerImage, li.cf);
-				// Decode once here rather than once per re-blend: the composite
-				// also runs when only an opacity slider moved.
-				li.layerImageLinear.resize(pixels);
-				for (int p = 0; p < pixels; p++)
-					li.layerImageLinear[p] = toLinear(li.layerImage[p]);
-				logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": readback done\n";
-				anyUpdated = true;
-			}
-		}
-		if (anyUpdated || app.compositeDirty) {
+		layer.layerImage = std::move(image);
+		// Decode once here rather than once per re-blend: the composite
+		// also runs when only an opacity slider moved.
+		const size_t pixels = layer.layerImage.size();
+		layer.layerImageLinear.resize(pixels);
+		for (size_t p = 0; p < pixels; p++)
+			layer.layerImageLinear[p] = toLinear(layer.layerImage[p]);
+	}
+
+	void compositeAndUpload(AppState& app)
+	{
+		if (app.compositeDirty) {
 			int pixelCount = app.layers[0]->cf.image.size.x * app.layers[0]->cf.image.size.y;
 			app.textureColors.resize(pixelCount);
 			for (auto& p : app.textureColors) p = color(0.f, 0.f, 0.f, 0.f);

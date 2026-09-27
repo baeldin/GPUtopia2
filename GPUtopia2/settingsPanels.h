@@ -5,9 +5,7 @@
 // differ only in which fragment file and parameter set they edit.
 
 class clFractal;
-class clCore;
-struct clLayerState;
 
-void formulaSettingsWindow(clFractal& cf, clCore& cc, clLayerState& ls);
-void insideSettingsWindow(clFractal& cf, clCore& cc, clLayerState& ls);
-void outsideSettingsWindow(clFractal& cf, clCore& cc, clLayerState& ls);
+void formulaSettingsWindow(clFractal& cf);
+void insideSettingsWindow(clFractal& cf);
+void outsideSettingsWindow(clFractal& cf);

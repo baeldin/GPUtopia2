@@ -1,26 +1,160 @@
 #include "layer_scheduler.h"
 
+#include <algorithm>
 #include <iostream>
 
+#include "compositor.h"
 #include "log.h"
 
 namespace scheduler
 {
+	void requestCompile(AppState& app, FractalLayer& L)
+	{
+		L.restartRender();
+		L.compileSeq++;
+		L.compilesInFlight++;
+		L.jobsInFlight++;
+		L.fractalKernelReady = false;
+		L.fractalBuild = {};
+		GpuJob job;
+		job.kind = GpuJob::Kind::CompileFractal;
+		job.layer = L.id;
+		job.compileSeq = L.compileSeq;
+		job.code = L.cf.fullCLcode;
+		logErr(LogLevel::Trace) << "[LAYERS] " << L.name << ": compiling fractal kernel\n";
+		app.gpu.submit(std::move(job));
+	}
+
+	void requestImgCompile(AppState& app, FractalLayer& L)
+	{
+		L.imgKernelRequested = true;
+		L.imgKernelReady = false;
+		L.imgBuild = {};
+		L.jobsInFlight++;
+		GpuJob job;
+		job.kind = GpuJob::Kind::CompileImg;
+		job.layer = L.id;
+		logErr(LogLevel::Trace) << "[LAYERS] " << L.name << ": compiling imgKernel\n";
+		app.gpu.submit(std::move(job));
+	}
+
+	void releaseLayer(AppState& app, FractalLayer& L)
+	{
+		L.generation->fetch_add(1, std::memory_order_relaxed);
+		GpuJob job;
+		job.kind = GpuJob::Kind::Release;
+		job.layer = L.id;
+		app.gpu.submit(std::move(job));
+	}
+
+	namespace
+	{
+		void submitRender(AppState& app, FractalLayer& L)
+		{
+			clFractalImage& img = L.cf.image;
+			// A new generation renders what cf holds right now; later jobs of
+			// the same generation keep accumulating into the same buffers.
+			if (img.current_sample_count == 0 || !L.renderSnapshot)
+				L.renderSnapshot = std::make_shared<const clFractal>(L.cf);
+			GpuJob job;
+			job.kind = GpuJob::Kind::Render;
+			job.layer = L.id;
+			job.token = L.generation;
+			job.generation = L.generation->load(std::memory_order_relaxed);
+			job.fractal = L.renderSnapshot;
+			job.sampleStart = img.current_sample_count;
+			job.sampleEnd = std::min(img.next_update_sample_count, img.target_sample_count);
+			job.samplesPerRun = L.cf.samples_per_kernel_run;
+			job.frs = L.cf.frs;
+			L.tonemapPending = false; // the render tonemaps with the current settings
+			L.jobsInFlight++;
+			logErr(LogLevel::Trace) << "[LAYERS] " << L.name << ": render samples "
+				<< job.sampleStart << " to " << job.sampleEnd << "\n";
+			app.gpu.submit(std::move(job));
+		}
+
+		void submitTonemap(AppState& app, FractalLayer& L)
+		{
+			GpuJob job;
+			job.kind = GpuJob::Kind::Tonemap;
+			job.layer = L.id;
+			job.token = L.generation;
+			job.generation = L.generation->load(std::memory_order_relaxed);
+			job.fractal = L.renderSnapshot;
+			job.sampleStart = L.cf.image.current_sample_count;
+			job.frs = L.cf.frs;
+			L.tonemapPending = false;
+			L.jobsInFlight++;
+			logErr(LogLevel::Trace) << "[LAYERS] " << L.name << ": tonemap\n";
+			app.gpu.submit(std::move(job));
+		}
+
+		FractalLayer* findLayer(AppState& app, const uint64_t id)
+		{
+			for (auto& lp : app.layers)
+				if (lp->id == id) return lp.get();
+			return nullptr;
+		}
+
+		void applyResult(AppState& app, GpuResult& r)
+		{
+			FractalLayer* lp = findLayer(app, r.layer);
+			if (!lp) return; // the layer was removed meanwhile
+			FractalLayer& L = *lp;
+			L.jobsInFlight--;
+			switch (r.kind)
+			{
+			case GpuJob::Kind::CompileImg:
+				L.imgBuild = std::move(r.build);
+				L.imgKernelReady = L.imgBuild.ok();
+				break;
+			case GpuJob::Kind::CompileFractal:
+				L.compilesInFlight--;
+				if (r.compileSeq != L.compileSeq) break; // superseded by a later build
+				L.fractalBuild = std::move(r.build);
+				L.fractalKernelReady = L.fractalBuild.ok();
+				logErr(LogLevel::Trace) << "[LAYERS] " << L.name << ": fractal kernel "
+					<< (L.fractalKernelReady ? "compiled" : "failed to compile") << "\n";
+				break;
+			case GpuJob::Kind::Render:
+			case GpuJob::Kind::Tonemap:
+			{
+				if (r.cancelled || r.generation != L.generation->load(std::memory_order_relaxed))
+					break; // rendered a state the layer has since left
+				if (r.kind == GpuJob::Kind::Render)
+				{
+					clFractalImage& img = L.cf.image;
+					L.cf.timings.insert(L.cf.timings.end(), r.timings.begin(), r.timings.end());
+					img.current_sample_count = r.samplesDone;
+					while (img.next_update_sample_count <= img.current_sample_count)
+						img.next_update_sample_count *= 2;
+					if (img.next_update_sample_count > img.target_sample_count)
+						img.next_update_sample_count = img.target_sample_count;
+					L.cf.status.done = img.current_sample_count >= img.target_sample_count;
+				}
+				logErr(LogLevel::Trace) << "[LAYERS] " << L.name << ": image ready, samples="
+					<< r.samplesDone << "\n";
+				compositor::storeLayerImage(L, std::move(r.image));
+				app.compositeDirty = true;
+				break;
+			}
+			case GpuJob::Kind::Release:
+				break;
+			}
+		}
+	}
+
 	void compileActiveIfNeeded(AppState& app)
 	{
 		FractalLayer& L = app.active();
 		clFractal& cf = L.cf;
-		clLayerState& ls = L.kernelState;
 		// check if a kernel rebuild is needed (active layer)
-		if (cf.buildKernel and ls.fractalKernel.errors.sum() == 0)
+		if (cf.buildKernel)
 		{
-			L.compilingFractalKernel = true;
-			L.compileThread = std::jthread(&compileFractalKernelAsync, std::ref(app.core),
-				std::ref(ls), std::ref(cf.fullCLcode), std::ref(L.compilingFractalKernel),
-				std::ref(cf.status.runKernel));
+			requestCompile(app, L);
 			cf.buildKernel = false;
 		}
-		if (L.compilingFractalKernel)
+		if (L.compiling())
 		{
 			ImGui::OpenPopup("Compiling");
 		}
@@ -29,7 +163,7 @@ namespace scheduler
 		{
 			ImGui::Text("Compiling kernel... please wait.");
 			ImGui::Text("This operation may take a few seconds.");
-			if (!L.compilingFractalKernel)
+			if (!L.compiling())
 			{
 				logOut(LogLevel::Trace) << "Demanding kernel run\n";
 				ImGui::CloseCurrentPopup();
@@ -40,69 +174,29 @@ namespace scheduler
 
 	void step(AppState& app)
 	{
-		FractalLayer& L = app.active();
-		// Per-layer kernel execution loop (serialized: only one layer at a time)
-		bool anyLayerBusy = false;
-		for (auto& lp : app.layers) {
-			if (lp->cf.running() || lp->compilingFractalKernel) {
-				anyLayerBusy = true;
-				break;
-			}
-		}
+		for (GpuResult& r : app.gpu.takeResults())
+			applyResult(app, r);
+
 		for (auto& lp : app.layers) {
 			FractalLayer& li = *lp;
-			if (!li.visible) continue;
 			// Inserted this frame by addLayer/duplicateLayer: no CL code and no
 			// kernels yet, layers::beginFrame() builds them on the next frame.
 			if (li.needsStartup) continue;
-			// kernel rebuild for non-active layers
-			if (&li != &L && li.cf.buildKernel && li.kernelState.fractalKernel.errors.sum() == 0 && !anyLayerBusy) {
-				logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": compiling fractal kernel (non-active)\n";
-				li.compilingFractalKernel = true;
-				li.compileThread = std::jthread(&compileFractalKernelAsync, std::ref(app.core),
-					std::ref(li.kernelState), std::ref(li.cf.fullCLcode), std::ref(li.compilingFractalKernel),
-					std::ref(li.cf.status.runKernel));
+			// Kernel rebuilds requested this frame (menus, panels, undo) go
+			// out before any render, which would otherwise use the old kernel
+			// with arguments made for the new code.
+			if (li.cf.buildKernel) {
+				requestCompile(app, li);
 				li.cf.buildKernel = false;
-				anyLayerBusy = true;
 			}
-			if (li.cf.status.runKernel and !li.cf.running() and li.cf.image.current_sample_count < li.cf.image.target_sample_count and !anyLayerBusy) {
-				logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": launching fractal kernel, samples=" << li.cf.image.current_sample_count << "\n";
-				if (li.cf.image.current_sample_count == 0)
-				{
-					li.cf.image.resetStatus();
-					logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": setDefaultFractalArguments\n";
-					app.core.setDefaultFractalArguments(li.kernelState, li.cf);
-					logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": setFractalParameterArgs\n";
-					app.core.setFractalParameterArgs(li.kernelState, li.cf);
-				}
-				li.cf.status.runKernel = false;
-				li.cf.status.kernelRunning = true;
-				li.runThread = std::jthread(&runFractalKernelAsync, std::ref(li.cf), std::ref(app.core), std::ref(li.kernelState));
-				anyLayerBusy = true;
-			}
-			if (li.cf.status.runImgKernel and !li.cf.running() and !anyLayerBusy and li.kernelState.currentRenderSize > 0) {
-				logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": launching img kernel\n";
-				li.cf.status.imgKernelRunning = true;
-				li.runThread = std::jthread(&runImgKernelAsync, std::ref(li.cf), std::ref(app.core), std::ref(li.kernelState));
-				li.cf.status.runImgKernel = false;
-				anyLayerBusy = true;
-			}
-			// check current image quality (only if fractal kernel has run at least once)
-			if (!li.cf.running() and !li.cf.status.done and li.kernelState.fractalKernel.errors.sum() == 0 and !li.compilingFractalKernel and li.cf.image.current_sample_count > 0)
-			{
-				if (li.cf.image.current_sample_count >= li.cf.image.next_update_sample_count)
-				{
-					while (li.cf.image.next_update_sample_count <= li.cf.image.current_sample_count)
-						li.cf.image.next_update_sample_count *= 2;
-					if (li.cf.image.next_update_sample_count > li.cf.image.target_sample_count)
-						li.cf.image.next_update_sample_count = li.cf.image.target_sample_count;
-					li.cf.status.runImgKernel = true;
-				}
-				else
-				{
-					li.cf.status.runKernel = true;
-				}
-			}
+			if (!li.visible) continue;
+			if (li.jobsInFlight > 0 || !li.fractalKernelReady || !li.imgKernelReady || li.hasError())
+				continue;
+			const clFractalImage& img = li.cf.image;
+			if (img.current_sample_count < img.target_sample_count)
+				submitRender(app, li);
+			else if (li.tonemapPending && img.current_sample_count > 0)
+				submitTonemap(app, li);
 		}
 	}
 }

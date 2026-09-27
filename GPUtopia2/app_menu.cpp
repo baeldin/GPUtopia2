@@ -10,18 +10,15 @@ namespace menu
 	{
 		FractalLayer& L = app.active();
 		clFractal& cf = L.cf;
-		clFractal& cf_old = L.cf_old;
-		clLayerState& ls = L.kernelState;
-		clCore& core = app.core;
 
 		if (ImGui::BeginMainMenuBar())
 		{
 			if (ImGui::BeginMenu("File"))
 			{
 				if (ImGui::MenuItem("New", "Ctrl+N"))
-					newCLF(cf, core, ls);
+					newCLF(cf);
 				if (ImGui::MenuItem("Open", "Ctrl+O"))
-					openCLF(cf, core, ls);
+					openCLF(cf);
 				if (ImGui::MenuItem("Save As", "Ctrl+Shift+S"))
 					saveCLF(cf);
 				if (ImGui::MenuItem("Export Image", "Ctrl+E"))
@@ -34,7 +31,7 @@ namespace menu
 				{
 					if (L.historyIndex > 0)
 					{
-						undo(cf, cf_old, core, ls, L.history, &L.historyIndex);
+						undo(L);
 						L.redone = false;
 						L.undone = true;
 					}
@@ -43,7 +40,7 @@ namespace menu
 				{
 					if (L.historyIndex < L.history.size() - 1)
 					{
-						redo(cf, cf_old, core, ls, L.history, &L.historyIndex);
+						redo(L);
 						L.undone = false;
 						L.redone = true;
 					}

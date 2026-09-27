@@ -6,7 +6,6 @@
 
 #include "imgui.h"
 
-#include "cl_core.h"
 #include "cl_fractal.h"
 #include "selectFile.h"
 
@@ -17,7 +16,7 @@ namespace
 	// The caller continues drawing into the window and closes it with End().
 	void beginFragmentPanel(const char* windowTitle, const char* loadButtonLabel,
 		const std::string& activeFile, std::string& uiFile,
-		clFractal& cf, clCore& cc, clLayerState& ls)
+		clFractal& cf)
 	{
 		ImGui::Begin(windowTitle);
 		std::string fragmentName = std::filesystem::path(activeFile).stem().string();
@@ -36,7 +35,6 @@ namespace
 		{
 			cf.makeCLCode(SAME_FILES);
 			cf.buildKernel = true;
-			cc.resetCore(ls);
 		}
 	}
 
@@ -69,10 +67,10 @@ namespace
 	}
 }
 
-void formulaSettingsWindow(clFractal& cf, clCore& cc, clLayerState& ls)
+void formulaSettingsWindow(clFractal& cf)
 {
 	beginFragmentPanel("Formulas", "Load Formula",
-		cf.fractalCLFragmentFile, cf.fractalCLFragmentFileUi, cf, cc, ls);
+		cf.fractalCLFragmentFile, cf.fractalCLFragmentFileUi, cf);
 	ImGui::SameLine();
 	if (ImGui::Button("Load AA diag"))
 	{
@@ -88,7 +86,6 @@ void formulaSettingsWindow(clFractal& cf, clCore& cc, clLayerState& ls)
 		cf.useDouble = useDouble;
 		cf.makeCLCode(SAME_FILES);
 		cf.buildKernel = true;
-		cc.resetCore(ls);
 	}
 	ImGui::DragFloat("Bailout", &cf.bailout, 4., 20000.);
 	ImGui::Text("Formula Parameters:");
@@ -97,20 +94,20 @@ void formulaSettingsWindow(clFractal& cf, clCore& cc, clLayerState& ls)
 	ImGui::End();
 }
 
-void insideSettingsWindow(clFractal& cf, clCore& cc, clLayerState& ls)
+void insideSettingsWindow(clFractal& cf)
 {
 	beginFragmentPanel("Inside", "Load Coloring Algorithm",
-		cf.insideColoringCLFragmentFile, cf.insideColoringCLFragmentFileUi, cf, cc, ls);
+		cf.insideColoringCLFragmentFile, cf.insideColoringCLFragmentFileUi, cf);
 	ImGui::SameLine();
 	ImGui::Text("Parameters");
 	drawParameterWidgets(cf.params.insideColoringParameterMaps);
 	ImGui::End();
 }
 
-void outsideSettingsWindow(clFractal& cf, clCore& cc, clLayerState& ls)
+void outsideSettingsWindow(clFractal& cf)
 {
 	beginFragmentPanel("Outside", "Load Coloring Algorithm",
-		cf.outsideColoringCLFragmentFile, cf.outsideColoringCLFragmentFileUi, cf, cc, ls);
+		cf.outsideColoringCLFragmentFile, cf.outsideColoringCLFragmentFileUi, cf);
 	ImGui::SameLine();
 	ImGui::Text("Parameters");
 	drawParameterWidgets(cf.params.outsideColoringParameterMaps);

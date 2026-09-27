@@ -34,6 +34,7 @@ set(SOURCES
     GPUtopia2/settingsPanels.cpp
     GPUtopia2/fractal_navigation.cpp
     GPUtopia2/gradient.cpp
+    GPUtopia2/gpu_worker.cpp
     GPUtopia2/gradientWindow.cpp
     GPUtopia2/history.cpp
     GPUtopia2/imageSettings.cpp

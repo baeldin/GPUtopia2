@@ -68,8 +68,9 @@ std::vector<float> CreateBinnedHistogram(const std::vector<float> timings, int n
 	return bins;
 }
 
-void infoWindow(clFractal& cf, fractalNavigationParameters& nav, ImFont* font_mono)
+void infoWindow(FractalLayer& L, fractalNavigationParameters& nav, ImFont* font_mono)
 {
+	clFractal& cf = L.cf;
 	//static ImGuiIO& io = ImGui::GetIO();
 	ImGui::Begin("Info");
 	// 1. Progress bar (execution progress)
@@ -91,7 +92,6 @@ void infoWindow(clFractal& cf, fractalNavigationParameters& nav, ImFont* font_mo
 			// Compute min and max for a proper scale.
 			float min_time, max_time;
 			{
-				std::lock_guard guard(timingMutex);
 				min_time = *std::min_element(cf.timings.begin(), cf.timings.end());
 				max_time = *std::max_element(cf.timings.begin(), cf.timings.end());
 			}
@@ -115,7 +115,6 @@ void infoWindow(clFractal& cf, fractalNavigationParameters& nav, ImFont* font_mo
 			float dataMin = 0.0f, dataMax = 0.0f;
 			std::vector<float> histogramBins;
 			{
-				std::lock_guard guard(timingMutex);
 				histogramBins = CreateBinnedHistogram(cf.timings, numBins, dataMin, dataMax);
 			}
 
@@ -129,7 +128,6 @@ void infoWindow(clFractal& cf, fractalNavigationParameters& nav, ImFont* font_mo
 			}
 			float average = 0.0f, median = 0.0f, stddev = 0.0f;
 			{
-				std::lock_guard guard(timingMutex);
 				ComputeStatistics(cf.timings, average, median, stddev);
 			}
 			ImGui::Text("Average: %.6f s", average);
@@ -152,7 +150,6 @@ void infoWindow(clFractal& cf, fractalNavigationParameters& nav, ImFont* font_mo
 			{
 				float average = 0.0f, median = 0.0f, stddev = 0.0f;
 				{
-					std::lock_guard guard(timingMutex);
 					ComputeStatistics(cf.timings, average, median, stddev);
 				}
 				std::string fileName;
@@ -236,12 +233,11 @@ void infoWindow(clFractal& cf, fractalNavigationParameters& nav, ImFont* font_mo
 		ImGui::BulletText(
 			"Fractal Status:\n"
 			"- Render kernel build requested = %d \n"
-			"- Render kernel run requested = %d\n"
-			"- Render kernel running = %d\n"
-			"- Image kernel run requested = %d\n"
-			"- Image kernel running = %d\n"
-			"- Update Image = %d\n"
-			"- Running = %d\n"
+			"- Kernel builds in flight = %d\n"
+			"- GPU jobs in flight = %d\n"
+			"- Fractal kernel ready = %d\n"
+			"- Image kernel ready = %d\n"
+			"- Tonemap pending = %d\n"
 			"- Done = %d\n\n"
 			"Image Status:\n"
 			"- Image targetQuality= %d\n"
@@ -250,12 +246,11 @@ void infoWindow(clFractal& cf, fractalNavigationParameters& nav, ImFont* font_mo
 			"- Image next_update_sample_count = %d\n"
 			"- Image target_sample_count = %d",
 			cf.buildKernel,
-			cf.status.runKernel,
-			cf.status.kernelRunning,
-			cf.status.runImgKernel,
-			cf.status.imgKernelRunning,
-			cf.status.updateImage,
-			cf.running(),
+			L.compilesInFlight,
+			L.jobsInFlight,
+			L.fractalKernelReady,
+			L.imgKernelReady,
+			L.tonemapPending,
 			cf.status.done,
 			cf.image.targetQuality,
 			cf.image.currentQuality,

@@ -6,6 +6,7 @@
 
 #include "history.h"
 #include "layer_manager.h"
+#include "layer_scheduler.h"
 
 namespace layerSync
 {
@@ -14,14 +15,11 @@ namespace layerSync
 		FractalLayer& L = app.active();
 		clFractal& cf = L.cf;
 		clFractal& cf_old = L.cf_old;
-		clLayerState& ls = L.kernelState;
-		clCore& core = app.core;
 
 		// only order rerun of imgKernel if flameRenderSettings change
-		if (cf.frs != cf_old.frs and !cf.running())
+		if (cf.frs != cf_old.frs)
 		{
-			logOut(LogLevel::Trace) << "Here?\n";
-			cf.status.runImgKernel = true;
+			L.tonemapPending = true;
 			if (L.historyIndex < L.history.size() - 1)
 				popHistory(L.history, &L.historyIndex);
 			L.history.push_back(json(cf.toExport()));
@@ -33,12 +31,8 @@ namespace layerSync
 		}
 		//
 		if (cf != cf_old) {
-			cf.stop = true;
-			// Wait until the render and compile threads for this layer are done:
-			// the block below resets buffers and kernel arguments and may start
-			// a new compile. cf.stop makes the render thread finish early, and
-			// cf != cf_old keeps this branch pending until then.
-			if (!cf.running() && !L.compilingFractalKernel)
+			// No need to wait for the layer's GPU work: restartRender() below
+			// cancels it, and the worker only ever sees copies of cf.
 			{
 				if (cf.newCLFragmentQueued())
 				{
@@ -50,11 +44,7 @@ namespace layerSync
 						cf.popInsideColoringCLFragmentQueue();
 					if (cf.makeCLCode(NEW_FILES))
 					{
-						core.resetCore(ls);
-						L.compilingFractalKernel = true;
-						L.compileThread = std::jthread(&compileFractalKernelAsync, std::ref(core),
-							std::ref(ls), std::ref(cf.fullCLcode), std::ref(L.compilingFractalKernel),
-							std::ref(cf.status.runKernel));
+						scheduler::requestCompile(app, L);
 						cf.buildKernel = false;
 					}
 					else
@@ -68,28 +58,11 @@ namespace layerSync
 					(cf.mode >= 1) != (cf_old.mode >= 1))
 				{
 					cf.makeCLCode(SAME_FILES);
-					core.resetCore(ls);
-					L.compilingFractalKernel = true;
-					L.compileThread = std::jthread(&compileFractalKernelAsync, std::ref(core),
-						std::ref(ls), std::ref(cf.fullCLcode), std::ref(L.compilingFractalKernel),
-						std::ref(cf.status.runKernel));
+					scheduler::requestCompile(app, L);
 					cf.buildKernel = false;
 				}
-				// A compile started above is replacing ls.fractalKernel on its own
-				// thread. The scheduler sets all arguments before the first launch
-				// after resetStatus(), so they can be skipped here in that case.
-				if (!L.compilingFractalKernel)
-				{
-					core.setDefaultFractalArguments(ls, cf);
-					core.setFractalParameterArgs(ls, cf);
-				}
 				cf.image.updateComplexSubplane();
-				cf.image.resetStatus();
-				if (!L.compilingFractalKernel)
-					cf.status.runKernel = true;
-				cf.status.runImgKernel = false;
-				cf.timings.erase(cf.timings.begin(), cf.timings.end());
-				cf.status.done = false;
+				L.restartRender();
 				logOut(LogLevel::Trace) << "Or here?\n";
 				if (L.historyIndex < L.history.size() - 1 and !L.undone and !L.redone)
 					popHistory(L.history, &L.historyIndex);
@@ -106,7 +79,6 @@ namespace layerSync
 					layers::propagateNavigation(app, L, layers::Center | layers::Zoom | layers::Angle);
 				}
 				cf_old = cf;
-				cf.stop = false;
 			}
 		}
 	}
