@@ -1,4 +1,18 @@
 cmake_minimum_required(VERSION 3.20)
+
+# Without a build type, CMake compiles with no optimisation and links vcpkg's
+# debug libraries, which makes the per-pixel work on the UI thread several
+# times slower. Default to an optimised build that keeps debug info; pass
+# -DCMAKE_BUILD_TYPE=Debug for an unoptimised one. This has to come before
+# project(), where vcpkg's toolchain chooses between its debug and release
+# libraries. Multi-config generators (Visual Studio) pick the configuration
+# at build time and are left alone.
+get_property(isMultiConfig GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT CMAKE_BUILD_TYPE AND NOT isMultiConfig)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING
+        "Build type: Debug, Release, RelWithDebInfo or MinSizeRel" FORCE)
+endif()
+
 project(GPUtopia2 CXX)
 
 set(CMAKE_CXX_STANDARD 20)
