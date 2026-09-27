@@ -49,7 +49,6 @@ namespace mainView
 		static AppState app;
 
 		layers::beginFrame(app);
-		layers::syncViewportSize(app);
 		scheduler::showCompileModal(app);
 		drawErrorLog(app, font_mono);
 		menu::drawMainMenuBar(app);
@@ -57,22 +56,17 @@ namespace mainView
 
 		const clFractal& cf = app.active().cf;
 		// The panels, navigation and compositing all run inside the main view
-		// window: input::handleMouse() measures drags against its cursor origin.
+		// window: input::handleMouse() measures drags against its cursor
+		// origin, which is where the image is drawn right after it.
 		ImGui::Begin((cf.name + "###Main View").c_str(), nullptr, ImGuiWindowFlags_HorizontalScrollbar);
 		drawPanels(app, font_mono);
 		layerSync::applyChanges(app);
-		glViewport(0, 0, app.mainViewportSize.x, app.mainViewportSize.y);
 		scheduler::step(app);
 		compositor::compositeAndUpload(app);
 		input::handleMouse(app);
-		ImGui::End();
-
-		ImGui::Begin((cf.name + "###Main View").c_str(), nullptr, ImGuiWindowFlags_HorizontalScrollbar);
 		ImGui::Image((void*)(intptr_t)app.textureID, ImVec2(
 			cf.image.size.x, cf.image.size.y));
 		app.viewportHovered = ImGui::IsItemHovered();
 		ImGui::End();
-
-		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	}
 };

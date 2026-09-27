@@ -19,9 +19,6 @@ namespace layers
 	// compilation and the initial CL code generation).
 	void beginFrame(AppState& app);
 
-	// Track the size of the dockspace the fractal is drawn into.
-	void syncViewportSize(AppState& app);
-
 	// Replay the navigation step `source` just made (from its appliedImage to
 	// its cf.image) on every other layer with linked navigation, and restart
 	// those layers' renders.

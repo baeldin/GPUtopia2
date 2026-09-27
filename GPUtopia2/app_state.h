@@ -45,7 +45,6 @@ struct AppState
 	std::vector<color> navPreviewImage;   // warped copy shown while dragging
 
 	fractalNavigationParameters nav;
-	ImVec2 mainViewportSize{};
 	bool imgBlocked = false;
 	bool viewportHovered = false;  // the mouse was over the fractal image last frame
 	bool dragFromViewport = false; // the current left-button press started on it
