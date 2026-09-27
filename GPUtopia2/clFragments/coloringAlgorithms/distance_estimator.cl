@@ -1,8 +1,7 @@
 __parameters:
 float parameter colorDensity = 1.f;
 real parameter power = 2.;
-enum parameter repeat = 1;
-No, Yes
+enum parameter repeat = 1 {No, Yes};
 __init:
 		complex dz = (0, 0);
 __loop:

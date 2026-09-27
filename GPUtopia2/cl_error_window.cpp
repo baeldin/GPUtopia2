@@ -9,8 +9,34 @@ const std::vector<std::string> parseErrorMessages =
 	"Function block not found, missing indicator \"__functions:\"",
 	"Bailout block not found, missing indicator \"__bailout:\"\nConfirm that this is a fractal and not a coloring fragment file!",
 	"Final block not found, missing indicator \"__final:\"\nConfirm that this is a coloring and not a fractal fragment file!",
-	"Unbalanced parentheses in declaration or multi-line declaration, which is currenly not supported by the fragment parser."
+	"Unbalanced brackets.",
+	"Invalid parameter line; see clFragments/README.md for the format.",
+	"Section missing, repeated or in the wrong place.",
+	"Invalid code: see the message below."
 };
+
+namespace
+{
+	// Parse status of one fragment: OK, or the error and the parser's message.
+	void fragmentStatus(const char* title, const int status, const std::string& message,
+		const ImVec4& colorOk, const ImVec4& colorErr)
+	{
+		ImGui::Text("%s", title);
+		if (status == 0)
+		{
+			ImGui::TextColored(colorOk, "%s", parseErrorMessages[0].c_str());
+			return;
+		}
+		ImGui::TextColored(colorErr, "Error %d: %s", status,
+			status < (int)parseErrorMessages.size() ? parseErrorMessages[status].c_str() : "");
+		if (!message.empty())
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, colorErr);
+			ImGui::TextWrapped("%s", message.c_str());
+			ImGui::PopStyleColor();
+		}
+	}
+}
 
 ImVec4 operator*(const float lhs, const ImVec4 rhs)
 {
@@ -67,30 +93,12 @@ void showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
 	{
 		ImGui::Text(line.c_str());
 	}
-	ImGui::Text("Fractal fragment file parsing:");
-	if (cf.status.fractalFragmentStatus > 0)
-	{
-		ImGui::TextColored(colorErr, "Invalid fractal fragment file, error %d", cf.status.fractalFragmentStatus);
-		ImGui::TextColored(colorErr, parseErrorMessages[cf.status.fractalFragmentStatus].c_str());
-	}
-	else
-		ImGui::TextColored(colorOk, parseErrorMessages[0].c_str());
-	ImGui::Text("Outside coloring fragment file parsing:");
-	if (cf.status.insideColoringFragmentStatus > 0)
-	{
-		ImGui::TextColored(colorErr, "Invalid outside coloring fragment file, error %d", cf.status.insideColoringFragmentStatus);
-		ImGui::TextColored(colorErr, parseErrorMessages[cf.status.insideColoringFragmentStatus].c_str());
-	}
-	else
-		ImGui::TextColored(colorOk, parseErrorMessages[0].c_str());
-	ImGui::Text("Inside coloring fragment file parsing:");
-	if (cf.status.outsideColoringFragmentStatus > 0)
-	{
-		ImGui::TextColored(colorErr, "Invalid inside coloring fragment file, error %d", cf.status.outsideColoringFragmentStatus);
-		ImGui::TextColored(colorErr, parseErrorMessages[cf.status.outsideColoringFragmentStatus].c_str());
-	}
-	else
-		ImGui::TextColored(colorOk, parseErrorMessages[0].c_str());
+	fragmentStatus("Fractal fragment file parsing:", cf.status.fractalFragmentStatus,
+		cf.status.fractalFragmentMessage, colorOk, colorErr);
+	fragmentStatus("Inside coloring fragment file parsing:", cf.status.insideColoringFragmentStatus,
+		cf.status.insideColoringFragmentMessage, colorOk, colorErr);
+	fragmentStatus("Outside coloring fragment file parsing:", cf.status.outsideColoringFragmentStatus,
+		cf.status.outsideColoringFragmentMessage, colorOk, colorErr);
 	if (fractalBuild.errors.compileError != CL_SUCCESS)
 		ImGui::TextColored(colorErr, "fractalBuild.errors.compileError = %d", fractalBuild.errors.compileError);
 	if (fractalBuild.errors.kernelError != CL_SUCCESS)

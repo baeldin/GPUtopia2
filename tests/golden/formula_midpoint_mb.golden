@@ -63,14 +63,14 @@ typedef float4 real4;
 
 //=| functions which are usable in the init, loop, and bailout parts
 // MB step
-complex f(const complex z, const complex z0)
+complex fFunc_f(const complex z, const complex z0)
 {
     return cmul(z, z) - z + z0;
 }
-complex midpoint_mb(const complex z, const complex z0, const real h)
+complex fFunc_midpoint_mb(const complex z, const complex z0, const real h)
 {
-    const complex k1 = f(z, z0);
-    const complex k2 = f(z + (real)0.5 * h * k1, z0);
+    const complex k1 = fFunc_f(z, z0);
+    const complex k2 = fFunc_f(z + (real)0.5 * h * k1, z0);
     return h * k2;
 }
 // void
@@ -170,7 +170,7 @@ __kernel void computeLoop(
                 while (!bailedOut && iter < maxIterations)
                 {
                     //=========| fractal formula loop
-        z += fPar_c1 * midpoint_mb(z, z0, fPar_c1);
+        z += fPar_c1 * fFunc_midpoint_mb(z, z0, fPar_c1);
 
                     //=| factal bailout function
     // must always define bailedOut!!!
@@ -205,7 +205,7 @@ __kernel void computeLoop(
                 while (!bailedOut && iter < maxIterations)
                 {
                     //=========| fractal formula loop
-        z += fPar_c1 * midpoint_mb(z, z0, fPar_c1);
+        z += fPar_c1 * fFunc_midpoint_mb(z, z0, fPar_c1);
 
                     //=========| coloring loop
 			// empty for smooth mandelbrot

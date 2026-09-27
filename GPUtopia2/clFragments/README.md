@@ -94,7 +94,8 @@ From the template: `z0` (the sample's position in the complex plane), `iter`,
 
 From the helper files pasted into every kernel (`complex.cl`, `colors.cl`,
 `anti_aliasing.cl`): complex arithmetic such as `cmul`, `cdiv`, `cpow`,
-`cexp`, `clog`, `csin`, `ccos`, `cabs`, `conj`; `getColor(gradient, index,
+`cexp`, `clog`, `csin`, `ccos`, `conj` and `abs` (the magnitude; `cabs` takes
+the absolute value of each component and returns a complex); `getColor(gradient, index,
 nColors)` to look up the gradient; `setColor(colorsRGBA, color, pixelIndex)`
 to add a color to a pixel.
 

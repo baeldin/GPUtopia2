@@ -1,19 +1,15 @@
 __parameters:
-    enum parameter Type1 = 0;
-    Square, Trignarls, Pentarls
+    enum parameter Type1 = 0 {Square, Trignarls, Pentarls};
     float parameter c1 = 0.1f;
     float parameter f1 = 1.f;
-    enum parameter Type2 = 0;
-    Square, Trignarls, Pentarls
+    enum parameter Type2 = 0 {Square, Trignarls, Pentarls};
     float parameter c2 = .1f;
     float parameter f2 = 1.f;
-    enum parameter Type3 = 0;
-    Square, Trignarls, Pentarls
+    enum parameter Type3 = 0 {Square, Trignarls, Pentarls};
     float parameter c3 = 0.1f;
     float parameter f3 = 1.f;
     float parameter scale = 1.f;
-    enum parameter numericalMethod = 0;
-    Midpoint, RK4
+    enum parameter numericalMethod = 0 {Midpoint, RK4};
 __init:
 //=====| fractal formula init
         real2 z = z0;

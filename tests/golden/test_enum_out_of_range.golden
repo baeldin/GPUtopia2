@@ -1,0 +1,33 @@
+# case: test_enum_out_of_range
+# fractal: ../tests/fragments/enum_out_of_range.cl
+# inside: clFragments/coloringAlgorithms/gaussian_integer.cl
+# outside: clFragments/coloringAlgorithms/by_iteration.cl
+# useDouble: 0, mode: 0
+# makeCLCode: failed
+# fragment status: fractal=8 inside=0 outside=0
+# fractal message: line 3: default 2 is out of range for enum 'shape', which has 2 labels
+## parameters
+{
+  "fractalParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "outsideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "insideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  }
+}
+## kernel

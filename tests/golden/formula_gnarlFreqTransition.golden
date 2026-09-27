@@ -86,7 +86,7 @@ typedef float4 real4;
 <<included: clFragments/complex.cl>>
 
 //=| functions which are usable in the init, loop, and bailout parts
-complex fVar_stream_func_gradient_X(const complex x, const complex y)
+complex fFunc_stream_func_gradient_X(const complex x, const complex y)
 {
     real a = 1. / sqrt(3.);
     complex f = csin(((real)2. * a) * x);
@@ -96,7 +96,7 @@ complex fVar_stream_func_gradient_X(const complex x, const complex y)
     complex hy = -ccos(a * x - y);
     return f*gy*h + f*g*hy;
 }
-complex stream_func_gradient_Y(const complex x, const complex y)
+complex fFunc_stream_func_gradient_Y(const complex x, const complex y)
 {
     real a = 1. / sqrt(3.);
     complex f = csin((real)2. * a * x);
@@ -107,11 +107,11 @@ complex stream_func_gradient_Y(const complex x, const complex y)
     complex hx = a * ccos(a * x - y);
     return -(fx*g*h + f*gx*h + f*g*hx);
 }
-complex stream_func_gradient_X1(const complex x, const complex y)
+complex fFunc_stream_func_gradient_X1(const complex x, const complex y)
 {
     return csin(x) * ccos(y);
 }
-complex stream_func_gradient_Y1(const complex x, const complex y)
+complex fFunc_stream_func_gradient_Y1(const complex x, const complex y)
 {
     return csin(y) * ccos(x);
 }
@@ -216,10 +216,10 @@ __kernel void computeLoop(
                 while (!bailedOut && iter < maxIterations)
                 {
                     //=========| fractal formula loop
-            complex fVar_v1x = (fVar_w * fPar_Weight1) * fVar_stream_func_gradient_X(fPar_Freq1 * z.x, fPar_Freq1 * z.y);
-            complex fVar_v1y = (fVar_w * fPar_Weight1) * stream_func_gradient_Y(fPar_Freq1 * z.x, fPar_Freq1 * z.y);
-            complex fVar_v2x = (((real)1. - fVar_w) * fPar_Weight2) * fVar_stream_func_gradient_X(fPar_Freq2 * z.x, fPar_Freq2 * z.y);
-            complex fVar_v2y = (((real)1. - fVar_w) * fPar_Weight2) * stream_func_gradient_Y(fPar_Freq2 * z.x, fPar_Freq2 * z.y);
+            complex fVar_v1x = (fVar_w * fPar_Weight1) * fFunc_stream_func_gradient_X(fPar_Freq1 * z.x, fPar_Freq1 * z.y);
+            complex fVar_v1y = (fVar_w * fPar_Weight1) * fFunc_stream_func_gradient_Y(fPar_Freq1 * z.x, fPar_Freq1 * z.y);
+            complex fVar_v2x = (((real)1. - fVar_w) * fPar_Weight2) * fFunc_stream_func_gradient_X(fPar_Freq2 * z.x, fPar_Freq2 * z.y);
+            complex fVar_v2y = (((real)1. - fVar_w) * fPar_Weight2) * fFunc_stream_func_gradient_Y(fPar_Freq2 * z.x, fPar_Freq2 * z.y);
             complex fVar_v1 = (complex)(fVar_v1x.x + fVar_v1y.y, fVar_v1x.y + fVar_v1y.x);
             complex fVar_v2 = (complex)(fVar_v2x.x + fVar_v2y.y, fVar_v2x.y + fVar_v2y.x);
             z += fVar_v1 + fVar_v2;
@@ -258,10 +258,10 @@ __kernel void computeLoop(
                 while (!bailedOut && iter < maxIterations)
                 {
                     //=========| fractal formula loop
-            complex fVar_v1x = (fVar_w * fPar_Weight1) * fVar_stream_func_gradient_X(fPar_Freq1 * z.x, fPar_Freq1 * z.y);
-            complex fVar_v1y = (fVar_w * fPar_Weight1) * stream_func_gradient_Y(fPar_Freq1 * z.x, fPar_Freq1 * z.y);
-            complex fVar_v2x = (((real)1. - fVar_w) * fPar_Weight2) * fVar_stream_func_gradient_X(fPar_Freq2 * z.x, fPar_Freq2 * z.y);
-            complex fVar_v2y = (((real)1. - fVar_w) * fPar_Weight2) * stream_func_gradient_Y(fPar_Freq2 * z.x, fPar_Freq2 * z.y);
+            complex fVar_v1x = (fVar_w * fPar_Weight1) * fFunc_stream_func_gradient_X(fPar_Freq1 * z.x, fPar_Freq1 * z.y);
+            complex fVar_v1y = (fVar_w * fPar_Weight1) * fFunc_stream_func_gradient_Y(fPar_Freq1 * z.x, fPar_Freq1 * z.y);
+            complex fVar_v2x = (((real)1. - fVar_w) * fPar_Weight2) * fFunc_stream_func_gradient_X(fPar_Freq2 * z.x, fPar_Freq2 * z.y);
+            complex fVar_v2y = (((real)1. - fVar_w) * fPar_Weight2) * fFunc_stream_func_gradient_Y(fPar_Freq2 * z.x, fPar_Freq2 * z.y);
             complex fVar_v1 = (complex)(fVar_v1x.x + fVar_v1y.y, fVar_v1x.y + fVar_v1y.x);
             complex fVar_v2 = (complex)(fVar_v2x.x + fVar_v2y.y, fVar_v2x.y + fVar_v2y.x);
             z += fVar_v1 + fVar_v2;

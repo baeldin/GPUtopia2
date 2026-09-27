@@ -1,7 +1,6 @@
 __parameters:
 int parameter diag_sample_count = 55;
-enum parameter pattern = 0;
-Lattice Tent Disc Gaussian
+enum parameter pattern = 0 {Lattice, Tent, Disc, Gaussian};
 float parameter dot_size = 0.04f;
 float parameter gaussian_scale = 1.f;
 __init:

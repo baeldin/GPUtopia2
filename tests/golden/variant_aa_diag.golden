@@ -205,7 +205,7 @@ complex z = z0;
 
                     //=| factal bailout function
     // must always define bool bailedout!!!
-bool bailedout = true;
+bool fVar_bailedout = true;
 
                     iter++;
                 }
@@ -249,7 +249,7 @@ const float coVar_dot_dist = 0.25 * coPar_dot_size * coPar_dot_size;
 
                     //=| factal bailout function
     // must always define bool bailedout!!!
-bool bailedout = true;
+bool fVar_bailedout = true;
 
                     iter++;
                 }

@@ -1,0 +1,33 @@
+# case: test_parameter_in_functions
+# fractal: ../tests/fragments/parameter_in_functions.cl
+# inside: clFragments/coloringAlgorithms/gaussian_integer.cl
+# outside: clFragments/coloringAlgorithms/by_iteration.cl
+# useDouble: 0, mode: 0
+# makeCLCode: failed
+# fragment status: fractal=10 inside=0 outside=0
+# fractal message: line 12: parameters can't be used in __functions:; pass them to the function as arguments
+## parameters
+{
+  "fractalParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "outsideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "insideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  }
+}
+## kernel

@@ -1,8 +1,8 @@
 __parameters:
 float parameter exponentR = 2.f;
 float parameter exponentI = 0.f;
-float parameter seedR = -0.6.f;
-float parameter seedI = 0.4.f;
+float parameter seedR = -0.6f;
+float parameter seedI = 0.4f;
 __init:
 //=====| fractal formula init
         complex z = z0;

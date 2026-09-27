@@ -1,0 +1,624 @@
+#include "fragment_parser.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <set>
+
+namespace fragment
+{
+	namespace
+	{
+		bool isIdentStart(const char c) { return std::isalpha(static_cast<unsigned char>(c)) || c == '_'; }
+		bool isIdentChar(const char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+		bool isDigit(const char c) { return c >= '0' && c <= '9'; }
+		bool isBlank(const char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v'; }
+	}
+
+	std::vector<Token> tokenize(const std::string& s)
+	{
+		std::vector<Token> tokens;
+		int line = 1;
+		size_t i = 0;
+		const size_t n = s.size();
+		auto push = [&](const TokenKind kind, const size_t start) {
+			tokens.push_back({ kind, s.substr(start, i - start), line });
+			for (size_t k = start; k < i; k++)
+				if (s[k] == '\n') line++;
+		};
+		while (i < n)
+		{
+			const size_t start = i;
+			const char c = s[i];
+			if (c == '\n')
+			{
+				i++;
+				push(TokenKind::Newline, start);
+			}
+			else if (isBlank(c))
+			{
+				while (i < n && isBlank(s[i])) i++;
+				push(TokenKind::Whitespace, start);
+			}
+			else if (c == '/' && i + 1 < n && s[i + 1] == '/')
+			{
+				while (i < n && s[i] != '\n') i++;
+				push(TokenKind::Comment, start);
+			}
+			else if (c == '/' && i + 1 < n && s[i + 1] == '*')
+			{
+				const size_t close = s.find("*/", i + 2);
+				i = (close == std::string::npos) ? n : close + 2;
+				push(TokenKind::Comment, start);
+			}
+			else if (isIdentStart(c))
+			{
+				while (i < n && isIdentChar(s[i])) i++;
+				push(TokenKind::Identifier, start);
+			}
+			else if (isDigit(c) || (c == '.' && i + 1 < n && isDigit(s[i + 1])))
+			{
+				// Digits, letters (suffixes, hex digits, exponents), dots, and
+				// the sign of an exponent: 12, .1f, 2.5e-3f, 0x1Fu, 0x1p-3
+				const bool hex = c == '0' && i + 1 < n && (s[i + 1] == 'x' || s[i + 1] == 'X');
+				i++;
+				while (i < n)
+				{
+					const char d = s[i];
+					const char prev = s[i - 1];
+					const bool exponentSign = (d == '+' || d == '-') &&
+						(hex ? (prev == 'p' || prev == 'P') : (prev == 'e' || prev == 'E'));
+					if (isIdentChar(d) || d == '.' || exponentSign) i++;
+					else break;
+				}
+				push(TokenKind::Number, start);
+			}
+			else if (c == '"' || c == '\'')
+			{
+				i++;
+				while (i < n && s[i] != c && s[i] != '\n')
+				{
+					if (s[i] == '\\' && i + 1 < n) i++;
+					i++;
+				}
+				if (i < n && s[i] == c) i++;
+				push(TokenKind::String, start);
+			}
+			else
+			{
+				i++;
+				push(TokenKind::Punct, start);
+			}
+		}
+
+		// Mark #directive lines, following '\' line continuations.
+		bool lineStart = true, directive = false, continued = false;
+		for (Token& t : tokens)
+		{
+			if (t.kind == TokenKind::Newline)
+			{
+				t.preprocessor = directive;
+				directive = directive && continued;
+				lineStart = true;
+				continued = false;
+				continue;
+			}
+			if (t.kind == TokenKind::Whitespace || t.kind == TokenKind::Comment)
+			{
+				t.preprocessor = directive;
+				continue;
+			}
+			if (lineStart && t.kind == TokenKind::Punct && t.text == "#")
+				directive = true;
+			lineStart = false;
+			t.preprocessor = directive;
+			continued = t.kind == TokenKind::Punct && t.text == "\\";
+		}
+		return tokens;
+	}
+
+	namespace
+	{
+		// Names the template owns; fragments use them as they are.
+		const std::set<std::string> templateNames = { "z", "bailedOut", "outColor" };
+
+		const std::vector<std::string> sectionOrder = { "parameters", "init", "loop", "bailout", "final", "functions" };
+
+		bool isTypeName(const std::string& t)
+		{
+			static const std::set<std::string> scalars = { "bool", "char", "uchar", "short", "ushort", "int", "uint",
+				"long", "ulong", "float", "double", "half", "real", "complex", "void", "size_t" };
+			static const std::set<std::string> vectorBases = { "char", "uchar", "short", "ushort", "int", "uint",
+				"long", "ulong", "float", "double", "half", "real" };
+			if (scalars.count(t)) return true;
+			for (const std::string suffix : { "2", "3", "4", "8", "16" })
+				if (t.size() > suffix.size() && t.compare(t.size() - suffix.size(), suffix.size(), suffix) == 0 &&
+					vectorBases.count(t.substr(0, t.size() - suffix.size())))
+					return true;
+			return false;
+		}
+
+		bool isSignificant(const Token& t)
+		{
+			return t.kind != TokenKind::Whitespace && t.kind != TokenKind::Newline && t.kind != TokenKind::Comment;
+		}
+
+		bool isOpening(const std::string& p) { return p == "(" || p == "[" || p == "{"; }
+		bool isClosing(const std::string& p) { return p == ")" || p == "]" || p == "}"; }
+
+		struct Section
+		{
+			std::string name; // without the underscores and colon: "init"
+			size_t marker;    // index of the marker token
+			size_t begin;     // first token of the section's content
+			size_t end;       // one past its last token
+			int line;
+		};
+
+		struct Rename
+		{
+			std::string to;
+			int line;
+		};
+
+		class Parser
+		{
+		public:
+			Parser(const std::string& source, const Kind kind, const Prefixes& prefixes)
+				: tokens(tokenize(source)), kind(kind), prefixes(prefixes) {}
+
+			Result run()
+			{
+				if (findSections() && checkSections())
+				{
+					const Section* functions = section("functions");
+					for (const Section& s : sections)
+						if (s.name != "parameters" && !checkBrackets(s)) return result;
+					if (!parseParameters(*section("parameters"))) return result;
+					for (const Section& s : sections)
+						if (s.name != "parameters" && s.name != "functions" && !collectVariables(s)) return result;
+					if (functions) collectFunctions(*functions);
+					for (const Section& s : sections)
+					{
+						if (s.name == "parameters") continue;
+						std::string code;
+						if (!emit(s, code)) return result;
+						result.sections[s.name] = code;
+					}
+					if (!functions) result.sections["functions"] = "";
+				}
+				return result;
+			}
+
+		private:
+			std::vector<Token> tokens;
+			Kind kind;
+			Prefixes prefixes;
+			Result result;
+			std::vector<Section> sections; // in file order
+			std::map<std::string, Rename> variables; // declared in init/loop/bailout/final
+			std::map<std::string, Rename> functions; // declared at the top level of __functions:
+
+			bool fail(const int status, const int line, const std::string& message)
+			{
+				result.status = status;
+				result.message = line > 0 ? "line " + std::to_string(line) + ": " + message : message;
+				result.parameters.clear();
+				result.sections.clear();
+				return false;
+			}
+
+			const Section* section(const std::string& name) const
+			{
+				for (const Section& s : sections)
+					if (s.name == name) return &s;
+				return nullptr;
+			}
+
+			size_t nextSignificant(size_t i, const size_t end, const bool crossLines) const
+			{
+				for (; i < end; i++)
+				{
+					if (tokens[i].kind == TokenKind::Newline && !crossLines) return end;
+					if (isSignificant(tokens[i])) return i;
+				}
+				return end;
+			}
+
+			// Index of the significant token before i, or npos at the start of the range.
+			size_t previousSignificant(size_t i, const size_t begin) const
+			{
+				while (i > begin)
+				{
+					i--;
+					if (isSignificant(tokens[i])) return i;
+				}
+				return std::string::npos;
+			}
+
+			// Section markers: __name: alone on its line, indentation and a
+			// trailing comment allowed.
+			bool findSections()
+			{
+				bool lineStart = true;
+				for (size_t i = 0; i < tokens.size(); i++)
+				{
+					const Token& t = tokens[i];
+					if (t.kind == TokenKind::Newline) { lineStart = true; continue; }
+					if (t.kind == TokenKind::Whitespace) continue;
+					const bool first = lineStart;
+					lineStart = false;
+					if (!first || t.kind != TokenKind::Identifier || t.preprocessor || t.text.rfind("__", 0) != 0)
+						continue;
+					const std::string name = t.text.substr(2);
+					if (std::find(sectionOrder.begin(), sectionOrder.end(), name) == sectionOrder.end())
+						continue;
+					if (i + 1 >= tokens.size() || tokens[i + 1].text != ":")
+						continue;
+					size_t k = i + 2;
+					while (k < tokens.size() && (tokens[k].kind == TokenKind::Whitespace || tokens[k].kind == TokenKind::Comment))
+						k++;
+					if (k < tokens.size() && tokens[k].kind != TokenKind::Newline)
+						continue;
+					sections.push_back({ name, i, k < tokens.size() ? k + 1 : tokens.size(), tokens.size(), t.line });
+					i = k;
+					lineStart = true;
+				}
+				for (size_t s = 0; s + 1 < sections.size(); s++)
+					sections[s].end = sections[s + 1].marker;
+				return true;
+			}
+
+			bool checkSections()
+			{
+				const std::string endName = kind == Kind::Formula ? "bailout" : "final";
+				const std::string wrongEnd = kind == Kind::Formula ? "final" : "bailout";
+				if (!section("parameters")) return fail(MissingParameters, 0, "there is no __parameters: section");
+				if (!section("init")) return fail(MissingInit, 0, "there is no __init: section");
+				if (!section("loop")) return fail(MissingLoop, 0, "there is no __loop: section");
+				if (!section(endName))
+					return fail(kind == Kind::Formula ? MissingBailout : MissingFinal, 0, "there is no __" + endName + ": section");
+				if (const Section* s = section(wrongEnd))
+					return fail(MisplacedSection, s->line, kind == Kind::Formula
+						? "__final: belongs in a coloring algorithm; a fractal formula has __bailout:"
+						: "__bailout: belongs in a fractal formula; a coloring algorithm has __final:");
+				for (size_t i = 0; i < sections.size(); i++)
+					for (size_t j = 0; j < i; j++)
+						if (sections[i].name == sections[j].name)
+							return fail(MisplacedSection, sections[i].line, "a second __" + sections[i].name +
+								": section; the first one is on line " + std::to_string(sections[j].line));
+				auto rank = [](const std::string& name) {
+					return std::find(sectionOrder.begin(), sectionOrder.end(), name) - sectionOrder.begin();
+				};
+				for (size_t i = 1; i < sections.size(); i++)
+					if (rank(sections[i].name) < rank(sections[i - 1].name))
+						return fail(MisplacedSection, sections[i].line, "__" + sections[i].name + ": has to come before __" +
+							sections[i - 1].name + ":; the order is __parameters:, __init:, __loop:, __" + endName +
+							":, __functions:");
+				const size_t first = nextSignificant(0, sections.front().marker, true);
+				if (first < sections.front().marker)
+					return fail(MisplacedSection, tokens[first].line, "everything has to be in a section; this comes before __" +
+						sections.front().name + ":");
+				return true;
+			}
+
+			bool checkBrackets(const Section& s)
+			{
+				std::vector<const Token*> open;
+				for (size_t i = s.begin; i < s.end; i++)
+				{
+					const Token& t = tokens[i];
+					if (t.kind != TokenKind::Punct || t.preprocessor) continue;
+					if (isOpening(t.text))
+						open.push_back(&t);
+					else if (isClosing(t.text))
+					{
+						if (open.empty())
+							return fail(UnbalancedBrackets, t.line, "'" + t.text + "' has no matching opening bracket");
+						const std::string expected = open.back()->text == "(" ? ")" : open.back()->text == "[" ? "]" : "}";
+						if (t.text != expected)
+							return fail(UnbalancedBrackets, t.line, "'" + t.text + "' does not match the '" + open.back()->text +
+								"' on line " + std::to_string(open.back()->line));
+						open.pop_back();
+					}
+				}
+				if (!open.empty())
+					return fail(UnbalancedBrackets, open.back()->line, "'" + open.back()->text + "' is not closed in __" + s.name + ":");
+				return true;
+			}
+
+			// ---- __parameters: ----------------------------------------------
+
+			// [+|-] number, as a whole number if `whole`. Advances pos.
+			bool readNumber(const std::vector<const Token*>& v, size_t& pos, const bool whole, double& out) const
+			{
+				double sign = 1.;
+				if (pos < v.size() && v[pos]->kind == TokenKind::Punct && (v[pos]->text == "-" || v[pos]->text == "+"))
+				{
+					if (v[pos]->text == "-") sign = -1.;
+					pos++;
+				}
+				if (pos >= v.size() || v[pos]->kind != TokenKind::Number) return false;
+				const std::string& text = v[pos]->text;
+				char* rest = nullptr;
+				if (whole)
+				{
+					const long value = std::strtol(text.c_str(), &rest, 0);
+					if (*rest != '\0') return false;
+					out = sign * static_cast<double>(value);
+				}
+				else
+				{
+					out = sign * std::strtod(text.c_str(), &rest);
+					if (!(*rest == '\0' || ((*rest == 'f' || *rest == 'F') && rest[1] == '\0'))) return false;
+				}
+				pos++;
+				return true;
+			}
+
+			bool isPunct(const std::vector<const Token*>& v, const size_t pos, const char* p) const
+			{
+				return pos < v.size() && v[pos]->kind == TokenKind::Punct && v[pos]->text == p;
+			}
+
+			bool parseValue(Parameter& p, const std::vector<const Token*>& v) const
+			{
+				size_t pos = 0;
+				double a = 0., b = 0.;
+				switch (p.type)
+				{
+				case ParameterType::Int:
+					if (!readNumber(v, pos, true, a)) return false;
+					p.integer = static_cast<int>(a);
+					break;
+				case ParameterType::Real:
+					if (!readNumber(v, pos, false, a)) return false;
+					p.real = a;
+					break;
+				case ParameterType::Complex:
+					if (!isPunct(v, pos++, "(") || !readNumber(v, pos, false, a) || !isPunct(v, pos++, ",") ||
+						!readNumber(v, pos, false, b) || !isPunct(v, pos++, ")"))
+						return false;
+					p.real = a;
+					p.imag = b;
+					break;
+				case ParameterType::Enum:
+					if (!readNumber(v, pos, true, a) || !isPunct(v, pos++, "{")) return false;
+					p.integer = static_cast<int>(a);
+					while (true)
+					{
+						if (pos >= v.size() || v[pos]->kind != TokenKind::Identifier) return false;
+						p.labels.push_back(v[pos++]->text);
+						if (isPunct(v, pos, "}")) { pos++; break; }
+						if (!isPunct(v, pos++, ",")) return false;
+					}
+					break;
+				}
+				return pos == v.size();
+			}
+
+			bool parseParameterLine(const std::vector<size_t>& indices)
+			{
+				std::vector<const Token*> v;
+				for (const size_t i : indices) v.push_back(&tokens[i]);
+				const int line = v[0]->line;
+				if (v[0]->kind != TokenKind::Identifier)
+					return fail(InvalidParameter, line, "expected a parameter such as 'real parameter scale = 1.;'");
+
+				Parameter p;
+				p.line = line;
+				const std::string& type = v[0]->text;
+				if (type == "int") p.type = ParameterType::Int;
+				else if (type == "real" || type == "float" || type == "double") p.type = ParameterType::Real;
+				else if (type == "complex") p.type = ParameterType::Complex;
+				else if (type == "enum") p.type = ParameterType::Enum;
+				else if (type == "bool")
+					return fail(InvalidParameter, line, "bool parameters are not supported yet; use 'enum parameter <name> = 0 {Off, On};'");
+				else
+					return fail(InvalidParameter, line, "unknown parameter type '" + type + "'; use int, real, float, double, complex or enum");
+				if (v.size() < 2 || v[1]->text != "parameter")
+					return fail(InvalidParameter, line, "expected 'parameter' after '" + type + "'");
+				if (v.size() < 3 || v[2]->kind != TokenKind::Identifier)
+					return fail(InvalidParameter, line, "expected the parameter's name after 'parameter'");
+				p.name = v[2]->text;
+				p.kernelName = prefixes.parameter + p.name;
+				for (const Parameter& other : result.parameters)
+					if (other.name == p.name)
+						return fail(InvalidParameter, line, "parameter '" + p.name + "' is declared twice; the first one is on line " +
+							std::to_string(other.line));
+				if (v.size() < 4 || v[3]->text != "=")
+					return fail(InvalidParameter, line, "expected '=' after '" + p.name + "'");
+				if (v.back()->text != ";")
+					return fail(InvalidParameter, line, "the parameter line has to end with ';'");
+
+				// the value as written, for the message
+				std::string valueText;
+				for (size_t i = indices[4]; i < indices.back(); i++) valueText += tokens[i].text;
+				const std::vector<const Token*> value(v.begin() + 4, v.end() - 1);
+				if (value.empty() || !parseValue(p, value))
+				{
+					static const std::map<ParameterType, std::string> examples = {
+						{ ParameterType::Int, "a whole number such as 10" },
+						{ ParameterType::Real, "a number such as 0.5" },
+						{ ParameterType::Complex, "(re, im) such as (0.5, 0.)" },
+						{ ParameterType::Enum, "the default's index and the labels, such as 0 {First, Second}" } };
+					return fail(InvalidParameter, line, "'" + valueText + "' is not a valid default for " + type + " parameter '" +
+						p.name + "'; expected " + examples.at(p.type));
+				}
+				if (p.type == ParameterType::Enum && (p.integer < 0 || p.integer >= static_cast<int>(p.labels.size())))
+					return fail(InvalidParameter, line, "default " + std::to_string(p.integer) + " is out of range for enum '" +
+						p.name + "', which has " + std::to_string(p.labels.size()) + " labels");
+				result.parameters.push_back(p);
+				return true;
+			}
+
+			bool parseParameters(const Section& s)
+			{
+				std::vector<size_t> line;
+				for (size_t i = s.begin; i <= s.end; i++)
+				{
+					if (i == s.end || tokens[i].kind == TokenKind::Newline)
+					{
+						if (!line.empty() && !parseParameterLine(line)) return false;
+						line.clear();
+					}
+					else if (isSignificant(tokens[i]))
+						line.push_back(i);
+				}
+				return true;
+			}
+
+			// ---- declarations ---------------------------------------------------
+
+			// Variables: [const] <type> <name> at the start of a line, one per line.
+			bool collectVariables(const Section& s)
+			{
+				bool lineStart = true;
+				for (size_t i = s.begin; i < s.end; i++)
+				{
+					const Token& t = tokens[i];
+					if (t.kind == TokenKind::Newline) { lineStart = true; continue; }
+					if (t.kind == TokenKind::Whitespace) continue;
+					const bool first = lineStart;
+					lineStart = false;
+					if (!first || t.preprocessor || t.kind != TokenKind::Identifier) continue;
+
+					size_t k = (t.text == "const") ? nextSignificant(i + 1, s.end, false) : i;
+					if (k >= s.end || tokens[k].kind != TokenKind::Identifier || !isTypeName(tokens[k].text)) continue;
+					const size_t nameIndex = nextSignificant(k + 1, s.end, false);
+					if (nameIndex >= s.end || tokens[nameIndex].kind != TokenKind::Identifier || isTypeName(tokens[nameIndex].text))
+						continue; // a cast or an expression, not a declaration
+					const size_t after = nextSignificant(nameIndex + 1, s.end, false);
+					if (after >= s.end || !(tokens[after].text == "=" || tokens[after].text == ";" ||
+						tokens[after].text == "[" || tokens[after].text == ","))
+						continue;
+					// one variable per line: no comma outside brackets before the ';'
+					int depth = 0;
+					for (size_t j = after; j < s.end; j++)
+					{
+						const Token& u = tokens[j];
+						if (u.kind != TokenKind::Punct) continue;
+						if (isOpening(u.text)) depth++;
+						else if (isClosing(u.text)) depth--;
+						else if (u.text == ";" && depth == 0) break;
+						else if (u.text == "," && depth == 0)
+							return fail(InvalidCode, u.line, "declare one variable per line");
+					}
+					const std::string& name = tokens[nameIndex].text;
+					if (!templateNames.count(name) && !variables.count(name))
+						variables[name] = { prefixes.variable + name, tokens[nameIndex].line };
+				}
+				return true;
+			}
+
+			// Functions and constants at the top level of __functions:.
+			void collectFunctions(const Section& s)
+			{
+				static const std::set<std::string> qualifiers = { "const", "__constant", "constant", "inline", "static" };
+				int depth = 0;
+				bool statementStart = true;
+				for (size_t i = s.begin; i < s.end; i++)
+				{
+					const Token& t = tokens[i];
+					if (!isSignificant(t)) continue;
+					if (t.preprocessor)
+					{
+						if (depth == 0) statementStart = true;
+						continue;
+					}
+					const bool atStart = statementStart && depth == 0;
+					statementStart = false;
+					if (atStart && t.kind == TokenKind::Identifier)
+					{
+						size_t k = i;
+						while (k < s.end && tokens[k].kind == TokenKind::Identifier && qualifiers.count(tokens[k].text))
+							k = nextSignificant(k + 1, s.end, true);
+						if (k < s.end && isTypeName(tokens[k].text))
+						{
+							size_t nameIndex = nextSignificant(k + 1, s.end, true);
+							while (nameIndex < s.end && tokens[nameIndex].text == "*")
+								nameIndex = nextSignificant(nameIndex + 1, s.end, true);
+							if (nameIndex < s.end && tokens[nameIndex].kind == TokenKind::Identifier &&
+								!isTypeName(tokens[nameIndex].text) && !templateNames.count(tokens[nameIndex].text))
+							{
+								const std::string& name = tokens[nameIndex].text;
+								const size_t after = nextSignificant(nameIndex + 1, s.end, true);
+								const bool isFunction = after < s.end && tokens[after].text == "(";
+								if (!functions.count(name))
+									functions[name] = { (isFunction ? prefixes.function : prefixes.variable) + name, tokens[nameIndex].line };
+							}
+						}
+					}
+					if (t.kind == TokenKind::Punct)
+					{
+						if (isOpening(t.text)) depth++;
+						else if (isClosing(t.text))
+						{
+							depth = std::max(0, depth - 1);
+							if (depth == 0 && t.text == "}") statementStart = true;
+						}
+						else if (t.text == ";" && depth == 0) statementStart = true;
+					}
+				}
+			}
+
+			// ---- output ---------------------------------------------------------
+
+			const Parameter* parameter(const std::string& name) const
+			{
+				for (const Parameter& p : result.parameters)
+					if (p.name == name) return &p;
+				return nullptr;
+			}
+
+			// The section's code with the declared names renamed and every
+			// @parameter replaced by its kernel argument.
+			bool emit(const Section& s, std::string& out)
+			{
+				const bool isFunctions = s.name == "functions";
+				for (size_t i = s.begin; i < s.end; i++)
+				{
+					const Token& t = tokens[i];
+					if (t.kind == TokenKind::Punct && t.text == "@")
+					{
+						if (isFunctions)
+							return fail(InvalidCode, t.line, "parameters can't be used in __functions:; pass them to the function as arguments");
+						if (i + 1 >= s.end || tokens[i + 1].kind != TokenKind::Identifier)
+							return fail(InvalidCode, t.line, "'@' has to be followed by a parameter name");
+						const Parameter* p = parameter(tokens[i + 1].text);
+						if (!p)
+							return fail(InvalidCode, t.line, "'@" + tokens[i + 1].text + "' is not a parameter of this fragment");
+						out += p->kernelName;
+						i++;
+						continue;
+					}
+					if (t.kind == TokenKind::Identifier)
+					{
+						// z.x and p->x name members, not variables
+						const size_t before = previousSignificant(i, s.begin);
+						const bool member = before != std::string::npos && tokens[before].kind == TokenKind::Punct &&
+							(tokens[before].text == "." ||
+								(tokens[before].text == ">" && before > s.begin && tokens[before - 1].text == "-"));
+						if (!member)
+						{
+							if (!isFunctions)
+							{
+								const auto v = variables.find(t.text);
+								if (v != variables.end()) { out += v->second.to; continue; }
+							}
+							const auto f = functions.find(t.text);
+							if (f != functions.end()) { out += f->second.to; continue; }
+						}
+					}
+					out += t.text;
+				}
+				return true;
+			}
+		};
+	}
+
+	Result parse(const std::string& source, const Kind kind, const Prefixes& prefixes)
+	{
+		return Parser(source, kind, prefixes).run();
+	}
+}

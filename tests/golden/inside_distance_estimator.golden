@@ -92,7 +92,7 @@ typedef float4 real4;
 <<included: clFragments/complex.cl>>
 
 //=| functions which are usable in the init, loop, and bailout parts
-float fVar_t(int i,
+float fFunc_t(int i,
     float b)
 {
     return 2.f*(float)i+b;
@@ -102,11 +102,11 @@ float fVar_t(int i,
 
 /*UF CODE OF DISTANCE ESTIMATOR:
 init:
-  complex ciFunc_dz = (0,0)
+  complex dz = (0,0)
 loop:
-  ciFunc_dz = @power * #z^(@power-1) * ciFunc_dz + 1
+  dz = @power * #z^(@power-1) * dz + 1
 final:
-  #index = (@power*log(cabs(#z)) * cabs(#z) / cabs(ciFunc_dz))^(1/@power)*/
+  #index = (@power*log(cabs(#z)) * cabs(#z) / cabs(dz))^(1/@power)*/
 
 complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
 {

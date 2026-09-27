@@ -1,0 +1,33 @@
+# case: test_complex_braces
+# fractal: ../tests/fragments/complex_braces.cl
+# inside: clFragments/coloringAlgorithms/gaussian_integer.cl
+# outside: clFragments/coloringAlgorithms/by_iteration.cl
+# useDouble: 0, mode: 0
+# makeCLCode: failed
+# fragment status: fractal=8 inside=0 outside=0
+# fractal message: line 3: '{1., 0.}' is not a valid default for complex parameter 'shift'; expected (re, im) such as (0.5, 0.)
+## parameters
+{
+  "fractalParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "outsideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "insideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  }
+}
+## kernel

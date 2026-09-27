@@ -77,7 +77,7 @@ typedef float4 real4;
 <<included: clFragments/complex.cl>>
 
 //=| functions which are usable in the init, loop, and bailout parts
-float fVar_t(int i,
+float fFunc_t(int i,
     float b)
 {
     return 2.f*(float)i+b;
@@ -242,7 +242,7 @@ __kernel void computeLoop(
 				int4 ciVar_color = getColor(gradient, ciPar_colorDensity * ciVar_min_distance, nColors);
 				int ciVar_pixelIndex = ciVar_xy.y * image_size.x + ciVar_xy.x;
 				int4 ciVar_col = getColor(gradient, ciPar_colorDensity * ciVar_min_distance, nColors);
-				// colors[ciVar_pixelIndex] += (int4)(ciVar_col.x, ciVar_col.y, ciVar_col.z, 256); // ciVar_color;
+				// colors[pixelIndex] += (int4)(col.x, col.y, col.z, 256); // color;
 				// atomic_fetch_add_explicit(&hitCounts[hitY * width + hitX], 1, memory_order_relaxed);
 				atomic_fetch_add(&colorsR[ciVar_pixelIndex], ciVar_col.x); // , memory_order_relaxed, memory_scope_device);
 				atomic_fetch_add(&colorsG[ciVar_pixelIndex], ciVar_col.y); //, memory_order_relaxed);
@@ -280,7 +280,7 @@ __kernel void computeLoop(
 		// float c = 0.01f * ((float)iter + il * lp - il * log(0.5f * log(dot(z, z))));
 
 		// c = sqrt(c);
-		// colors[i].xyzw += getColor(gradient, ciPar_colorDensity * c, nColors);
+		// colors[i].xyzw += getColor(gradient, @colorDensity * c, nColors);
 
 		        }
             }
