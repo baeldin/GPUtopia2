@@ -1,7 +1,6 @@
 __parameters:
 complex parameter exponent = (2., 0.);
-enum parameter test = 0;
-Two, Three, ExponentArgument
+enum parameter test = 0 {Two, Three, ExponentArgument};
 __init:
 //=====| fractal formula init
         complex z = z0;

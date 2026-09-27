@@ -85,7 +85,7 @@ typedef float4 real4;
 <<included: clFragments/complex.cl>>
 
 //=| functions which are usable in the init, loop, and bailout parts
-float fVar_t(int i,
+float fFunc_t(int i,
     float b)
 {
     return 2.f*(float)i+b;
@@ -224,8 +224,8 @@ __kernel void computeLoop(
 	real ciVar_d;
 
                 //=====| coloring init
-		float coVar_il = 1.f / log(coPar_power);  // Inverse log(coPar_power).
-		float coVar_lp = log(log(coPar_bailout)); // log(log coPar_bailout).
+		float coVar_il = 1.f / log(coPar_power);  // Inverse log(power).
+		float coVar_lp = log(log(coPar_bailout)); // log(log bailout).
 
 
                 bool bailedOut = false;

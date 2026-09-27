@@ -1,0 +1,33 @@
+# case: test_unbalanced
+# fractal: ../tests/fragments/unbalanced.cl
+# inside: clFragments/coloringAlgorithms/gaussian_integer.cl
+# outside: clFragments/coloringAlgorithms/by_iteration.cl
+# useDouble: 0, mode: 0
+# makeCLCode: failed
+# fragment status: fractal=7 inside=0 outside=0
+# fractal message: line 6: '(' is not closed in __loop:
+## parameters
+{
+  "fractalParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "outsideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "insideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  }
+}
+## kernel

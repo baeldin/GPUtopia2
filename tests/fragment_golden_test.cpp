@@ -10,7 +10,7 @@
 //   fragment_golden_test <golden dir> [--update] [--actual-dir <dir>]
 //
 // Must run in the directory that contains clFragments/ (GPUtopia2/ in the
-// source tree). --update rewrites the goldens from the current parser.
+// source tree); the extra fragments in ../tests/fragments/ are found from there. --update rewrites the goldens from the current parser.
 // --actual-dir writes the output of every failing case there, for diffing.
 // No OpenCL device is needed: nothing is compiled.
 #include <algorithm>
@@ -85,6 +85,18 @@ namespace
 		add("variant_flame", f, i, o, false, 1);
 		add("variant_double_flame", f, i, o, true, 2);
 		add("variant_aa_diag", "clFragments/diag_AA.cl", "clFragments/diag_AA_col.cl", "clFragments/diag_AA_col.cl");
+		// Hand-written fragments in tests/fragments/: malformed ones that must
+		// give a clear error, and valid ones for cases the real fragments
+		// don't cover. coloring_* files are used as the outside coloring.
+		const std::string testFragments = "../tests/fragments";
+		if (fs::exists(testFragments))
+			for (const auto& t : fragmentsIn(testFragments))
+			{
+				if (fs::path(t).stem().string().rfind("coloring_", 0) == 0)
+					add(caseName("test", t), f, i, t);
+				else
+					add(caseName("test", t), t, i, o);
+			}
 		return cases;
 	}
 
@@ -145,7 +157,14 @@ namespace
 			<< "# makeCLCode: " << outcome << "\n"
 			<< "# fragment status: fractal=" << cf.status.fractalFragmentStatus
 			<< " inside=" << cf.status.insideColoringFragmentStatus
-			<< " outside=" << cf.status.outsideColoringFragmentStatus << "\n"
+			<< " outside=" << cf.status.outsideColoringFragmentStatus << "\n";
+		if (!cf.status.fractalFragmentMessage.empty())
+			out << "# fractal message: " << cf.status.fractalFragmentMessage << "\n";
+		if (!cf.status.insideColoringFragmentMessage.empty())
+			out << "# inside message: " << cf.status.insideColoringFragmentMessage << "\n";
+		if (!cf.status.outsideColoringFragmentMessage.empty())
+			out << "# outside message: " << cf.status.outsideColoringFragmentMessage << "\n";
+		out
 			<< "## parameters\n" << json(cf.params).dump(2) << "\n"
 			<< "## kernel\n" << collapseIncludes(cf.fullCLcode);
 		return out.str();

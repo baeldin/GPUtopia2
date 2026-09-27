@@ -87,7 +87,7 @@ typedef float4 real4;
 
 //=| functions which are usable in the init, loop, and bailout parts
 
-  real fVar_stream_func_pentarls2_X(const real x, const real y,        \
+  real fFunc_stream_func_pentarls2_X(const real x, const real y,        \
     const real a1, const real a2, const real a3, const real a4,            \
     const real b1, const real b2, const real b3, const real b4,            \
     const real os)
@@ -98,7 +98,7 @@ typedef float4 real4;
     real jy = -b4*sin(a4*x+b4*y+os);
     return gy+hy+iy+jy;
 }
-  real stream_func_pentarls2_Y(const real x, const real y,        \
+  real fFunc_stream_func_pentarls2_Y(const real x, const real y,        \
     const real a1, const real a2, const real a3, const real a4,            \
     const real b1, const real b2, const real b3, const real b4,            \
     const real os)
@@ -227,11 +227,11 @@ __kernel void computeLoop(
                 {
                     //=========| fractal formula loop
             z += (real2)(
-                fPar_c1 * fVar_stream_func_pentarls2_X(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) + 
-                fPar_c2 * fVar_stream_func_pentarls2_X(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
+                fPar_c1 * fFunc_stream_func_pentarls2_X(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) + 
+                fPar_c2 * fFunc_stream_func_pentarls2_X(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
                 fPar_offsetReal,
-                fPar_c1 * stream_func_pentarls2_Y(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
-                fPar_c2 * stream_func_pentarls2_Y(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
+                fPar_c1 * fFunc_stream_func_pentarls2_Y(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
+                fPar_c2 * fFunc_stream_func_pentarls2_Y(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
                 fPar_offsetImag);
 
                     //=| factal bailout function
@@ -279,11 +279,11 @@ __kernel void computeLoop(
                 {
                     //=========| fractal formula loop
             z += (real2)(
-                fPar_c1 * fVar_stream_func_pentarls2_X(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) + 
-                fPar_c2 * fVar_stream_func_pentarls2_X(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
+                fPar_c1 * fFunc_stream_func_pentarls2_X(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) + 
+                fPar_c2 * fFunc_stream_func_pentarls2_X(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
                 fPar_offsetReal,
-                fPar_c1 * stream_func_pentarls2_Y(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
-                fPar_c2 * stream_func_pentarls2_Y(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
+                fPar_c1 * fFunc_stream_func_pentarls2_Y(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
+                fPar_c2 * fFunc_stream_func_pentarls2_Y(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
                 fPar_offsetImag);
 
                     //=========| coloring loop

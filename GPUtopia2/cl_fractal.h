@@ -189,9 +189,13 @@ struct clFractalStatus
 {
 	bool done = false;
 	bool filesOK = false;
+	// fragment::Status codes and the parser's "line N: ..." messages
 	int fractalFragmentStatus = 0;
 	int insideColoringFragmentStatus = 0;
 	int outsideColoringFragmentStatus = 0;
+	std::string fractalFragmentMessage;
+	std::string insideColoringFragmentMessage;
+	std::string outsideColoringFragmentMessage;
 };
 
 class clFractal;
@@ -297,6 +301,9 @@ public:
 		this->status.fractalFragmentStatus = 0;
 		this->status.outsideColoringFragmentStatus = 0;
 		this->status.insideColoringFragmentStatus = 0;
+		this->status.fractalFragmentMessage.clear();
+		this->status.outsideColoringFragmentMessage.clear();
+		this->status.insideColoringFragmentMessage.clear();
 	}
 	clFractalContainer toExport()
 	{

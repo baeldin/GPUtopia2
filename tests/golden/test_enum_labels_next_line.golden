@@ -1,0 +1,33 @@
+# case: test_enum_labels_next_line
+# fractal: ../tests/fragments/enum_labels_next_line.cl
+# inside: clFragments/coloringAlgorithms/gaussian_integer.cl
+# outside: clFragments/coloringAlgorithms/by_iteration.cl
+# useDouble: 0, mode: 0
+# makeCLCode: failed
+# fragment status: fractal=8 inside=0 outside=0
+# fractal message: line 3: '0' is not a valid default for enum parameter 'shape'; expected the default's index and the labels, such as 0 {First, Second}
+## parameters
+{
+  "fractalParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "outsideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "insideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  }
+}
+## kernel

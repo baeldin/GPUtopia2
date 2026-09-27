@@ -77,7 +77,7 @@ typedef float4 real4;
 <<included: clFragments/complex.cl>>
 
 //=| functions which are usable in the init, loop, and bailout parts
-float fVar_t(int i,
+float fFunc_t(int i,
     float b)
 {
     return 2.f*(float)i+b;
