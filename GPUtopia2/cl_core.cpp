@@ -24,7 +24,7 @@ void clCore::setContext()
     this->context = ctx;
 }
 
-void clCore::setQueue()
+cl::CommandQueue clCore::makeQueue()
 {
     // Query for the extension support first.
     if (this->device.getInfo<CL_DEVICE_EXTENSIONS>().find("cl_khr_priority_hints") != std::string::npos)
@@ -35,26 +35,21 @@ void clCore::setQueue()
         };
         // Create the command queue using the C API.
         cl_command_queue cq = clCreateCommandQueueWithProperties(context(), device(), props, &this->queueError);
-        if (this->queueError != CL_SUCCESS)
-        {
-            std::cerr << "clCreateCommandQueueWithProperties failed with error: " << this->queueError << "\n";
-            // Fall back to a default queue.
-            this->queue = cl::CommandQueue(context, device, 0, &this->queueError);
-        }
-        else
-        {
-            // Wrap the cl_command_queue in a cl::CommandQueue.
-            this->queue = cl::CommandQueue(cq);
-        }
+        if (this->queueError == CL_SUCCESS)
+            return cl::CommandQueue(cq); // takes ownership
+        std::cerr << "clCreateCommandQueueWithProperties failed with error: " << this->queueError << "\n";
+        // Fall back to a default queue.
     }
-    else
-    {
-        // Extension not supported; create a default command queue.
-        this->queue = cl::CommandQueue(this->context, this->device, 0, &this->queueError);
-        if (this->queueError != CL_SUCCESS) {
-            std::cout << "Failed to create command queue. Error code: " << this->queueError << std::endl;
-        }
-    }
+    cl::CommandQueue q(this->context, this->device, 0, &this->queueError);
+    if (this->queueError != CL_SUCCESS)
+        std::cout << "Failed to create command queue. Error code: " << this->queueError << std::endl;
+    return q;
+}
+
+void clCore::setQueue()
+{
+    this->queue = makeQueue();
+    this->secondQueue = makeQueue();
 }
 
 cl_int clCore::compileNewKernel(clKernelContainer& kc, const std::string& fullCLcode,
@@ -167,22 +162,25 @@ void clCore::compileFractalKernel(clLayerState& ls, const std::string& fullCLcod
     this->compileNewKernel(ls.fractalKernel, fullCLcode, "computeLoop");
 }
 
-float clCore::runFractalKernel(clLayerState& ls) const
+void clCore::enqueueFractalBand(clLayerState& ls, const int firstPixel, const int pixelCount,
+    const int queueIndex, cl::Event& done) const
 {
-    cl_int local_size = WG_SIZE;
-    cl_int global_size = static_cast<cl_int>(std::ceil(ls.currentRenderSize / static_cast<float>(local_size)) * local_size);
-    cl_int err = CL_SUCCESS;
-    cl::NDRange global_range(global_size);
-    cl::NDRange local_range(local_size);
-    auto t1 = std::chrono::high_resolution_clock::now();
-    err = this->queue.enqueueNDRangeKernel(ls.fractalKernel.kernel, cl::NullRange, global_range, local_range);
-    if (err != CL_SUCCESS) {
+    // The work-item index is the pixel index: the global offset selects the
+    // band, and the kernel skips the work-items the rounding adds at the end.
+    const cl_int local_size = WG_SIZE;
+    const cl_int global_size = (pixelCount + local_size - 1) / local_size * local_size;
+    const cl::CommandQueue& q = queueIndex == 0 ? this->queue : this->secondQueue;
+    const cl_int err = q.enqueueNDRangeKernel(ls.fractalKernel.kernel, cl::NDRange(firstPixel),
+        cl::NDRange(global_size), cl::NDRange(local_size), nullptr, &done);
+    if (err != CL_SUCCESS)
         std::cerr << "Failed to enqueue kernel. Error code: " << err << std::endl;
-    }
+    q.flush();
+}
+
+void clCore::finishQueues() const
+{
     this->queue.finish();
-    auto t2 = std::chrono::high_resolution_clock::now();
-    std::chrono::duration<double> time_span = std::chrono::duration_cast<std::chrono::duration<double>>(t2 - t1);
-    return static_cast<float>(time_span.count());
+    this->secondQueue.finish();
 }
 
 void clCore::compileImgKernel(clLayerState& ls)

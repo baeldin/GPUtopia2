@@ -65,7 +65,7 @@ struct GpuResult
 	bool cancelled = false;
 	KernelBuildStatus build;   // CompileImg / CompileFractal
 	uint32_t samplesDone = 0;  // Render / Tonemap
-	std::vector<float> timings;// Render: seconds per kernel launch
+	std::vector<float> timings;// Render: seconds per sample batch, all of its bands
 	std::vector<color> image;  // Render / Tonemap: tonemapped image, empty if cancelled
 };
 
