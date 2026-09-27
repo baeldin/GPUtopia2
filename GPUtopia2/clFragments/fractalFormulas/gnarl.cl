@@ -1,6 +1,6 @@
 __parameters:
     real parameter c1 = 0.01f;
-    real parameter f1 = 5.f
+    real parameter f1 = 5.f;
     real parameter c2 = 0.05f;
     real parameter f2 = 15.f;
     real parameter c3 = 0.005f;

@@ -1,6 +1,6 @@
 __parameters:
     float parameter c1 = 0.01f;
-    float parameter f1 = 5.f
+    float parameter f1 = 5.f;
     float parameter c2 = 0.05f;
     float parameter f2 = 15.f;
     float parameter c3 = 0.005f;

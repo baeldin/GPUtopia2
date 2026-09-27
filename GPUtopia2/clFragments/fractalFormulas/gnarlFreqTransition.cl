@@ -1,8 +1,8 @@
 __parameters:
-    complex parameter Weight1 = 1.;
-    complex parameter Freq1 = 1.;
-    complex parameter Weight2 = 0.01;
-    complex parameter Freq2 = 1.;
+    complex parameter Weight1 = (1., 0.);
+    complex parameter Freq1 = (1., 0.);
+    complex parameter Weight2 = (0.01, 0.);
+    complex parameter Freq2 = (1., 0.);
 __init:
 //=====| fractal formula init
         complex z = z0;
