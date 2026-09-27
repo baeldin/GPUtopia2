@@ -91,8 +91,11 @@ extern const TransferLUT transferLUT;
 
 inline int transferLUTIndex(const float x)
 {
-    const float c = (x < 0.f) ? 0.f : (x > 1.f) ? 1.f : x;
-    return (int)(c * (float)(transferLUTSize - 1) + 0.5f);
+    // Written so that NaN lands on 0: (int)NaN is undefined, in practice
+    // INT_MIN, which would read far outside the table.
+    if (!(x > 0.f)) return 0;
+    if (x >= 1.f) return transferLUTSize - 1;
+    return (int)(x * (float)(transferLUTSize - 1) + 0.5f);
 }
 
 inline color fastSRGBtoLinear(const color& c)

@@ -254,6 +254,31 @@ int main()
 		CHECK(meanAbsDiff(D.layerImageLinear, src) < 1e-6);
 	}
 
+	std::printf("O flame coloring that leaves pixels empty\n");
+	{
+		// buddha.cl only plots orbit points; in flame mode the tonemapping
+		// used to turn every pixel without a hit into NaN, which crashed the
+		// compositor's table lookup.
+		L().cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/buddha.cl";
+		L().markChanged(Change::Fragments);
+		L().cf.mode = 1;
+		L().markChanged(Change::Code);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && L().cf.status.done);
+		size_t nan = 0, empty = 0;
+		for (const color& c : L().layerImageLinear)
+		{
+			if (c.r != c.r || c.g != c.g || c.b != c.b || c.a != c.a) nan++;
+			if (c.a == 0.f) empty++;
+		}
+		std::printf("  %zu empty pixels, %zu NaN\n", empty, nan);
+		CHECK(empty > 0);
+		CHECK(nan == 0);
+		CHECK(transferLUTIndex(std::nanf("")) == 0);
+		CHECK(transferLUTIndex(-1.f) == 0);
+		CHECK(transferLUTIndex(INFINITY) == transferLUTSize - 1);
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }
