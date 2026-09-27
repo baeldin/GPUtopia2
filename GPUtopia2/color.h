@@ -3,6 +3,7 @@
 #include <vector>
 #include <iostream>
 #include <cmath>
+#include <cstdint>
 #include <CL/opencl.h>
 
 #include "json.hpp"
@@ -72,4 +73,39 @@ std::ostream& operator<<(std::ostream& os, const color& c);
 color clamp(const color& c);
 color sRGBtoLinear(const color& c);
 color linearToSRGB(const color& c);
+
+// Table-based sRGB transfer for whole images, where the pow()-based functions
+// above are too slow: a 4K image is 25 million channel conversions. 8192 steps
+// keep the worst-case error, in the toe where the curve is steepest, below
+// half of an 8-bit code value. Alpha is coverage and is passed through.
+constexpr int transferLUTSize = 8192;
+
+struct TransferLUT
+{
+    float toSRGB[transferLUTSize];
+    uint8_t toSRGB8[transferLUTSize]; // toSRGB as an 8-bit code value
+    float toLinear[transferLUTSize];
+    TransferLUT();
+};
+extern const TransferLUT transferLUT;
+
+inline int transferLUTIndex(const float x)
+{
+    const float c = (x < 0.f) ? 0.f : (x > 1.f) ? 1.f : x;
+    return (int)(c * (float)(transferLUTSize - 1) + 0.5f);
+}
+
+inline color fastSRGBtoLinear(const color& c)
+{
+    return color(transferLUT.toLinear[transferLUTIndex(c.r)],
+        transferLUT.toLinear[transferLUTIndex(c.g)],
+        transferLUT.toLinear[transferLUTIndex(c.b)], c.a);
+}
+
+inline color fastLinearToSRGB(const color& c)
+{
+    return color(transferLUT.toSRGB[transferLUTIndex(c.r)],
+        transferLUT.toSRGB[transferLUTIndex(c.g)],
+        transferLUT.toSRGB[transferLUTIndex(c.b)], c.a);
+}
 

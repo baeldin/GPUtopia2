@@ -14,9 +14,9 @@ void refreshTexture(GLuint& texture, const int sizeX, const int sizeY, std::vect
 
 namespace compositor
 {
-	// Take a freshly tonemapped image for the layer and decode it to linear
-	// light for blending.
-	void storeLayerImage(FractalLayer& layer, std::vector<color>&& image);
+	// Take a freshly tonemapped image for the layer, already decoded to linear
+	// light by the GPU worker.
+	void storeLayerImage(FractalLayer& layer, std::vector<color>&& linearImage);
 
 	// If any layer image changed or the stack was edited, composite the visible
 	// layers back-to-front and upload the result to the viewport texture.

@@ -29,3 +29,16 @@ color linearToSRGB(const color& c)
 {
 	return color(linearToSRGB(c.r), linearToSRGB(c.g), linearToSRGB(c.b), c.a);
 }
+
+TransferLUT::TransferLUT()
+{
+	for (int i = 0; i < transferLUTSize; i++)
+	{
+		const float x = (float)i / (float)(transferLUTSize - 1);
+		toSRGB[i] = linearToSRGB(x);
+		toSRGB8[i] = static_cast<uint8_t>(std::lround(clamp(toSRGB[i]) * 255.f));
+		toLinear[i] = sRGBtoLinear(x);
+	}
+}
+
+const TransferLUT transferLUT;

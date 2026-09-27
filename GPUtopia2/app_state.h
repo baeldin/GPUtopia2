@@ -33,7 +33,10 @@ struct AppState
 	bool layerChanged = false;
 
 	// viewport texture and the images feeding it
-	GLuint textureID = 0;
+	GLuint textureID = 0;          // RGBA8, recreated only when the image size changes
+	int textureWidth = 0;
+	int textureHeight = 0;
+	std::vector<uint8_t> textureRGBA8; // staging for the texture upload
 	bool updateTexture = false;
 	// Set by the Layers window when visibility, opacity or stacking order
 	// changed but no layer produced a new image; forces a re-blend anyway.

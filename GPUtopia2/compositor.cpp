@@ -29,75 +29,19 @@ void makeTexture(GLuint& texture, const int sizeX, const int sizeY, std::vector<
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, sizeX, sizeY, 0, GL_RGBA, GL_FLOAT, imgData.data());
 }
 
-// refresh image
+// Replace the contents of an existing texture of the same size, keeping its
+// storage and format (the viewport texture is 8-bit; GL converts the floats).
 void refreshTexture(GLuint& texture, const int sizeX, const int sizeY, std::vector<color>& imgData)
 {
 	glBindTexture(GL_TEXTURE_2D, texture);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, sizeX, sizeY, 0, GL_RGBA, GL_FLOAT, imgData.data());
-}
-
-namespace
-{
-	// The screen applies the sRGB curve to whatever value it is handed, so the
-	// light a pixel actually emits is sRGBtoLinear(value) no matter which tone
-	// curve produced it - the escape-time linearToSRGB or the flame gamma.
-	// Blending has to happen on those decoded values.
-	//
-	// color.h's conversions are pow()-based and the compositor runs a few
-	// million of them per re-blend, so go through a table. 8192 steps keeps the
-	// worst-case error, in the toe where the curve is steepest, below half of an
-	// 8-bit code value.
-	constexpr int transferLUTSize = 8192;
-
-	struct TransferLUT
-	{
-		float toSRGB[transferLUTSize];
-		float toLinear[transferLUTSize];
-		TransferLUT()
-		{
-			for (int i = 0; i < transferLUTSize; i++)
-			{
-				const float x = (float)i / (float)(transferLUTSize - 1);
-				toSRGB[i] = linearToSRGB(x);
-				toLinear[i] = sRGBtoLinear(x);
-			}
-		}
-	};
-	const TransferLUT transferLUT;
-
-	inline int lutIndex(const float x)
-	{
-		const float c = (x < 0.f) ? 0.f : (x > 1.f) ? 1.f : x;
-		return (int)(c * (float)(transferLUTSize - 1) + 0.5f);
-	}
-
-	inline color toLinear(const color& c)
-	{
-		return color(transferLUT.toLinear[lutIndex(c.r)],
-			transferLUT.toLinear[lutIndex(c.g)],
-			transferLUT.toLinear[lutIndex(c.b)], c.a);
-	}
-
-	inline color toSRGB(const color& c)
-	{
-		return color(transferLUT.toSRGB[lutIndex(c.r)],
-			transferLUT.toSRGB[lutIndex(c.g)],
-			transferLUT.toSRGB[lutIndex(c.b)], c.a);
-	}
-
+	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, sizeX, sizeY, GL_RGBA, GL_FLOAT, imgData.data());
 }
 
 namespace compositor
 {
-	void storeLayerImage(FractalLayer& layer, std::vector<color>&& image)
+	void storeLayerImage(FractalLayer& layer, std::vector<color>&& linearImage)
 	{
-		layer.layerImage = std::move(image);
-		// Decode once here rather than once per re-blend: the composite
-		// also runs when only an opacity slider moved.
-		const size_t pixels = layer.layerImage.size();
-		layer.layerImageLinear.resize(pixels);
-		for (size_t p = 0; p < pixels; p++)
-			layer.layerImageLinear[p] = toLinear(layer.layerImage[p]);
+		layer.layerImageLinear = std::move(linearImage);
 	}
 
 	void compositeAndUpload(AppState& app)
@@ -153,17 +97,42 @@ namespace compositor
 					dst.a = as + ab * invAs;
 				}
 			}
-			// Back to display space for the texture, the PNG export and the
-			// navigation preview, all of which expect encoded values.
-			for (auto& p : app.textureColors) p = toSRGB(p);
+			// Back to display space for the PNG export and the navigation
+			// preview, which expect encoded values, and to 8 bits per channel
+			// for the texture: the screen shows no more, and it is a quarter
+			// of the float data to upload.
+			app.textureRGBA8.resize(4 * app.textureColors.size());
+			uint8_t* out = app.textureRGBA8.data();
+			for (auto& p : app.textureColors)
+			{
+				const int r = transferLUTIndex(p.r), g = transferLUTIndex(p.g), b = transferLUTIndex(p.b);
+				const float a = (p.a < 0.f) ? 0.f : (p.a > 1.f) ? 1.f : p.a;
+				p = color(transferLUT.toSRGB[r], transferLUT.toSRGB[g], transferLUT.toSRGB[b], p.a);
+				*out++ = transferLUT.toSRGB8[r];
+				*out++ = transferLUT.toSRGB8[g];
+				*out++ = transferLUT.toSRGB8[b];
+				*out++ = static_cast<uint8_t>(a * 255.f + 0.5f);
+			}
 			app.compositeDirty = false;
 			app.updateTexture = true;
 		}
-		// create texture from the image
+		// Upload into the existing texture; it is only recreated when the
+		// image size changes.
 		if (app.updateTexture) {
 			const clFractalImage& img = app.active().cf.image;
-			glDeleteTextures(1, &app.textureID);
-			makeTexture(app.textureID, img.size.x, img.size.y, app.textureColors);
+			if (app.textureID == 0 || app.textureWidth != img.size.x || app.textureHeight != img.size.y)
+			{
+				glDeleteTextures(1, &app.textureID);
+				prepTexture(app.textureID);
+				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, img.size.x, img.size.y, 0, GL_RGBA, GL_UNSIGNED_BYTE, app.textureRGBA8.data());
+				app.textureWidth = img.size.x;
+				app.textureHeight = img.size.y;
+			}
+			else
+			{
+				glBindTexture(GL_TEXTURE_2D, app.textureID);
+				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, img.size.x, img.size.y, GL_RGBA, GL_UNSIGNED_BYTE, app.textureRGBA8.data());
+			}
 			app.updateTexture = false;
 		}
 	}
