@@ -1,0 +1,259 @@
+// Headless test of the layer scheduler, the GPU worker and the change events.
+//
+// Drives AppState through the same per-frame calls as mainView::mainViewPort
+// (beginFrame, applyChanges, step), without ImGui or OpenGL, and makes edits
+// the way the UI does: change cf, then markChanged() on the layer. Needs an
+// OpenCL device and must run where clFragments/ is (the build directory).
+// Exits with 77 when OpenCL cannot be initialised, which ctest reports as
+// skipped.
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <exception>
+#include <memory>
+#include <thread>
+
+#include "app_state.h"
+#include "history.h"
+#include "layer_manager.h"
+#include "layer_scheduler.h"
+#include "layer_sync.h"
+#include "log.h"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+static void frame(AppState& app)
+{
+	layers::beginFrame(app);
+	layerSync::applyChanges(app);
+	scheduler::step(app);
+	std::this_thread::sleep_for(std::chrono::milliseconds(2));
+}
+
+static bool idle(AppState& app)
+{
+	for (auto& lp : app.layers)
+	{
+		const FractalLayer& L = *lp;
+		if (L.needsStartup || L.jobsInFlight || L.compiling() || L.pendingChanges) return false;
+		if (L.visible && !L.hasError() && !L.cf.status.done) return false;
+	}
+	return true;
+}
+
+static int runUntilIdle(AppState& app, int maxFrames = 20000)
+{
+	int n = 0;
+	do { frame(app); n++; } while (!idle(app) && n < maxFrames);
+	return n;
+}
+
+static double meanLuma(const std::vector<color>& img)
+{
+	double s = 0;
+	for (auto& c : img) s += c.r + c.g + c.b;
+	return img.empty() ? -1 : s / (3.0 * img.size());
+}
+
+static double meanAbsDiff(const std::vector<color>& a, const std::vector<color>& b)
+{
+	if (a.size() != b.size() || a.empty()) return 1e9;
+	double s = 0;
+	for (size_t i = 0; i < a.size(); i++) s += std::fabs(a[i].r - b[i].r) + std::fabs(a[i].g - b[i].g) + std::fabs(a[i].b - b[i].b);
+	return s / (3.0 * a.size());
+}
+
+int main()
+{
+	g_logLevel = LogLevel::Warn;
+	std::unique_ptr<AppState> appOwner;
+	try {
+		appOwner = std::make_unique<AppState>();
+	}
+	catch (const std::exception& e) {
+		std::printf("SKIP: no usable OpenCL device (%s)\n", e.what());
+		return 77;
+	}
+	AppState& app = *appOwner;
+	auto L = [&]() -> FractalLayer& { return app.active(); };
+
+	std::printf("A startup\n");
+	int frames = runUntilIdle(app);
+	std::printf("  frames=%d\n", frames);
+	CHECK(app.layers.size() == 2);
+	for (auto& lp : app.layers)
+	{
+		CHECK(lp->fractalKernelReady && lp->imgKernelReady && !lp->hasError());
+		CHECK(lp->cf.image.current_sample_count == lp->cf.image.target_sample_count);
+		CHECK(lp->layerImage.size() == size_t(lp->cf.image.size.x * lp->cf.image.size.y));
+	}
+	const std::vector<color> startImg = L().layerImage;
+	std::printf("  mean luma %.4f\n", meanLuma(startImg));
+	CHECK(meanLuma(startImg) > 0.05);
+	const size_t hist0 = L().history.size();
+	CHECK(hist0 == 1);
+
+	std::printf("B parameter change in the middle of a long render\n");
+	L().cf.image.targetQuality = 9;
+	L().markChanged(Change::Render);
+	int f = 0;
+	do { frame(app); f++; } while (!(L().cf.image.current_sample_count > 0 && L().cf.image.current_sample_count < L().cf.image.target_sample_count) && f < 20000);
+	std::printf("  interrupted at %u / %u samples\n", L().cf.image.current_sample_count, L().cf.image.target_sample_count);
+	L().cf.params.fractalParameterMaps.enumParameters["test"].first.value = 1; // z^3
+	L().markChanged(Change::Render);
+	runUntilIdle(app);
+	CHECK(L().cf.status.done);
+	CHECK(L().history.size() == hist0 + 2);
+	const std::vector<color> cubicImg = L().layerImage;
+	CHECK(meanAbsDiff(cubicImg, startImg) > 0.01);
+	L().cf.params.fractalParameterMaps.enumParameters["test"].first.value = 0;
+	L().cf.image.targetQuality = 3;
+	L().markChanged(Change::Render);
+	runUntilIdle(app);
+	const std::vector<color> floatImg = L().layerImage;
+	std::printf("  back to z^2 at quality 3: diff to startup image %.5f\n", meanAbsDiff(floatImg, startImg));
+	CHECK(meanAbsDiff(floatImg, startImg) < 1e-6);
+
+	std::printf("C switch to double precision\n");
+	L().cf.useDouble = true;
+	L().markChanged(Change::Code);
+	runUntilIdle(app);
+	CHECK(L().fractalKernelReady && !L().hasError());
+	CHECK(L().cf.fullCLcode.find("#define USE_DOUBLE") != std::string::npos);
+	std::printf("  double vs float diff %.5f\n", meanAbsDiff(L().layerImage, floatImg));
+	CHECK(meanAbsDiff(L().layerImage, floatImg) < 0.02);
+
+	std::printf("D tonemap-only change\n");
+	const size_t timingsBefore = L().cf.timings.size();
+	app.compositeDirty = false;
+	L().cf.frs.brightness = 7.f;
+	L().markChanged(Change::Tonemap);
+	runUntilIdle(app);
+	for (int i = 0; i < 20 && !app.compositeDirty; i++) frame(app);
+	CHECK(app.compositeDirty);                        // a new image arrived
+	CHECK(L().cf.timings.size() == timingsBefore);    // without rendering again
+
+	std::printf("E switch fractal fragment\n");
+	L().cf.fractalCLFragmentFile = "clFragments/fractalFormulas/burningship.cl";
+	L().markChanged(Change::Fragments);
+	runUntilIdle(app);
+	CHECK(L().cf.fractalCLFragmentFile == "clFragments/fractalFormulas/burningship.cl");
+	CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+	const std::vector<color> shipImg = L().layerImage;
+	CHECK(meanAbsDiff(shipImg, L().layerImage) == 0 && meanAbsDiff(shipImg, floatImg) > 0.01);
+
+	std::printf("F undo back to mandelbrot\n");
+	undo(L());
+	runUntilIdle(app);
+	CHECK(L().cf.fractalCLFragmentFile == "clFragments/fractalFormulas/mandelbrot.cl");
+	CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+	CHECK(meanAbsDiff(L().layerImage, shipImg) > 0.01);
+
+	std::printf("G linked navigation\n");
+	FractalLayer& other = *app.layers[1];
+	const double otherZoom = other.cf.image.zoom;
+	L().cf.image.zoom *= 2.;
+	L().markChanged(Change::Navigation);
+	runUntilIdle(app);
+	CHECK(std::fabs(other.cf.image.zoom - 2. * otherZoom) < 1e-12);
+	CHECK(other.cf.status.done);
+
+	std::printf("H rapid edits while rendering\n");
+	L().cf.image.targetQuality = 8;
+	L().markChanged(Change::Render);
+	for (int i = 0; i < 60; i++) { L().cf.image.angle += 1.f; L().markChanged(Change::Navigation); frame(app); }
+	runUntilIdle(app);
+	CHECK(L().cf.status.done && other.cf.status.done);
+	CHECK(L().cf.image.current_sample_count == L().cf.image.target_sample_count);
+
+	std::printf("I image size that is not a multiple of 256\n");
+	L().cf.image.size = clSize(333, 217);
+	L().markChanged(Change::Size);
+	runUntilIdle(app);
+	for (auto& lp : app.layers)
+	{
+		CHECK(lp->layerImage.size() == size_t(333 * 217));
+		CHECK(lp->cf.status.done);
+	}
+
+	std::printf("J remove a layer while it renders\n");
+	app.layers[1]->cf.image.targetQuality = 12;
+	app.layers[1]->markChanged(Change::Render);
+	for (int i = 0; i < 5; i++) frame(app);
+	layers::requestRemoveLayer(app, 1);
+	runUntilIdle(app);
+	CHECK(app.layers.size() == 1);
+	CHECK(L().cf.status.done);
+
+	std::printf("K idle frames record nothing\n");
+	{
+		const size_t h = L().history.size();
+		for (int i = 0; i < 30; i++) frame(app);
+		CHECK(L().history.size() == h);
+		CHECK(L().cf.status.done);
+	}
+
+	std::printf("L undo of a precision toggle rebuilds the kernel and keeps parameters\n");
+	{
+		L().cf.params.fractalParameterMaps.complexParameters["exponent"].first = Complex<double>(2.5, 0.);
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		const bool wasDouble = L().cf.useDouble;
+		L().cf.useDouble = !wasDouble;
+		L().markChanged(Change::Code);
+		runUntilIdle(app);
+		CHECK((L().cf.fullCLcode.find("#define USE_DOUBLE") != std::string::npos) == !wasDouble);
+		const uint64_t seqBefore = L().compileSeq;
+		undo(L());
+		runUntilIdle(app);
+		CHECK(L().cf.useDouble == wasDouble);
+		CHECK(L().compileSeq == seqBefore + 1);
+		CHECK((L().cf.fullCLcode.find("#define USE_DOUBLE") != std::string::npos) == wasDouble);
+		CHECK(L().cf.params.fractalParameterMaps.complexParameters["exponent"].first.x == 2.5);
+		CHECK(L().fractalKernelReady && L().cf.status.done);
+		// undoing a parameter change does not rebuild
+		const uint64_t seq2 = L().compileSeq;
+		undo(L());
+		runUntilIdle(app);
+		CHECK(L().compileSeq == seq2);
+		CHECK(L().cf.params.fractalParameterMaps.complexParameters["exponent"].first.x == 2.);
+		CHECK(!L().cf.fullCLcode.empty());
+		CHECK(L().cf.status.done);
+	}
+
+	std::printf("M an edit after undo drops the redo steps\n");
+	{
+		L().cf.maxIter = 150; L().markChanged(Change::Render); runUntilIdle(app);
+		L().cf.maxIter = 200; L().markChanged(Change::Render); runUntilIdle(app);
+		undo(L()); runUntilIdle(app);
+		CHECK(L().cf.maxIter == 150);
+		L().cf.maxIter = 300; L().markChanged(Change::Render); runUntilIdle(app);
+		CHECK(L().historyIndex == (int)L().history.size() - 1);
+		CHECK(L().history.back().maxIter == 300);
+		redo(L()); runUntilIdle(app);
+		CHECK(L().cf.maxIter == 300);
+		undo(L()); runUntilIdle(app);
+		CHECK(L().cf.maxIter == 150);
+	}
+
+	std::printf("N duplicate keeps the parameters\n");
+	{
+		L().cf.params.fractalParameterMaps.enumParameters["test"].first.value = 1;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		const std::vector<color> src = L().layerImage;
+		const size_t h = L().history.size();
+		const int copy = layers::duplicateLayer(app, app.activeLayer);
+		runUntilIdle(app);
+		FractalLayer& D = *app.layers[copy];
+		CHECK(D.cf.params.fractalParameterMaps.enumParameters["test"].first.value == 1);
+		CHECK(D.history.size() == h);
+		CHECK(D.cf.status.done && D.fractalKernelReady);
+		std::printf("  copy vs source diff %.6f\n", meanAbsDiff(D.layerImage, src));
+		CHECK(meanAbsDiff(D.layerImage, src) < 1e-6);
+	}
+
+	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
+	return failures ? 1 : 0;
+}

@@ -13,8 +13,8 @@ find_package(GLEW REQUIRED)
 find_package(tinyfiledialogs CONFIG REQUIRED)
 find_package(Stb REQUIRED)
 
-set(SOURCES
-    GPUtopia2/main.cpp
+# Everything except main(), so the tests can link the same code as the app.
+set(CORE_SOURCES
     GPUtopia2/display.cpp
     GPUtopia2/app_menu.cpp
     GPUtopia2/compositor.cpp
@@ -44,17 +44,17 @@ set(SOURCES
     GPUtopia2/test_gradients.cpp
 )
 
-add_executable(${PROJECT_NAME} ${SOURCES})
+add_library(GPUtopia2Core STATIC ${CORE_SOURCES})
 
-target_include_directories(${PROJECT_NAME} PRIVATE
+target_include_directories(GPUtopia2Core PUBLIC
     GPUtopia2
     ${Stb_INCLUDE_DIR}
 )
 
 # GLEW includes GL/glu.h by default which may not be installed; we don't use GLU.
-target_compile_definitions(${PROJECT_NAME} PRIVATE GLEW_NO_GLU)
+target_compile_definitions(GPUtopia2Core PUBLIC GLEW_NO_GLU)
 
-target_link_libraries(${PROJECT_NAME} PRIVATE
+target_link_libraries(GPUtopia2Core PUBLIC
     OpenGL::GL
     glfw
     imgui::imgui
@@ -62,6 +62,9 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     GLEW::GLEW
     tinyfiledialogs::tinyfiledialogs
 )
+
+add_executable(${PROJECT_NAME} GPUtopia2/main.cpp)
+target_link_libraries(${PROJECT_NAME} PRIVATE GPUtopia2Core)
 
 # Copy runtime assets to the build directory
 set(ASSET_FILES
@@ -75,3 +78,17 @@ endforeach()
 
 # Copy clFragments directory to build directory
 file(COPY GPUtopia2/clFragments DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+
+# --- Tests ---
+# They need an OpenCL device and run in the build directory, where the
+# clFragments copy is. Run with `ctest` or `ctest --output-on-failure`.
+option(GPUTOPIA2_BUILD_TESTS "Build the tests" ON)
+if(GPUTOPIA2_BUILD_TESTS)
+    enable_testing()
+    add_executable(scheduler_test tests/scheduler_test.cpp)
+    target_link_libraries(scheduler_test PRIVATE GPUtopia2Core)
+    add_test(NAME scheduler COMMAND scheduler_test
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    # exit code 77: no usable OpenCL device
+    set_tests_properties(scheduler PROPERTIES SKIP_RETURN_CODE 77)
+endif()
