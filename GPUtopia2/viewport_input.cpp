@@ -15,6 +15,10 @@ namespace input
 		FractalLayer& L = app.active();
 		clFractal& cf = L.cf;
 		ImGuiIO& io = ImGui::GetIO();
+		// While a text field has the keyboard, Ctrl+Z and friends are its own
+		// (ImGui's text undo), not the application's.
+		if (io.WantTextInput)
+			return;
 		// Check if Ctrl is held and the key was just pressed (without auto-repeat):
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N, false))
 			newCLF(L);
@@ -41,7 +45,12 @@ namespace input
 		fractalNavigationParameters& nav = app.nav;
 		ImGuiIO& io = ImGui::GetIO();
 
-		if (ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+		// Navigation drags only start on the fractal image; a Ctrl-drag on a
+		// slider elsewhere must not pan. The hover state is from the previous
+		// frame, as the image is drawn after this.
+		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+			app.dragFromViewport = app.viewportHovered;
+		if (app.dragFromViewport && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
 		{
 			if (io.KeyCtrl)
 			{
