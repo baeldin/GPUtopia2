@@ -1,0 +1,310 @@
+# case: variant_aa_diag
+# fractal: clFragments/diag_AA.cl
+# inside: clFragments/diag_AA_col.cl
+# outside: clFragments/diag_AA_col.cl
+# useDouble: 0, mode: 0
+# makeCLCode: ok
+# fragment status: fractal=0 inside=0 outside=0
+## parameters
+{
+  "fractalParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "outsideColoringParameterMaps": {
+    "integerParameters": {
+      "diag_sample_count": [
+        55,
+        4
+      ]
+    },
+    "boolParameters": {},
+    "realParameters": {
+      "dot_size": [
+        0.04,
+        6
+      ],
+      "gaussian_scale": [
+        1.0,
+        7
+      ]
+    },
+    "complexParameters": {},
+    "enumParameters": {
+      "pattern": [
+        {
+          "value": 0,
+          "labels": [
+            "Lattice",
+            "Tent",
+            "Disc",
+            "Gaussian"
+          ]
+        },
+        5
+      ]
+    }
+  },
+  "insideColoringParameterMaps": {
+    "integerParameters": {
+      "diag_sample_count": [
+        55,
+        0
+      ]
+    },
+    "boolParameters": {},
+    "realParameters": {
+      "dot_size": [
+        0.04,
+        2
+      ],
+      "gaussian_scale": [
+        1.0,
+        3
+      ]
+    },
+    "complexParameters": {},
+    "enumParameters": {
+      "pattern": [
+        {
+          "value": 0,
+          "labels": [
+            "Lattice",
+            "Tent",
+            "Disc",
+            "Gaussian"
+          ]
+        },
+        1
+      ]
+    }
+  }
+}
+## kernel
+//@__DOUBLE
+//@__MODE
+#ifdef USE_DOUBLE
+typedef double real;
+typedef double2 real2;
+typedef double4 real4;
+#else
+typedef float real;
+typedef float2 real2;
+typedef float4 real4;
+#endif
+
+<<included: clFragments/colors.cl>>
+<<included: clFragments/anti_aliasing.cl>>
+<<included: clFragments/complex.cl>>
+
+//=| functions which are usable in the init, loop, and bailout parts
+// void
+// void
+
+complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
+{
+    complex z = (complex)(
+        (xy.x / (real)img_size.x - 0.5f) * cz.z, 
+        (xy.y / (real)img_size.y - 0.5f) * cz.w);
+    z = cmul(z, rot);
+    return z + cz.xy;
+}
+
+int2 revert_complex_coordinates(const real2 z, const int2 img_size, const real4 cz, const real2 rot)
+{
+    complex z_tmp = z - cz.xy;
+    z_tmp = cmul(z_tmp, conj(rot));
+    return (int2)(
+        floor((z_tmp.x / cz.z + 0.5f) * (img_size.x - 1)),
+        floor((z_tmp.y / cz.w + 0.5f) * (img_size.y - 1)));
+}
+
+__kernel void computeLoop(
+    const int2 image_size,             // 0:  image sizeX, image sizeY
+    const real4 complex_subplane,      // 1:  {centerX, centerY, width, width / aspectRatio}
+    const real2 rot,                   // 2:  complex rotation
+    const int3 sampling,               // 3:  {sampleStart, sampleEnd, nSamplesTotal}
+    const int maxIterations,           // 4:  maxIterations
+    const float bailout,               // 5:  bailout value
+    const int nColors,                 // 6:  colors in gradient
+    __global const float4* gradient,   // 7:  gradient
+#ifdef FLAME
+    __global atomic_uint* colorsRGBA,  // 8:  output R
+#else
+    __global uint* colorsRGBA,  // 8:  output R
+#endif
+    const int flamePointSelection,     // 9: discard points, used for flame
+    const int flameWarmup,             // 10: warmup before splatting flame samples
+    const int mode,                    // 11: mode (0 = escape time, 1 = flame)
+    const int ciPar_diag_sample_count,
+    const int ciPar_pattern,
+    const real ciPar_dot_size,
+    const real ciPar_gaussian_scale,
+    const int coPar_diag_sample_count,
+    const int coPar_pattern,
+    const real coPar_dot_size,
+    const real coPar_gaussian_scale)
+{
+    // Get Parallel Index
+    unsigned int i = get_global_id(0);
+    // the global size is rounded up to a multiple of the work-group size
+    if (i >= (unsigned int)(image_size.x * image_size.y))
+        return;
+    const int pixelIdx = i;
+    const int y = (image_size.y - 1) - pixelIdx / image_size.x;
+    const int x = pixelIdx - image_size.x * (image_size.y - y - 1);
+    const int sample_count = sampling.y - sampling.x;
+    const int offset_fac = min(1, sampling.z - 1);
+    bool use_point = true;
+#ifdef FLAME
+    // Precompute gaussian sampling parameters for mode 2
+    // sigma = image diagonal in pixels (which equals diagonal in complex space,
+    // since the pixel-to-complex scale is uniform)
+    const real gaussian_sigma = sqrt((real)(image_size.x * image_size.x + image_size.y * image_size.y));
+    const real2 image_center_px = (real2)(image_size.x * 0.5f, image_size.y * 0.5f);
+#endif
+    // check if point is to be used
+    {
+        int4 outColor = { 0, 0, 0, 0 };
+        for (int s = sampling.x; s < sampling.y; s++)
+        {
+            const real2 R2 = R2_offset(pixelIdx, s);
+#ifdef FLAME
+            real2 sample_position;
+            if (mode == 2)
+            {
+                // Gaussian importance sampling: sample from a single gaussian
+                // centered on the image, with sigma = image diagonal length
+                sample_position = image_center_px + gaussian_sigma * gaussian_tent(R2);
+            }
+            else
+            {
+                sample_position = (real2)(x, y) + offset_fac * (real2)(
+                    tent(R2.x),
+                    tent(R2.y));
+            }
+#else
+            real2 sample_position = (real2)(x, y) + offset_fac * (real2)(
+                tent(R2.x),
+                tent(R2.y));
+#endif
+            if (flamePointSelection > 0)
+            {
+                int iter = 0;
+                const real2 z0 = get_complex_coordinates(sample_position, image_size, complex_subplane, rot);
+                //=====| fractal formula init
+complex z = z0;
+
+                bool bailedOut = false;
+                while (!bailedOut && iter < maxIterations)
+                {
+                    //=========| fractal formula loop
+
+                    //=| factal bailout function
+    // must always define bool bailedout!!!
+bool bailedout = true;
+
+                    iter++;
+                }
+                if (bailedOut)
+                {
+                    use_point = flamePointSelection == 1 ? true : false;
+                }
+                else
+                {
+                    use_point = flamePointSelection == 2 ? true : false;
+                }
+            }
+            if (use_point)
+            {
+                int iter = 0;
+                const real2 z0 = get_complex_coordinates(sample_position, image_size, complex_subplane, rot);
+                //=====| fractal formula init
+complex z = z0;
+
+                
+//=====| coloring init 
+const int ciVar_gaussIdx = floor(z.x + 10000) * 10000 + floor(z.y);
+const float ciVar_dot_dist = 0.25 * ciPar_dot_size * ciPar_dot_size;
+
+                
+//=====| coloring init 
+const int coVar_gaussIdx = floor(z.x + 10000) * 10000 + floor(z.y);
+const float coVar_dot_dist = 0.25 * coPar_dot_size * coPar_dot_size;
+
+
+                bool bailedOut = false;
+                while (!bailedOut && iter < maxIterations)
+                {
+                    //=========| fractal formula loop
+
+                    //=========| coloring loop
+			// empty for smooth mandelbrot
+
+                    //=========| coloring loop
+			// empty for smooth mandelbrot
+
+                    //=| factal bailout function
+    // must always define bool bailedout!!!
+bool bailedout = true;
+
+                    iter++;
+                }
+                if (bailedOut)
+                {
+                    //=====| coloring final
+// 		// this part has to set colorsR/G/B/A[i], 
+int4 outColor = 255;
+for (int sample = 0; sample <= coPar_diag_sample_count; sample++)
+{
+	real2 coVar_sample_position = 0.;
+	if (coPar_pattern == 0)
+		coVar_sample_position = R2_offset(1, sample) - 0.5f;
+	else if (coPar_pattern == 1)
+		coVar_sample_position = tent(R2_offset(1, sample));
+	else if (coPar_pattern == 2)
+		coVar_sample_position = disc(R2_offset(1, sample));
+	else if (coPar_pattern == 3)
+		coVar_sample_position = coPar_gaussian_scale * gaussian_tent(R2_offset(1, sample));
+	if (dot(z - coVar_sample_position, z - coVar_sample_position) < coVar_dot_dist)
+	{
+		outColor = (int4)(150, 0, 0, 255);
+	}
+}
+setColor(colorsRGBA, outColor, pixelIdx);
+
+		        }
+                else
+                {
+                    //=====| coloring final
+// 		// this part has to set colorsR/G/B/A[i], 
+int4 outColor = 255;
+for (int sample = 0; sample <= ciPar_diag_sample_count; sample++)
+{
+	real2 ciVar_sample_position = 0.;
+	if (ciPar_pattern == 0)
+		ciVar_sample_position = R2_offset(1, sample) - 0.5f;
+	else if (ciPar_pattern == 1)
+		ciVar_sample_position = tent(R2_offset(1, sample));
+	else if (ciPar_pattern == 2)
+		ciVar_sample_position = disc(R2_offset(1, sample));
+	else if (ciPar_pattern == 3)
+		ciVar_sample_position = ciPar_gaussian_scale * gaussian_tent(R2_offset(1, sample));
+	if (dot(z - ciVar_sample_position, z - ciVar_sample_position) < ciVar_dot_dist)
+	{
+		outColor = (int4)(150, 0, 0, 255);
+	}
+}
+setColor(colorsRGBA, outColor, pixelIdx);
+
+		        }
+            }
+        }
+        setColor(colorsRGBA, outColor, pixelIdx);
+    }
+}
+
+

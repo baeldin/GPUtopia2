@@ -17,11 +17,16 @@ It installs `gputopia2.desktop` and the icon under `~/.local/share` (or `$XDG_DA
 
 ## Tests
 
-`tests/scheduler_test.cpp` drives the layer scheduler, the GPU worker and the change events headlessly (no window) through a series of edits. It needs an OpenCL device and is skipped without one. From the build directory:
+- `tests/scheduler_test.cpp` drives the layer scheduler, the GPU worker and the change events headlessly (no window) through a series of edits. It needs an OpenCL device and is skipped without one.
+- `tests/fragment_golden_test.cpp` runs the CL fragment parser on every fractal formula and coloring algorithm in `clFragments/` (plus a few variants) and compares the generated kernel source and parameters with `tests/golden/`. The goldens record what the parser does today, known bugs included, so a difference means the output changed, not necessarily that something broke. It needs no GPU and reads the fragments from the source tree.
+
+From the build directory:
 
 ```
 cmake --build .
 ctest --output-on-failure
 ```
 
-The CL fragments are copied into the build directory when CMake configures, so after editing a `.cl` file, re-run `cmake .` before testing.
+After an intended change to the parser or to a fragment, look at the differences (`ctest` puts the new output of failing cases in `golden-actual/` in the build directory), then accept them with `cmake --build . --target update-fragment-goldens` and commit the updated goldens along with the change.
+
+The app and the scheduler test use the copy of the CL fragments in the build directory, which is made when CMake configures, so after editing a `.cl` file, re-run `cmake .` before running them.

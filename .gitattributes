@@ -61,3 +61,8 @@
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
 #*.RTF   diff=astextplain
+
+# The fragment parser goldens are compared byte for byte with what the parser
+# makes from the fragments, so both keep LF line endings on every platform.
+GPUtopia2/clFragments/** text eol=lf
+tests/golden/*.golden text eol=lf

@@ -1,0 +1,345 @@
+# case: formula_four_gnarls
+# fractal: clFragments/fractalFormulas/four_gnarls.cl
+# inside: clFragments/coloringAlgorithms/gaussian_integer.cl
+# outside: clFragments/coloringAlgorithms/by_iteration.cl
+# useDouble: 0, mode: 0
+# makeCLCode: ok
+# fragment status: fractal=0 inside=0 outside=0
+## parameters
+{
+  "fractalParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {
+      "c1": [
+        0.01,
+        0
+      ],
+      "c2": [
+        0.01,
+        2
+      ],
+      "f1": [
+        5.0,
+        1
+      ],
+      "f2": [
+        10.0,
+        3
+      ],
+      "offsetImag": [
+        0.001,
+        6
+      ],
+      "offsetReal": [
+        0.0,
+        5
+      ],
+      "pentarlOffset": [
+        0.2,
+        4
+      ]
+    },
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "outsideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {
+      "colorDensity": [
+        1.0,
+        8
+      ]
+    },
+    "complexParameters": {},
+    "enumParameters": {}
+  },
+  "insideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {
+      "colorDensity": [
+        1.0,
+        7
+      ]
+    },
+    "complexParameters": {},
+    "enumParameters": {}
+  }
+}
+## kernel
+//@__DOUBLE
+//@__MODE
+#ifdef USE_DOUBLE
+typedef double real;
+typedef double2 real2;
+typedef double4 real4;
+#else
+typedef float real;
+typedef float2 real2;
+typedef float4 real4;
+#endif
+
+<<included: clFragments/colors.cl>>
+<<included: clFragments/anti_aliasing.cl>>
+<<included: clFragments/complex.cl>>
+
+//=| functions which are usable in the init, loop, and bailout parts
+
+    real fVar_stream_func_pentarls_X(const real x, const real y,
+        const real a1, const real a2, const real a3, const real a4,
+        const real b1, const real b2, const real b3, const real b4,
+        const real os)
+    {
+        const real f = cos(x);
+        const real g = cos(a1 * x + b1 * y + os);
+        const real h = cos(a2 * x + b2 * y + os);
+        const real i = cos(a3 * x + b3 * y + os);
+        const real j = cos(a4 * x + b4 * y + os);
+        const real fx = -sin(x + os);
+        const real gy = -b1 * sin(a1 * x + b1 * y + os);
+        const real hy = -b2 * sin(a2 * x + b2 * y + os);
+        const real iy = -b3 * sin(a3 * x + b3 * y + os);
+        const real jy = -b4 * sin(a4 * x + b4 * y + os);
+        return f * gy * h * i * j + f * g * hy * i * j + f * g * h * iy * j + f * g * h * i * jy;
+    }
+    real stream_func_pentarls_Y(const real x, const real y,
+        const real a1, const real a2, const real a3, const real a4,
+        const real b1, const real b2, const real b3, const real b4,
+        const real os)
+    {
+        const real f = cos(x);
+        const real g = cos(a1 * x + b1 * y + os);
+        const real h = cos(a2 * x + b2 * y + os);
+        const real i = cos(a3 * x + b3 * y + os);
+        const real j = cos(a4 * x + b4 * y + os);
+        const real fx = -sin(x + os);
+        const real gx = -a1 * sin(a1 * x + b1 * y + os);
+        const real hx = -a2 * sin(a2 * x + b2 * y + os);
+        const real ix = -a3 * sin(a3 * x + b3 * y + os);
+        const real jx = -a4 * sin(a4 * x + b4 * y + os);
+        return -(fx * g * h * i * j + f * gx * h * i * j + f * g * hx * i * j + f * g * h * ix * j + f * g * h * i * jx);
+    }
+
+// void
+// empty
+
+
+complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
+{
+    complex z = (complex)(
+        (xy.x / (real)img_size.x - 0.5f) * cz.z, 
+        (xy.y / (real)img_size.y - 0.5f) * cz.w);
+    z = cmul(z, rot);
+    return z + cz.xy;
+}
+
+int2 revert_complex_coordinates(const real2 z, const int2 img_size, const real4 cz, const real2 rot)
+{
+    complex z_tmp = z - cz.xy;
+    z_tmp = cmul(z_tmp, conj(rot));
+    return (int2)(
+        floor((z_tmp.x / cz.z + 0.5f) * (img_size.x - 1)),
+        floor((z_tmp.y / cz.w + 0.5f) * (img_size.y - 1)));
+}
+
+__kernel void computeLoop(
+    const int2 image_size,             // 0:  image sizeX, image sizeY
+    const real4 complex_subplane,      // 1:  {centerX, centerY, width, width / aspectRatio}
+    const real2 rot,                   // 2:  complex rotation
+    const int3 sampling,               // 3:  {sampleStart, sampleEnd, nSamplesTotal}
+    const int maxIterations,           // 4:  maxIterations
+    const float bailout,               // 5:  bailout value
+    const int nColors,                 // 6:  colors in gradient
+    __global const float4* gradient,   // 7:  gradient
+#ifdef FLAME
+    __global atomic_uint* colorsRGBA,  // 8:  output R
+#else
+    __global uint* colorsRGBA,  // 8:  output R
+#endif
+    const int flamePointSelection,     // 9: discard points, used for flame
+    const int flameWarmup,             // 10: warmup before splatting flame samples
+    const int mode,                    // 11: mode (0 = escape time, 1 = flame)
+    const real fPar_c1,
+    const real fPar_f1,
+    const real fPar_c2,
+    const real fPar_f2,
+    const real fPar_pentarlOffset,
+    const real fPar_offsetReal,
+    const real fPar_offsetImag,
+    const real ciPar_colorDensity,
+    const real coPar_colorDensity)
+{
+    // Get Parallel Index
+    unsigned int i = get_global_id(0);
+    // the global size is rounded up to a multiple of the work-group size
+    if (i >= (unsigned int)(image_size.x * image_size.y))
+        return;
+    const int pixelIdx = i;
+    const int y = (image_size.y - 1) - pixelIdx / image_size.x;
+    const int x = pixelIdx - image_size.x * (image_size.y - y - 1);
+    const int sample_count = sampling.y - sampling.x;
+    const int offset_fac = min(1, sampling.z - 1);
+    bool use_point = true;
+#ifdef FLAME
+    // Precompute gaussian sampling parameters for mode 2
+    // sigma = image diagonal in pixels (which equals diagonal in complex space,
+    // since the pixel-to-complex scale is uniform)
+    const real gaussian_sigma = sqrt((real)(image_size.x * image_size.x + image_size.y * image_size.y));
+    const real2 image_center_px = (real2)(image_size.x * 0.5f, image_size.y * 0.5f);
+#endif
+    // check if point is to be used
+    {
+        int4 outColor = { 0, 0, 0, 0 };
+        for (int s = sampling.x; s < sampling.y; s++)
+        {
+            const real2 R2 = R2_offset(pixelIdx, s);
+#ifdef FLAME
+            real2 sample_position;
+            if (mode == 2)
+            {
+                // Gaussian importance sampling: sample from a single gaussian
+                // centered on the image, with sigma = image diagonal length
+                sample_position = image_center_px + gaussian_sigma * gaussian_tent(R2);
+            }
+            else
+            {
+                sample_position = (real2)(x, y) + offset_fac * (real2)(
+                    tent(R2.x),
+                    tent(R2.y));
+            }
+#else
+            real2 sample_position = (real2)(x, y) + offset_fac * (real2)(
+                tent(R2.x),
+                tent(R2.y));
+#endif
+            if (flamePointSelection > 0)
+            {
+                int iter = 0;
+                const real2 z0 = get_complex_coordinates(sample_position, image_size, complex_subplane, rot);
+                //=====| fractal formula init
+        complex z = z0;
+        const real fVar_os = fPar_pentarlOffset;
+        const real fVar_pi = 3.1415926f;
+        const real fVar_deg2rad = fVar_pi / 180.f;
+        const real fVar_a1 = cos(fVar_deg2rad * 72.f);
+        const real fVar_a2 = cos(fVar_deg2rad * 144.f);
+        const real fVar_a3 = fVar_a1;
+        const real fVar_a4 = fVar_a2;
+        const real fVar_b1 = sin(fVar_deg2rad * 72.f);
+        const real fVar_b2 = sin(fVar_deg2rad * 144.f);
+        const real fVar_b3 = -fVar_b1;
+        const real fVar_b4 = -fVar_b2; 
+
+                bool bailedOut = false;
+                while (!bailedOut && iter < maxIterations)
+                {
+                    //=========| fractal formula loop
+            z += (real2)(
+                fPar_c1 * fVar_stream_func_pentarls_X(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) + 
+                fPar_c2 * fVar_stream_func_pentarls_X(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
+                fPar_offsetReal,
+                fPar_c1 * stream_func_pentarls_Y(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
+                fPar_c2 * stream_func_pentarls_Y(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
+                fPar_offsetImag);
+
+                    //=| factal bailout function
+    // must always define bailedOut!!!
+    bailedOut = (dot(z, z) > bailout*bailout);
+
+                    iter++;
+                }
+                if (bailedOut)
+                {
+                    use_point = flamePointSelection == 1 ? true : false;
+                }
+                else
+                {
+                    use_point = flamePointSelection == 2 ? true : false;
+                }
+            }
+            if (use_point)
+            {
+                int iter = 0;
+                const real2 z0 = get_complex_coordinates(sample_position, image_size, complex_subplane, rot);
+                //=====| fractal formula init
+        complex z = z0;
+        const real fVar_os = fPar_pentarlOffset;
+        const real fVar_pi = 3.1415926f;
+        const real fVar_deg2rad = fVar_pi / 180.f;
+        const real fVar_a1 = cos(fVar_deg2rad * 72.f);
+        const real fVar_a2 = cos(fVar_deg2rad * 144.f);
+        const real fVar_a3 = fVar_a1;
+        const real fVar_a4 = fVar_a2;
+        const real fVar_b1 = sin(fVar_deg2rad * 72.f);
+        const real fVar_b2 = sin(fVar_deg2rad * 144.f);
+        const real fVar_b3 = -fVar_b1;
+        const real fVar_b4 = -fVar_b2; 
+
+                //=====| coloring init
+        real ciVar_min_distance = 1e20;
+	real ciVar_d;
+
+                //=====| coloring init 
+
+
+                bool bailedOut = false;
+                while (!bailedOut && iter < maxIterations)
+                {
+                    //=========| fractal formula loop
+            z += (real2)(
+                fPar_c1 * fVar_stream_func_pentarls_X(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) + 
+                fPar_c2 * fVar_stream_func_pentarls_X(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
+                fPar_offsetReal,
+                fPar_c1 * stream_func_pentarls_Y(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
+                fPar_c2 * stream_func_pentarls_Y(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
+                fPar_offsetImag);
+
+                    //=========| coloring loop
+			// empty for smooth mandelbrot
+			ciVar_d = length(z - round(z));
+			if (ciVar_d < ciVar_min_distance)
+			{
+				ciVar_min_distance = ciVar_d;
+			}
+			
+
+                    //=========| coloring loop
+
+                    //=| factal bailout function
+    // must always define bailedOut!!!
+    bailedOut = (dot(z, z) > bailout*bailout);
+
+                    iter++;
+                }
+                if (bailedOut)
+                {
+                    //=====| coloring final
+// 		// this part has to use setColors(), the components have
+// 		// to be in [0., 1.]
+//
+		outColor += getColor(gradient, coPar_colorDensity * 0.01f * iter, nColors);
+		// setColor(colorsRGBA, outColor, pixelIdx);
+
+		        }
+                else
+                {
+                    //=====| coloring final
+// 		// this part has to set colors[i], the components have
+// 		// to be in [0., 1.)
+//
+		// float c = 0.01f * ((float)iter + il * lp - il * log(0.5f * log(dot(z, z))));
+
+		// c = sqrt(c);
+		int4 outColor = getColor(gradient, ciPar_colorDensity * ciVar_min_distance, nColors);
+		setColor(colorsRGBA, outColor, pixelIdx);
+
+		        }
+            }
+        }
+        setColor(colorsRGBA, outColor, pixelIdx);
+    }
+}
+
+
