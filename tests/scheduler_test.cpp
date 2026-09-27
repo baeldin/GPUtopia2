@@ -81,7 +81,12 @@ int main()
 	std::printf("A startup\n");
 	int frames = runUntilIdle(app);
 	std::printf("  frames=%d\n", frames);
+	CHECK(app.layers.size() == 1);
+	// a second layer for the scenarios with linked navigation and removal
+	layers::addLayer(app, 0);
+	runUntilIdle(app);
 	CHECK(app.layers.size() == 2);
+	CHECK(&L() == app.layers[0].get());
 	for (auto& lp : app.layers)
 	{
 		CHECK(lp->fractalKernelReady && lp->imgKernelReady && !lp->hasError());

@@ -108,9 +108,8 @@ int main(int argc, char** argv)
     if (!w) { std::printf("SKIP: no OpenGL context\n"); return 77; }
     glfwMakeContextCurrent(w); glewInit();
     AppState app;
-    layers::beginFrame(app); // two default layers
-    app.layers.push_back(std::make_unique<FractalLayer>());
-    app.layers.push_back(std::make_unique<FractalLayer>());
+    layers::beginFrame(app); // the default layer
+    while (app.layers.size() < 4) app.layers.push_back(std::make_unique<FractalLayer>());
     const char* modeNames[] = { "Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn",
         "HardLight", "SoftLight", "Difference", "Exclusion", "Add", "Subtract" };
     const int W = 333, H = 217, N = W * H;
