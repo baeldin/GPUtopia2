@@ -73,9 +73,9 @@ complex fFunc_midpoint_mb(const complex z, const complex z0, const real h)
     const complex k2 = fFunc_f(z + (real)0.5 * h * k1, z0);
     return h * k2;
 }
-// void
 // empty
 
+// void
 
 complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
 {

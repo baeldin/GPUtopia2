@@ -82,9 +82,9 @@ float fFunc_t(int i,
 {
     return 2.f*(float)i+b;
 }
-//=====| functions for use in the init, loop, and final parts
 // empty
 
+//=====| functions for use in the init, loop, and final parts
 
 complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
 {

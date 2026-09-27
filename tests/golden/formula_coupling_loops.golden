@@ -94,9 +94,9 @@ typedef float4 real4;
 <<included: clFragments/complex.cl>>
 
 //=| functions which are usable in the init, loop, and bailout parts
-// void
 // empty
 
+// void
 
 complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
 {

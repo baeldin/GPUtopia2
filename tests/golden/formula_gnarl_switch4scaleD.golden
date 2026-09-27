@@ -302,9 +302,9 @@ complex fFunc_MP_round(const complex v, const real N, const real shift, const re
     const complex k1 = fFunc_round_gnarls(v, N, shift);
     return fFunc_round_gnarls(v + (real)0.5 * h * k1, N, shift);
 }
-// void
 // empty
 
+// void
 
 complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
 {

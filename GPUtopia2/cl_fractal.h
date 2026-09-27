@@ -279,19 +279,22 @@ public:
 		std::ifstream f(fileName.c_str());
 		return f.good();
 	}
-	bool pathOK(std::string& filePath, const std::string& fragmentFolder) 
+	// True if filePath exists. If not (a .clf saved on another machine or
+	// from another build directory), look for a fragment of the same file name
+	// in clFragments/<fragmentFolder>/ and switch filePath to it.
+	bool pathOK(std::string& filePath, const std::string& fragmentFolder)
 	{
-		std::filesystem::path p(filePath);
-		std::string defaultRelativePath = "clFragments\\" + fragmentFolder + "\\" + p.filename().string();
 		if (clFragmentExists(filePath))
 			return true;
-		else if (clFragmentExists(defaultRelativePath))
-		{
-			filePath = defaultRelativePath;
-			return true;
-		}
-		else
+		// the file name after the last separator of either kind, so that a
+		// Windows path read on Linux (or the other way round) still works
+		const size_t slash = filePath.find_last_of("/\\");
+		const std::string fileName = (slash == std::string::npos) ? filePath : filePath.substr(slash + 1);
+		const std::string local = (std::filesystem::path("clFragments") / fragmentFolder / fileName).string();
+		if (!clFragmentExists(local))
 			return false;
+		filePath = local;
+		return true;
 	}
 	bool parseError() const
 	{

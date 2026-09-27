@@ -122,9 +122,9 @@ typedef float4 real4;
         return -(fx * g * h * i * j + f * gx * h * i * j + f * g * hx * i * j + f * g * h * ix * j + f * g * h * i * jx);
     }
 
-// void
 // empty
 
+// void
 
 complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
 {
