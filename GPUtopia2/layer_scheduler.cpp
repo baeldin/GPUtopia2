@@ -49,6 +49,12 @@ namespace scheduler
 
 	namespace
 	{
+		// A render job ends at the first sample boundary after this long, with
+		// an image, even if it has not reached the next preview point. Keeps
+		// the image refreshing at high sample counts, where the preview points
+		// are far apart, and lets a pending tonemap in within about this time.
+		constexpr double maxRenderJobSeconds = 1.0;
+
 		void submitRender(AppState& app, FractalLayer& L)
 		{
 			clFractalImage& img = L.cf.image;
@@ -65,6 +71,7 @@ namespace scheduler
 			job.sampleStart = img.current_sample_count;
 			job.sampleEnd = std::min(img.next_update_sample_count, img.target_sample_count);
 			job.samplesPerRun = L.cf.samples_per_kernel_run;
+			job.maxSeconds = maxRenderJobSeconds;
 			job.frs = L.cf.frs;
 			L.tonemapPending = false; // the render tonemaps with the current settings
 			L.jobsInFlight++;
@@ -179,10 +186,12 @@ namespace scheduler
 			if (li.jobsInFlight > 0 || !li.fractalKernelReady || !li.imgKernelReady || li.hasError())
 				continue;
 			const clFractalImage& img = li.cf.image;
-			if (img.current_sample_count < img.target_sample_count)
-				submitRender(app, li);
-			else if (li.tonemapPending && img.current_sample_count > 0)
+			// A pending tonemap goes first: it only re-uses the samples that
+			// are there, and continuing the render would delay it by a job.
+			if (li.tonemapPending && img.current_sample_count > 0)
 				submitTonemap(app, li);
+			else if (img.current_sample_count < img.target_sample_count)
+				submitRender(app, li);
 		}
 	}
 }

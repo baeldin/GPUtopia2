@@ -31,7 +31,7 @@ struct GpuJob
 	{
 		CompileImg,     // build the tonemapping kernel
 		CompileFractal, // build the fractal kernel from `code`
-		Render,         // accumulate samples [sampleStart, sampleEnd), then tonemap and read back
+		Render,         // accumulate samples from sampleStart towards sampleEnd, then tonemap and read back
 		Tonemap,        // re-run the tonemapping kernel on what is accumulated, and read back
 		Release         // drop the layer's kernels and buffers
 	};
@@ -51,6 +51,7 @@ struct GpuJob
 	std::shared_ptr<const clFractal> fractal;
 	uint32_t sampleStart = 0; // Render: samples already accumulated; 0 starts from scratch
 	uint32_t sampleEnd = 0;   // Render: stop once this many samples are accumulated
+	double maxSeconds = 0.;   // Render: also stop after the first sample batch that ends past this (0: no limit)
 	int samplesPerRun = 1;    // Render: samples per kernel launch
 	flameRenderSettings frs;  // tonemapping settings to use
 };
