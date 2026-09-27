@@ -70,6 +70,7 @@ namespace mainView
 		ImGui::Begin((cf.name + "###Main View").c_str(), nullptr, ImGuiWindowFlags_HorizontalScrollbar);
 		ImGui::Image((void*)(intptr_t)app.textureID, ImVec2(
 			cf.image.size.x, cf.image.size.y));
+		app.viewportHovered = ImGui::IsItemHovered();
 		ImGui::End();
 
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
