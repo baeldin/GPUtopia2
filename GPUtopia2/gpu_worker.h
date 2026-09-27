@@ -66,7 +66,7 @@ struct GpuResult
 	KernelBuildStatus build;   // CompileImg / CompileFractal
 	uint32_t samplesDone = 0;  // Render / Tonemap
 	std::vector<float> timings;// Render: seconds per sample batch, all of its bands
-	std::vector<color> image;  // Render / Tonemap: tonemapped image, empty if cancelled
+	std::vector<color> image;  // Render / Tonemap: tonemapped image in linear light, empty if cancelled
 };
 
 // The only thread that talks to OpenCL. It owns the context, the queue and

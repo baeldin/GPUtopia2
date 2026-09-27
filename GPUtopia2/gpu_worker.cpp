@@ -197,4 +197,10 @@ void GpuWorker::tonemap(clLayerState& ls, const clFractal& cf, const flameRender
 	core.setImgKernelArguments(ls, cf, frs, samples);
 	core.runImgKernel(ls, cf.vomit);
 	core.getImg(ls, image);
+	// The screen applies the sRGB curve to whatever value it is handed, so
+	// the light a pixel emits is sRGBtoLinear(value), whichever tone curve
+	// produced it (escape time or flame). The compositor blends that light;
+	// decoding here keeps the per-pixel work off the UI thread.
+	for (color& p : image)
+		p = fastSRGBtoLinear(p);
 }

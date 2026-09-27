@@ -141,10 +141,9 @@ struct FractalLayer {
         tonemapPending = false;
     }
 
-    std::vector<color> layerImage;
-    // layerImage decoded to linear light, refreshed on every readback. The
-    // compositor blends these: mixing the display-encoded values would make a
-    // 50% blend land at ~21% of the light it should.
+    // The layer's latest image, decoded to linear light by the GPU worker.
+    // The compositor blends these: mixing the display-encoded values would
+    // make a 50% blend land at ~21% of the light it should.
     std::vector<color> layerImageLinear;
     std::string name = "Layer 0";
     bool visible = true;

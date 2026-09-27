@@ -140,8 +140,7 @@ namespace layers
 		nl->cf = src.cf;
 		nl->history = src.history;
 		nl->historyIndex = src.historyIndex;
-		nl->layerImage = src.layerImage;   // shows the source image until it renders its own
-		nl->layerImageLinear = src.layerImageLinear;
+		nl->layerImageLinear = src.layerImageLinear; // shows the source image until it renders its own
 		nl->visible = src.visible;
 		nl->opacity = src.opacity;
 		nl->blend = src.blend;
