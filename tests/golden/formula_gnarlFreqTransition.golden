@@ -115,9 +115,9 @@ complex fFunc_stream_func_gradient_Y1(const complex x, const complex y)
 {
     return csin(y) * ccos(x);
 }
-// void
 // empty
 
+// void
 
 complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
 {

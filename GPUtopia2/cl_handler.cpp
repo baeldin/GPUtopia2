@@ -59,9 +59,9 @@ bool clFractal::makeCLCode(const bool newFiles)
 	this->resetParseStatus();
 	if (!this->pathOK(this->fractalCLFragmentFile, std::string("fractalFormulas")))
 		return false;
-	if (!this->pathOK(this->insideColoringCLFragmentFile, std::string("coloringInsideAlgorithms")))
+	if (!this->pathOK(this->insideColoringCLFragmentFile, std::string("coloringAlgorithms")))
 		return false;
-	if (!this->pathOK(this->outsideColoringCLFragmentFile, std::string("coloringOutsideAlgorithms")))
+	if (!this->pathOK(this->outsideColoringCLFragmentFile, std::string("coloringAlgorithms")))
 		return false;
 
 	const fragment::Result formula = fragment::parse(readCLFragmentFromFile(fractalCLFragmentFile),
@@ -105,11 +105,8 @@ bool clFractal::makeCLCode(const bool newFiles)
 	replaceAll(code, "//@__coloringOutsideInit", outside.sections.at("init"));
 	replaceAll(code, "//@__coloringOutsideLoop", outside.sections.at("loop"));
 	replaceAll(code, "//@__coloringOutsideFinal", outside.sections.at("final"));
-	// The two colorings' functions are swapped relative to the markers' names.
-	// Harmless, as the markers are on adjacent lines; kept for now so the
-	// generated code stays comparable with the old parser's.
-	replaceAll(code, "//@__coloringOutsideFunctions", inside.sections.at("functions"));
-	replaceAll(code, "//@__coloringInsideFunctions", outside.sections.at("functions"));
+	replaceAll(code, "//@__coloringInsideFunctions", inside.sections.at("functions"));
+	replaceAll(code, "//@__coloringOutsideFunctions", outside.sections.at("functions"));
 	replaceAll(code, "//@__kernelArguments", kernelArguments);
 
 	this->fullCLcode = code;

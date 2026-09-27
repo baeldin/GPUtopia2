@@ -85,6 +85,9 @@ namespace
 		add("variant_flame", f, i, o, false, 1);
 		add("variant_double_flame", f, i, o, true, 2);
 		add("variant_aa_diag", "clFragments/diag_AA.cl", "clFragments/diag_AA_col.cl", "clFragments/diag_AA_col.cl");
+		// fragment paths from a .clf saved elsewhere: found by file name
+		add("variant_moved_paths", "/no/such/folder/fractalFormulas/julia.cl",
+			"C:\\GPUtopia2\\clFragments\\coloringAlgorithms\\gaussian_integer.cl", "../elsewhere/by_iteration.cl");
 		// Hand-written fragments in tests/fragments/: malformed ones that must
 		// give a clear error, and valid ones for cases the real fragments
 		// don't cover. coloring_* files are used as the outside coloring.

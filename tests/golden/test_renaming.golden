@@ -89,9 +89,9 @@ complex fFunc_helper(const complex v)
     return (complex)(x * x - v.y * v.y, 2. * x * v.y);
 }
 
-// void
 // empty
 
+// void
 
 complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
 {

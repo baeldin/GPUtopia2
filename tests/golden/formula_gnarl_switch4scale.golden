@@ -186,9 +186,9 @@ complex fFunc_RK4_square(complex v, real h)
     const complex k4 = fFunc_f(v + h * k3);
     return fVar_i6f * h * (k1 + (real)2. * k2 + (real)2. * k3 + k4);
 }
-// void
 // empty
 
+// void
 
 complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
 {

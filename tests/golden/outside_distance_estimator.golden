@@ -97,6 +97,8 @@ float fFunc_t(int i,
 {
     return 2.f*(float)i+b;
 }
+// empty
+
 //=====| functions for use in the init, loop, and final parts
 
 /*UF CODE OF DISTANCE ESTIMATOR:
@@ -106,8 +108,6 @@ loop:
   dz = @power * #z^(@power-1) * dz + 1
 final:
   #index = (@power*log(cabs(#z)) * cabs(#z) / cabs(dz))^(1/@power)*/
-// empty
-
 
 complex get_complex_coordinates(const real2 xy, const int2 img_size, const real4 cz, const real2 rot)
 {
