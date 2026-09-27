@@ -10,7 +10,7 @@ std::string getFileFromPath(std::string& fullPath) {
 	return p.filename().string(); // return full filename if not .clf}
 }
 
-void newCLF(clFractal& cf, clCore& cc, clLayerState& ls)
+void newCLF(clFractal& cf)
 {
 	cf = clFractal();
 	cf.makeCLCode(NEW_FILES);
@@ -18,11 +18,10 @@ void newCLF(clFractal& cf, clCore& cc, clLayerState& ls)
 	cf.image.size.y = 720;
 	cf.image.resetStatus();
 	cf.image.updateComplexSubplane();
-	cc.resetCore(ls);
-	cc.compileFractalKernel(ls, cf.fullCLcode);
+	cf.buildKernel = true;
 }
 
-void openCLF(clFractal& cf, clCore& cc, clLayerState& ls)
+void openCLF(clFractal& cf)
 {
 	std::string path;
 	bool success = false;
@@ -41,8 +40,7 @@ void openCLF(clFractal& cf, clCore& cc, clLayerState& ls)
 		cf_in.resetCLFragmentQueue();
 		cf_in.makeCLCode(SAME_FILES);
 		cf_in.name = getFileFromPath(path);
-		cc.resetCore(ls);
-		cc.compileFractalKernel(ls, cf_in.fullCLcode);
+		cf_in.buildKernel = true;
 		cf = cf_in;
 		cf.gradient.isNew = true;
 	}

@@ -2,69 +2,50 @@
 
 #include "log.h"
 
-void undo(clFractal& cf, clFractal& cf_old, clCore& cc, clLayerState& ls,
-	std::vector<clFractalContainer>& history, int* historyIndex)
+namespace
 {
-	if (*historyIndex > 0)
+	// Make history[L.historyIndex] the layer's fractal. It is not recorded as
+	// a change of its own: cf_old is updated so layerSync stays quiet.
+	void restoreHistoryEntry(FractalLayer& L)
 	{
-		logOut(LogLevel::Trace) << "UNDO: History index = " << *historyIndex << "\n";
-		*historyIndex = *historyIndex - 1;
-		logOut(LogLevel::Trace) << "UNDO: -History index = " << *historyIndex << "\n";
-		cf = clFractal(history[*historyIndex]);
+		clFractal& cf = L.cf;
+		clFractal& cf_old = L.cf_old;
+		cf = clFractal(L.history[L.historyIndex]);
 		if (cf.fractalCLFragmentFile != cf_old.fractalCLFragmentFile ||
 			cf.outsideColoringCLFragmentFile != cf_old.outsideColoringCLFragmentFile ||
 			cf.insideColoringCLFragmentFile != cf_old.insideColoringCLFragmentFile)
 		{
 			cf.makeCLCode();
-			cc.resetCore(ls);
-			cc.compileFractalKernel(ls, cf.fullCLcode);
+			cf.buildKernel = true;
 		}
-		cf.image.resetStatus();
-		cf.status.runKernel = true;
-		{
-			std::lock_guard guard(timingMutex);
-			cf.timings.erase(cf.timings.begin(), cf.timings.end());
-		}	
+		L.restartRender();
 		cf.resetCLFragmentQueue();
-		cf.status.done = false;
 		cf_old = cf;
-		logOut(LogLevel::Trace) << (cf_old == cf) << "\n";
-		logOut(LogLevel::Trace) << "UNDO: History index = " << *historyIndex << " and length of history vector is " << history.size() << "\n";
 	}
-	else
-		logOut(LogLevel::Trace) << "UNDO: History is already at index " << *historyIndex << ", no further steps to be undone.\n";
 }
 
-void redo(clFractal& cf, clFractal& cf_old, clCore& cc, clLayerState& ls,
-	std::vector<clFractalContainer>& history, int* historyIndex)
+void undo(FractalLayer& L)
 {
-	if (*historyIndex < history.size() - 1)
+	if (L.historyIndex > 0)
 	{
-		logOut(LogLevel::Trace) << "REDO: History index = " << *historyIndex << "\n";
-		*historyIndex = *historyIndex + 1;
-		logOut(LogLevel::Trace) << "REDO: +History index = " << *historyIndex << "\n";
-		cf = clFractal(history[*historyIndex]);
-		if (cf.fractalCLFragmentFile != cf_old.fractalCLFragmentFile ||
-			cf.outsideColoringCLFragmentFile != cf_old.outsideColoringCLFragmentFile ||
-			cf.insideColoringCLFragmentFile != cf_old.insideColoringCLFragmentFile)
-		{
-			cf.makeCLCode();
-			cc.resetCore(ls);
-			cc.compileFractalKernel(ls, cf.fullCLcode);
-		}
-		cf.image.resetStatus();
-		cf.status.runKernel = true;
-		{
-			std::lock_guard guard(timingMutex);
-			cf.timings.erase(cf.timings.begin(), cf.timings.end());
-		}
-		cf.resetCLFragmentQueue();
-		cf.status.done = false;
-		cf_old = cf;
-		logOut(LogLevel::Trace) << "REDO: History index = " << *historyIndex << " and length of history vector is " << history.size() << "\n";
+		L.historyIndex--;
+		restoreHistoryEntry(L);
+		logOut(LogLevel::Trace) << "UNDO: History index = " << L.historyIndex << " and length of history vector is " << L.history.size() << "\n";
 	}
 	else
-		logOut(LogLevel::Trace) << "REDO: History index is already at " << *historyIndex << " and length of history vector is only " << history.size() << ", nothing to be redone.\n";
+		logOut(LogLevel::Trace) << "UNDO: History is already at index " << L.historyIndex << ", no further steps to be undone.\n";
+}
+
+void redo(FractalLayer& L)
+{
+	if (L.historyIndex < (int)L.history.size() - 1)
+	{
+		L.historyIndex++;
+		restoreHistoryEntry(L);
+		logOut(LogLevel::Trace) << "REDO: History index = " << L.historyIndex << " and length of history vector is " << L.history.size() << "\n";
+	}
+	else
+		logOut(LogLevel::Trace) << "REDO: History index is already at " << L.historyIndex << " and length of history vector is only " << L.history.size() << ", nothing to be redone.\n";
 }
 
 void popHistory(std::vector<clFractalContainer>& history, int* historyIndex)

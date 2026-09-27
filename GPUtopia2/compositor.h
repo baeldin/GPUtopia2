@@ -14,7 +14,11 @@ void refreshTexture(GLuint& texture, const int sizeX, const int sizeY, std::vect
 
 namespace compositor
 {
-	// Read back every layer that finished rendering, composite the visible ones
-	// back-to-front by opacity, and upload the result to the viewport texture.
-	void readbackCompositeAndUpload(AppState& app);
+	// Take a freshly tonemapped image for the layer and decode it to linear
+	// light for blending.
+	void storeLayerImage(FractalLayer& layer, std::vector<color>&& image);
+
+	// If any layer image changed or the stack was edited, composite the visible
+	// layers back-to-front and upload the result to the viewport texture.
+	void compositeAndUpload(AppState& app);
 }

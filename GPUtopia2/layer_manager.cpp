@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <string>
 
+#include "layer_scheduler.h"
 #include "log.h"
 
 namespace layers
@@ -30,6 +31,8 @@ namespace layers
 		int removedBelowActive = 0;
 		for (int i = 0; i < app.activeLayer && i < (int)app.layers.size(); i++)
 			if (app.layers[i]->pendingRemoval) removedBelowActive++;
+		for (auto& lp : app.layers)
+			if (lp->pendingRemoval) scheduler::releaseLayer(app, *lp);
 		app.layers.erase(std::remove_if(app.layers.begin(), app.layers.end(),
 			[](const auto& l) { return l->pendingRemoval; }), app.layers.end());
 		app.activeLayer -= removedBelowActive;
@@ -51,18 +54,15 @@ namespace layers
 		// Per-layer startup and imgKernel compilation
 		for (size_t idx = 0; idx < app.layers.size(); idx++) {
 			FractalLayer& li = *app.layers[idx];
-			if (li.kernelState.imgKernel.need) {
-				logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": compiling imgKernel\n";
-				app.core.compileImgKernel(li.kernelState);
-				logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": imgKernel compiled\n";
-			}
+			if (!li.imgKernelRequested)
+				scheduler::requestImgCompile(app, li);
 			while (li.needsStartup)
 			{
 				logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": startup begin\n";
 				if (li.cf.makeCLCode(NEW_FILES))
 					li.cf.buildKernel = true;
 				else
-					li.kernelState.fractalKernel.errors.parseError = 1;
+					li.fractalBuild.errors.parseError = 1;
 				logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": startup done, buildKernel=" << li.cf.buildKernel << "\n";
 				li.needsStartup = false;
 				// Force layerSync::applyChanges through its "fractal changed"
@@ -89,12 +89,12 @@ namespace layers
 	{
 		clFractal& cf = app.active().cf;
 		clFractal& cf_old = app.active().cf_old;
-		if (cf_old.image.size != cf.image.size and !cf.running())
+		if (cf_old.image.size != cf.image.size)
 		{
 			for (auto& lp : app.layers) {
 				lp->cf.image.size = cf.image.size;
 				lp->cf.image.updateComplexSubplane();
-				lp->cf.image.resetStatus();
+				lp->restartRender();
 			}
 			app.textureColors.resize(cf.image.size.x * cf.image.size.y);
 			app.navPreviewImage.resize(cf.image.size.x * cf.image.size.y);
@@ -109,7 +109,6 @@ namespace layers
 		for (auto& lp : app.layers) {
 			FractalLayer& li = *lp;
 			if (&li == &source || !li.linkedNavigation) continue;
-			li.cf.stop = true;
 			// Relative, not absolute: copying the source's position snapped every
 			// linked layer onto it, discarding any offset the layers were given
 			// while they were unlinked.
@@ -118,14 +117,9 @@ namespace layers
 			{
 				// Nothing moved: leave this layer rendering rather than throwing
 				// away the samples it has accumulated.
-				li.cf.stop = false;
 				continue;
 			}
-			li.cf.image.resetStatus();
-			li.cf.status.runKernel = true;
-			li.cf.status.runImgKernel = false;
-			li.cf.status.done = false;
-			li.cf.stop = false;
+			li.restartRender();
 			li.cf_old = li.cf;
 		}
 	}
@@ -174,14 +168,11 @@ namespace layers
 		nl->linkedNavigation = src.linkedNavigation;
 		nl->name = uniqueLayerName(app, src.name + " copy");
 		// Everything that refers to the source's GPU work must not come along.
-		// kernelState stays default-constructed on purpose: own buffers, own
-		// kernels, both flagged as needed.
+		// The GPU bookkeeping stays default-constructed on purpose: a new id
+		// gets its own kernels and buffers in the GpuWorker.
 		nl->cf.status = clFractalStatus{};
-		nl->cf.stop = false;
 		nl->cf.buildKernel = false;
 		nl->cf.image.resetStatus();
-		nl->cf.imgData.clear();
-		nl->cf.imgIntRGBAData.clear();
 		nl->cf.timings.clear();
 		nl->cf_old = nl->cf;   // identical, so layerSync::applyChanges stays quiet
 		nl->needsStartup = true;
@@ -197,7 +188,6 @@ namespace layers
 	void requestRemoveLayer(AppState& app, int index)
 	{
 		if (app.layers.size() < 2) return;
-		app.layers[index]->cf.stop = true;
 		app.layers[index]->pendingRemoval = true;
 		app.compositeDirty = true;
 	}
@@ -206,7 +196,7 @@ namespace layers
 	{
 		const int target = index + delta;
 		if (target < 0 || target >= (int)app.layers.size()) return;
-		// Only the unique_ptrs move, so frameLayer and any running threads are
+		// Only the unique_ptrs move, so frameLayer and the layers' GPU work are
 		// untouched; just the composite order and the selection index change.
 		std::iter_swap(app.layers.begin() + index, app.layers.begin() + target);
 		if (app.activeLayer == index) app.activeLayer = target;

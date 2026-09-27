@@ -81,7 +81,6 @@ struct clLayerState {
     cl::Buffer imgIntRGBABuffer;
     cl::Buffer imgFloatBuffer;
     int currentRenderSize = 0;
-    bool stop = false;
 };
 
 class clCore
@@ -104,8 +103,7 @@ public:
     // fractal kernel
     cl_int compileNewKernel(clKernelContainer& kc, const std::string& fullCLcode,
         const std::string kernelFunctionName);
-    void compileFractalKernel(clLayerState& ls, const std::string fullCLcode);
-    void resetCore(clLayerState& ls);
+    void compileFractalKernel(clLayerState& ls, const std::string& fullCLcode);
     // image kernel
     void compileImgKernel(clLayerState& ls);
 
@@ -166,7 +164,7 @@ public:
     }
 
     template <typename T>
-    inline void setMapOfArgs(cl::Kernel& currentKernel, std::map<std::string, std::pair<Complex<T>, int>>& map, int argOffset, const int verbosity = 99)
+    inline void setMapOfArgs(cl::Kernel& currentKernel, const std::map<std::string, std::pair<Complex<T>, int>>& map, int argOffset, const int verbosity = 99)
     {
         cl_int err = CL_SUCCESS;
         for (auto const& [key, val] : map)
@@ -183,7 +181,7 @@ public:
         }
     }
 
-    inline void setMapOfArgs(cl::Kernel& currentKernel, std::map<std::string, std::pair<enumParameter, int>>& map, int argOffset, const int verbosity = 99)
+    inline void setMapOfArgs(cl::Kernel& currentKernel, const std::map<std::string, std::pair<enumParameter, int>>& map, int argOffset, const int verbosity = 99)
     {
         cl_int err = CL_SUCCESS;
         for (auto const& [key, val] : map)
@@ -199,7 +197,7 @@ public:
         }
     }
     template <typename T>
-    inline void setMapOfArgs(cl::Kernel& currentKernel, std::map<std::string, std::pair<T, int>>& map, int argOffset, const int verbosity = 99)
+    inline void setMapOfArgs(cl::Kernel& currentKernel, const std::map<std::string, std::pair<T, int>>& map, int argOffset, const int verbosity = 99)
     {
         cl_int err = CL_SUCCESS;
         for (auto const& [key, val] : map)
@@ -215,25 +213,23 @@ public:
         }
     }
 
-    // Setting fractal and image kernel arguments
-    void setFractalParameterArgs(clLayerState& ls, clFractal& cf);
-    void setImgKernelArguments(clLayerState& ls, clFractal& cf);
-    void setDefaultFractalArguments(clLayerState& ls, clFractal& cf);
+    // Setting fractal and image kernel arguments. setDefaultFractalArguments
+    // also clears the accumulation buffer and binds both kernels to the
+    // per-pixel buffers, so it starts a new render.
+    void setFractalParameterArgs(clLayerState& ls, const clFractal& cf);
+    void setImgKernelArguments(clLayerState& ls, const clFractal& cf, const flameRenderSettings& frs, uint32_t samples);
+    void setDefaultFractalArguments(clLayerState& ls, const clFractal& cf);
 
-    // Run kernels
-    void runFractalKernel(clLayerState& ls, clFractal& cf) const;
-    void runImgKernel(clLayerState& ls, clFractal& cf) const;
+    // Run kernels; runFractalKernel returns the execution time in seconds
+    float runFractalKernel(clLayerState& ls) const;
+    void runImgKernel(clLayerState& ls, bool vomit) const;
 
     // Read image data from buffer
-    void getImg(clLayerState& ls, std::vector<color>& img, clFractal& cf) const;
+    void getImg(clLayerState& ls, std::vector<color>& img) const;
 };
 
-void runFractalKernelAsync(clFractal& cf, clCore& cc, clLayerState& ls);
-void runImgKernelAsync(clFractal& cf, clCore& cc, clLayerState& ls);
-void compileFractalKernelAsync(clCore& cc, clLayerState& ls, std::string& code, bool& compiling, bool& runKernel);
-
 // cast parameter map of double to float
-inline parameterMapFloat argumentMapFloatCast(parameterMapReal& realParameters)
+inline parameterMapFloat argumentMapFloatCast(const parameterMapReal& realParameters)
 {
     parameterMapFloat ret;
     for (auto const& [key, val] : realParameters)
@@ -242,7 +238,7 @@ inline parameterMapFloat argumentMapFloatCast(parameterMapReal& realParameters)
 }
 
 // cast parameter map of Complex<double> to Complex<float>
-inline parameterMapComplexFloat argumentMapFloatCast(parameterMapComplex& complexParameters)
+inline parameterMapComplexFloat argumentMapFloatCast(const parameterMapComplex& complexParameters)
 {
     parameterMapComplexFloat ret;
     for (auto const& [key, val] : complexParameters)

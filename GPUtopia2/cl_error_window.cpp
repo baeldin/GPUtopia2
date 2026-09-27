@@ -17,7 +17,8 @@ ImVec4 operator*(const float lhs, const ImVec4 rhs)
 	return ImVec4(lhs * rhs.x, lhs * rhs.y, lhs * rhs.z, lhs * rhs.w);
 }
 
-void showErrorLogWindow(clFractal& cf, const clLayerState& ls, ImFont* font_mono, bool hasError)
+void showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
+	const KernelBuildStatus& imgBuild, ImFont* font_mono, bool hasError)
 {
 	static bool undoStyleChange = false;
 	// Base colors
@@ -49,19 +50,19 @@ void showErrorLogWindow(clFractal& cf, const clLayerState& ls, ImFont* font_mono
 	ImGui::PushFont(font_mono);
 	static std::istringstream issImgKernelBuildLog;
 	ImGui::Text("Img Kernel:");
-	if (ls.imgKernel.errors.compileError != CL_SUCCESS)
-		issImgKernelBuildLog = std::istringstream(ls.imgKernel.buildLog);
+	if (imgBuild.errors.compileError != CL_SUCCESS)
+		issImgKernelBuildLog = std::istringstream(imgBuild.buildLog);
 	else
 		ImGui::TextColored(colorOk, "Img Kernel Build sucessful.");
-	if (ls.imgKernel.errors.compileError != CL_SUCCESS)
+	if (imgBuild.errors.compileError != CL_SUCCESS)
 	{
-		ImGui::TextColored(colorErr, "ls.imgKernel.errors.compileError = %d", ls.imgKernel.errors.compileError);
+		ImGui::TextColored(colorErr, "imgBuild.errors.compileError = %d", imgBuild.errors.compileError);
 		ImGui::Text("Img Kernel Build Log:");
 	}
-	if (ls.imgKernel.errors.kernelError != CL_SUCCESS)
-		ImGui::TextColored(colorErr, "ls.imgKernel.errors.kernelError = %d", ls.imgKernel.errors.kernelError);
-	if (ls.imgKernel.errors.programError != CL_SUCCESS)
-		ImGui::TextColored(colorErr, "ls.imgKernel.errors.programError = %d", ls.imgKernel.errors.programError);
+	if (imgBuild.errors.kernelError != CL_SUCCESS)
+		ImGui::TextColored(colorErr, "imgBuild.errors.kernelError = %d", imgBuild.errors.kernelError);
+	if (imgBuild.errors.programError != CL_SUCCESS)
+		ImGui::TextColored(colorErr, "imgBuild.errors.programError = %d", imgBuild.errors.programError);
 	for (std::string line; std::getline(issImgKernelBuildLog, line); )
 	{
 		ImGui::Text(line.c_str());
@@ -90,22 +91,22 @@ void showErrorLogWindow(clFractal& cf, const clLayerState& ls, ImFont* font_mono
 	}
 	else
 		ImGui::TextColored(colorOk, parseErrorMessages[0].c_str());
-	if (ls.fractalKernel.errors.compileError != CL_SUCCESS)
-		ImGui::TextColored(colorErr, "ls.fractalKernel.errors.compileError = %d", ls.fractalKernel.errors.compileError);
-	if (ls.fractalKernel.errors.kernelError != CL_SUCCESS)
-		ImGui::TextColored(colorErr, "ls.fractalKernel.errors.kernelError = %d", ls.fractalKernel.errors.kernelError);
-	if (ls.fractalKernel.errors.programError != CL_SUCCESS)
-		ImGui::TextColored(colorErr, "ls.fractalKernel.errors.programError = %d", ls.fractalKernel.errors.programError);
-	if (ls.fractalKernel.errors.parseError != CL_SUCCESS)
+	if (fractalBuild.errors.compileError != CL_SUCCESS)
+		ImGui::TextColored(colorErr, "fractalBuild.errors.compileError = %d", fractalBuild.errors.compileError);
+	if (fractalBuild.errors.kernelError != CL_SUCCESS)
+		ImGui::TextColored(colorErr, "fractalBuild.errors.kernelError = %d", fractalBuild.errors.kernelError);
+	if (fractalBuild.errors.programError != CL_SUCCESS)
+		ImGui::TextColored(colorErr, "fractalBuild.errors.programError = %d", fractalBuild.errors.programError);
+	if (fractalBuild.errors.parseError != CL_SUCCESS)
 		ImGui::TextColored(colorErr, "Error parsing CL code, no build was attempted. Please see above.");
 	static std::istringstream issFractalKernelBuildLog;
 	ImGui::Text("Fractal Kernel:");
-	if (ls.fractalKernel.errors.compileError != CL_SUCCESS)
+	if (fractalBuild.errors.compileError != CL_SUCCESS)
 	{
-		issFractalKernelBuildLog = std::istringstream(ls.fractalKernel.buildLog);
+		issFractalKernelBuildLog = std::istringstream(fractalBuild.buildLog);
 		ImGui::Text("Fractal Kernel Build Log:");
 	}
-	if (ls.fractalKernel.errors.sum() == 0)
+	if (fractalBuild.errors.sum() == 0)
 		ImGui::TextColored(colorOk, "Fractal Kernel Build sucessful.");
 	for (std::string line; std::getline(issFractalKernelBuildLog, line); )
 	{

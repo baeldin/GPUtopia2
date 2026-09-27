@@ -14,25 +14,23 @@ namespace input
 	{
 		FractalLayer& L = app.active();
 		clFractal& cf = L.cf;
-		clFractal& cf_old = L.cf_old;
-		clLayerState& ls = L.kernelState;
 		ImGuiIO& io = ImGui::GetIO();
 		// Check if Ctrl is held and the key was just pressed (without auto-repeat):
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N, false))
-			newCLF(cf, app.core, ls);
+			newCLF(cf);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
-			openCLF(cf, app.core, ls);
+			openCLF(cf);
 		if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S, false))
 			saveCLF(cf);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_E, false))
 			savePNG(app.textureColors, cf.image.size);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false))
 		{
-			undo(cf, cf_old, app.core, ls, L.history, &L.historyIndex);
+			undo(L);
 		}
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false))
 		{
-			redo(cf, cf_old, app.core, ls, L.history, &L.historyIndex);
+			redo(L);
 		}
 	}
 

@@ -1,14 +1,22 @@
 #pragma once
 
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "cl_fractal.h"
-#include "cl_core.h"
 #include "color.h"
+#include "gpu_worker.h"
+
+// Identifies a layer to the GpuWorker. UI thread only.
+inline uint64_t newLayerId()
+{
+    static uint64_t next = 1;
+    return next++;
+}
 
 // How a layer is combined with everything already composited beneath it.
 // Normal is plain source-over; the rest are the usual separable blend
@@ -73,14 +81,43 @@ inline float blendChannel(const BlendMode mode, const float s, const float d)
 struct FractalLayer {
     clFractal cf;
     clFractal cf_old;
-    clLayerState kernelState;
     std::vector<clFractalContainer> history;
     int historyIndex = -1;
     bool undone = false;
     bool redone = false;
-    bool compilingFractalKernel = false;
-    std::jthread compileThread;
-    std::jthread runThread;
+
+    // GPU bookkeeping, UI thread only. The kernels and buffers themselves live
+    // in the GpuWorker under `id`; everything here is updated from its results.
+    uint64_t id = newLayerId();
+    // Bumped to cancel queued and running renders; the worker compares it with
+    // the generation each job was submitted with.
+    std::shared_ptr<std::atomic<uint64_t>> generation = std::make_shared<std::atomic<uint64_t>>(0);
+    // The fractal as it was when the current generation started rendering.
+    std::shared_ptr<const clFractal> renderSnapshot;
+    int jobsInFlight = 0;
+    int compilesInFlight = 0;
+    uint64_t compileSeq = 0;     // of the latest fractal kernel build requested
+    bool imgKernelRequested = false;
+    bool fractalKernelReady = false;
+    bool imgKernelReady = false;
+    bool tonemapPending = false; // re-run only the image kernel, e.g. after a brightness change
+    KernelBuildStatus fractalBuild;
+    KernelBuildStatus imgBuild;
+
+    bool compiling() const { return compilesInFlight > 0; }
+    bool hasError() const { return !fractalBuild.ok() || !imgBuild.ok() || cf.parseError(); }
+    // Throw away the samples accumulated so far and render again from zero.
+    // Anything still queued or running for the old state is cancelled.
+    void restartRender()
+    {
+        generation->fetch_add(1, std::memory_order_relaxed);
+        renderSnapshot.reset();
+        cf.image.resetStatus();
+        cf.status.done = false;
+        cf.timings.clear();
+        tonemapPending = false;
+    }
+
     std::vector<color> layerImage;
     // layerImage decoded to linear light, refreshed on every readback. The
     // compositor blends these: mixing the display-encoded values would make a

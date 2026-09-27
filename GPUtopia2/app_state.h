@@ -6,7 +6,6 @@
 #include "GL/glew.h"
 #include "imgui.h"
 
-#include "cl_core.h"
 #include "color.h"
 #include "fractal_layer.h"
 #include "fractal_navigation.h"
@@ -14,11 +13,12 @@
 // Everything the main viewport needs to survive between frames. One instance
 // lives as a function-local static in mainView::mainViewPort, so the OpenCL
 // context is still created on the first frame rather than at static-init time.
-// Not copyable: FractalLayer owns std::jthreads.
+// Not copyable: it owns the GPU worker thread.
 struct AppState
 {
-	// shared GPU infrastructure (single OpenCL context for all layers)
-	clCore core;
+	// The one thread that talks to OpenCL, for all layers. The UI thread only
+	// submits jobs to it and applies its results (see layer_scheduler.h).
+	GpuWorker gpu;
 
 	// layer system
 	std::vector<std::unique_ptr<FractalLayer>> layers;

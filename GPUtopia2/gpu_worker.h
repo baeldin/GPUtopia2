@@ -1,0 +1,104 @@
+#pragma once
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <stop_token>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+#include "cl_core.h"
+#include "color.h"
+
+// Result of building one kernel, as the UI shows it in the error log.
+struct KernelBuildStatus
+{
+	err errors;
+	std::string buildLog;
+	bool ok() const { return errors.sum() == 0; }
+};
+
+// One piece of GPU work for one layer. The UI thread fills it in and hands it
+// to GpuWorker::submit(); after that only the worker touches it.
+struct GpuJob
+{
+	enum class Kind
+	{
+		CompileImg,     // build the tonemapping kernel
+		CompileFractal, // build the fractal kernel from `code`
+		Render,         // accumulate samples [sampleStart, sampleEnd), then tonemap and read back
+		Tonemap,        // re-run the tonemapping kernel on what is accumulated, and read back
+		Release         // drop the layer's kernels and buffers
+	};
+	Kind kind = Kind::Render;
+	uint64_t layer = 0;
+
+	// Render and Tonemap only run while `generation` still matches the layer's
+	// token; the UI bumps the token to cancel queued and running work.
+	std::shared_ptr<const std::atomic<uint64_t>> token;
+	uint64_t generation = 0;
+
+	// CompileFractal: sequence number, so the UI can tell the latest build apart
+	uint64_t compileSeq = 0;
+	std::string code;
+
+	// Render / Tonemap: the fractal as it was when this generation started
+	std::shared_ptr<const clFractal> fractal;
+	uint32_t sampleStart = 0; // Render: samples already accumulated; 0 starts from scratch
+	uint32_t sampleEnd = 0;   // Render: stop once this many samples are accumulated
+	int samplesPerRun = 1;    // Render: samples per kernel launch
+	flameRenderSettings frs;  // tonemapping settings to use
+};
+
+// What came of a job. Every submitted job produces exactly one result.
+struct GpuResult
+{
+	GpuJob::Kind kind = GpuJob::Kind::Render;
+	uint64_t layer = 0;
+	uint64_t generation = 0;
+	uint64_t compileSeq = 0;
+	bool cancelled = false;
+	KernelBuildStatus build;   // CompileImg / CompileFractal
+	uint32_t samplesDone = 0;  // Render / Tonemap
+	std::vector<float> timings;// Render: seconds per kernel launch
+	std::vector<color> image;  // Render / Tonemap: tonemapped image, empty if cancelled
+};
+
+// The only thread that talks to OpenCL. It owns the context, the queue and
+// every layer's kernels and buffers, and runs jobs one at a time in the order
+// they were submitted.
+class GpuWorker
+{
+public:
+	GpuWorker();
+	~GpuWorker();
+	GpuWorker(const GpuWorker&) = delete;
+	GpuWorker& operator=(const GpuWorker&) = delete;
+
+	void submit(GpuJob job);
+	// Results finished since the last call, oldest first.
+	std::vector<GpuResult> takeResults();
+
+private:
+	void run(std::stop_token stop);
+	void execute(const GpuJob& job, GpuResult& result);
+	void tonemap(clLayerState& ls, const clFractal& cf, const flameRenderSettings& frs,
+		uint32_t samples, std::vector<color>& image);
+
+	clCore core;
+	std::unordered_map<uint64_t, clLayerState> layers; // worker thread only
+
+	std::mutex jobMutex;
+	std::condition_variable_any jobReady;
+	std::deque<GpuJob> jobs;
+
+	std::mutex resultMutex;
+	std::vector<GpuResult> results;
+
+	std::jthread thread; // last: started after, and joined before, everything above
+};

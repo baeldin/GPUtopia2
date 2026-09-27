@@ -20,16 +20,11 @@ namespace
 	void drawErrorLog(AppState& app, ImFont* font_mono)
 	{
 		FractalLayer& L = app.active();
-		clFractal& cf = L.cf;
-		clLayerState& ls = L.kernelState;
-		const bool hasError = (ls.imgKernel.errors.sum() != 0 || cf.parseError() != 0 || ls.fractalKernel.errors.sum() != 0);
+		// The scheduler does not render a layer with errors.
+		const bool hasError = L.hasError();
 		if (hasError)
-		{
-			ls.stop = true;
-			cf.stop = true;
 			app.showErrorWindow = true;
-		}
-		showErrorLogWindow(cf, ls, font_mono, hasError);
+		showErrorLogWindow(L.cf, L.fractalBuild, L.imgBuild, font_mono, hasError);
 	}
 
 	// The dockable tool windows, drawn in a fixed order.
@@ -37,13 +32,12 @@ namespace
 	{
 		FractalLayer& L = app.active();
 		clFractal& cf = L.cf;
-		clLayerState& ls = L.kernelState;
-		formulaSettingsWindow(cf, app.core, ls);
-		outsideSettingsWindow(cf, app.core, ls);
-		insideSettingsWindow(cf, app.core, ls);
+		formulaSettingsWindow(cf);
+		outsideSettingsWindow(cf);
+		insideSettingsWindow(cf);
 		imageSettingsWindow(cf);
 		flameRenderSettingsWindow(cf);
-		infoWindow(cf, app.nav, font_mono);
+		infoWindow(L, app.nav, font_mono);
 		gradientWindow(cf);
 		layers::drawLayerWindow(app);
 	}
@@ -71,7 +65,7 @@ namespace mainView
 		layerSync::applyChanges(app);
 		glViewport(0, 0, app.mainViewportSize.x, app.mainViewportSize.y);
 		scheduler::step(app);
-		compositor::readbackCompositeAndUpload(app);
+		compositor::compositeAndUpload(app);
 		input::handleMouse(app);
 		ImGui::End();
 
