@@ -5,22 +5,28 @@
 namespace
 {
 	// Make history[L.historyIndex] the layer's fractal. It is not recorded as
-	// a change of its own: cf_old is updated so layerSync stays quiet.
+	// an undo step of its own, and linked layers don't follow it.
 	void restoreHistoryEntry(FractalLayer& L)
 	{
 		clFractal& cf = L.cf;
-		clFractal& cf_old = L.cf_old;
+		const clFractal previous = cf;
 		cf = clFractal(L.history[L.historyIndex]);
-		if (cf.fractalCLFragmentFile != cf_old.fractalCLFragmentFile ||
-			cf.outsideColoringCLFragmentFile != cf_old.outsideColoringCLFragmentFile ||
-			cf.insideColoringCLFragmentFile != cf_old.insideColoringCLFragmentFile)
-		{
-			cf.makeCLCode();
-			cf.buildKernel = true;
-		}
-		L.restartRender();
-		cf.resetCLFragmentQueue();
-		cf_old = cf;
+		cf.name = previous.name;
+		unsigned changes = Change::Render | Change::Tonemap | Change::NoHistory;
+		// The kernel only needs rebuilding if the code it is built from differs.
+		const bool sameCode =
+			cf.fractalCLFragmentFile == previous.fractalCLFragmentFile &&
+			cf.outsideColoringCLFragmentFile == previous.outsideColoringCLFragmentFile &&
+			cf.insideColoringCLFragmentFile == previous.insideColoringCLFragmentFile &&
+			cf.useDouble == previous.useDouble &&
+			(cf.mode >= 1) == (previous.mode >= 1);
+		if (sameCode)
+			cf.fullCLcode = previous.fullCLcode;
+		else
+			changes |= Change::Code; // keeps the parameters restored from history
+		if (cf.image.size != previous.image.size)
+			changes |= Change::Size;
+		L.markChanged(changes);
 	}
 }
 

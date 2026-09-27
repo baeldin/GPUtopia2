@@ -232,7 +232,7 @@ void infoWindow(FractalLayer& L, fractalNavigationParameters& nav, ImFont* font_
 	{
 		ImGui::BulletText(
 			"Fractal Status:\n"
-			"- Render kernel build requested = %d \n"
+			"- Pending changes = 0x%x\n"
 			"- Kernel builds in flight = %d\n"
 			"- GPU jobs in flight = %d\n"
 			"- Fractal kernel ready = %d\n"
@@ -245,7 +245,7 @@ void infoWindow(FractalLayer& L, fractalNavigationParameters& nav, ImFont* font_
 			"- Image current_sample_count = %d\n"
 			"- Image next_update_sample_count = %d\n"
 			"- Image target_sample_count = %d",
-			cf.buildKernel,
+			L.pendingChanges,
 			L.compilesInFlight,
 			L.jobsInFlight,
 			L.fractalKernelReady,

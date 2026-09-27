@@ -144,16 +144,9 @@ namespace scheduler
 		}
 	}
 
-	void compileActiveIfNeeded(AppState& app)
+	void showCompileModal(AppState& app)
 	{
 		FractalLayer& L = app.active();
-		clFractal& cf = L.cf;
-		// check if a kernel rebuild is needed (active layer)
-		if (cf.buildKernel)
-		{
-			requestCompile(app, L);
-			cf.buildKernel = false;
-		}
 		if (L.compiling())
 		{
 			ImGui::OpenPopup("Compiling");
@@ -182,13 +175,6 @@ namespace scheduler
 			// Inserted this frame by addLayer/duplicateLayer: no CL code and no
 			// kernels yet, layers::beginFrame() builds them on the next frame.
 			if (li.needsStartup) continue;
-			// Kernel rebuilds requested this frame (menus, panels, undo) go
-			// out before any render, which would otherwise use the old kernel
-			// with arguments made for the new code.
-			if (li.cf.buildKernel) {
-				requestCompile(app, li);
-				li.cf.buildKernel = false;
-			}
 			if (!li.visible) continue;
 			if (li.jobsInFlight > 0 || !li.fractalKernelReady || !li.imgKernelReady || li.hasError())
 				continue;

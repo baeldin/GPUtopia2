@@ -12,4 +12,7 @@
 #include "display.h"
 #include "clipboard.h"
 
-void gradientWindow(clFractal& cf);
+struct FractalLayer;
+
+// Edits go to L.cf and are marked on L as Change:: flags.
+void gradientWindow(FractalLayer& L);

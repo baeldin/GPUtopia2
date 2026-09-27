@@ -17,9 +17,9 @@ namespace input
 		ImGuiIO& io = ImGui::GetIO();
 		// Check if Ctrl is held and the key was just pressed (without auto-repeat):
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N, false))
-			newCLF(cf);
+			newCLF(L);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
-			openCLF(cf);
+			openCLF(L);
 		if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S, false))
 			saveCLF(cf);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_E, false))
@@ -77,10 +77,8 @@ namespace input
 			nav.centerOffset = get_complex_offset(nav.dragOffset.x, nav.dragOffset.y, cf);
 			cf.image.center.x += nav.centerOffset.x;
 			cf.image.center.y += nav.centerOffset.y;
-			// Linked layers are moved by layerSync::applyChanges on the next
-			// frame, which diffs cf against cf_old. Propagating here as well
-			// applied the same drag twice, since cf_old still holds the
-			// pre-drag position at this point.
+			// Linked layers are moved by layerSync::applyChanges next frame.
+			L.markChanged(Change::Navigation);
 			app.textureColors = app.navPreviewImage;
 			app.imgBlocked = false;
 		}
@@ -91,6 +89,7 @@ namespace input
 			cf.image.center = nav.newSubplaneCenter;
 			cf.image.zoom *= nav.dragZoomFactor;
 			// Linked layers follow via layerSync::applyChanges next frame.
+			L.markChanged(Change::Navigation);
 			logOut(LogLevel::Trace) << "cf.image.center.x " << cf.image.center.x << "\n";
 			logOut(LogLevel::Trace) << "cf.image.center.y " << cf.image.center.y << "\n";
 			logOut(LogLevel::Trace) << "cf.image.zoom " << cf.image.zoom << "\n";
@@ -103,6 +102,7 @@ namespace input
 			// calculate coordinate of pixel in the middle of the displayed image
 			cf.image.angle += 180. / CL_M_PI * nav.dragAngle;
 			// Linked layers follow via layerSync::applyChanges next frame.
+			L.markChanged(Change::Navigation);
 			app.textureColors = app.navPreviewImage;
 			app.imgBlocked = false;
 		}

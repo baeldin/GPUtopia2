@@ -16,9 +16,9 @@ namespace menu
 			if (ImGui::BeginMenu("File"))
 			{
 				if (ImGui::MenuItem("New", "Ctrl+N"))
-					newCLF(cf);
+					newCLF(L);
 				if (ImGui::MenuItem("Open", "Ctrl+O"))
-					openCLF(cf);
+					openCLF(L);
 				if (ImGui::MenuItem("Save As", "Ctrl+Shift+S"))
 					saveCLF(cf);
 				if (ImGui::MenuItem("Export Image", "Ctrl+E"))
@@ -29,21 +29,11 @@ namespace menu
 			{
 				if (ImGui::MenuItem("Undo", "Ctrl+Z"))
 				{
-					if (L.historyIndex > 0)
-					{
-						undo(L);
-						L.redone = false;
-						L.undone = true;
-					}
+					undo(L);
 				}
 				if (ImGui::MenuItem("Redo", "Ctrl+Y"))
 				{
-					if (L.historyIndex < L.history.size() - 1)
-					{
-						redo(L);
-						L.undone = false;
-						L.redone = true;
-					}
+					redo(L);
 				}
 				if (ImGui::MenuItem("TODO: Copy"))
 				{
@@ -55,7 +45,10 @@ namespace menu
 				{
 					std::string jsonStr = ReadStringFromClipboard();
 					json json = json::parse(jsonStr);
+					const std::string name = cf.name;
 					cf = clFractalContainer(json);
+					cf.name = name;
+					L.markChanged(Change::Replaced);
 				}
 				if (ImGui::MenuItem("TODO: Copy Image"))
 				{
@@ -71,7 +64,7 @@ namespace menu
 					cf.image.center.y = 0.;
 					cf.image.zoom = 1.;
 					cf.image.angle = 0.;
-					cf.image.updateComplexSubplane();
+					L.markChanged(Change::Navigation);
 				}
 				ImGui::EndMenu();
 			}

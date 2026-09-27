@@ -22,12 +22,9 @@ namespace layers
 	// Track the size of the dockspace the fractal is drawn into.
 	void syncViewportSize(AppState& app);
 
-	// If the active layer's image size changed, apply it to every layer and
-	// resize the CPU-side image buffers.
-	void syncImageSize(AppState& app);
-
-	// Copy the requested navigation values from `source` to every other layer
-	// with linked navigation, and queue those layers for a re-render.
+	// Replay the navigation step `source` just made (from its appliedImage to
+	// its cf.image) on every other layer with linked navigation, and restart
+	// those layers' renders.
 	void propagateNavigation(AppState& app, const FractalLayer& source, unsigned fields);
 
 	// `base`, or `base 2`, `base 3`, ... - whichever no layer is called yet.

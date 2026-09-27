@@ -10,18 +10,16 @@ std::string getFileFromPath(std::string& fullPath) {
 	return p.filename().string(); // return full filename if not .clf}
 }
 
-void newCLF(clFractal& cf)
+void newCLF(FractalLayer& L)
 {
-	cf = clFractal();
-	cf.makeCLCode(NEW_FILES);
-	cf.image.size.x = 1280;
-	cf.image.size.y = 720;
-	cf.image.resetStatus();
-	cf.image.updateComplexSubplane();
-	cf.buildKernel = true;
+	L.cf = clFractal();
+	L.cf.image.size.x = 1280;
+	L.cf.image.size.y = 720;
+	// Fragments: start from the default fragments' default parameters
+	L.markChanged(Change::Fragments | Change::Render | Change::Navigation | Change::Size | Change::Tonemap);
 }
 
-void openCLF(clFractal& cf)
+void openCLF(FractalLayer& L)
 {
 	std::string path;
 	bool success = false;
@@ -37,12 +35,10 @@ void openCLF(clFractal& cf)
 		json back_json = json::parse(jsonStr);
 		auto cf_inC = back_json.get<clFractalContainer>();
 		clFractal cf_in(cf_inC);
-		cf_in.resetCLFragmentQueue();
-		cf_in.makeCLCode(SAME_FILES);
 		cf_in.name = getFileFromPath(path);
-		cf_in.buildKernel = true;
-		cf = cf_in;
-		cf.gradient.isNew = true;
+		L.cf = cf_in;
+		L.cf.gradient.isNew = true;
+		L.markChanged(Change::Replaced);
 	}
 }
 

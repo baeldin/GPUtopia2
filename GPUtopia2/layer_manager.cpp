@@ -18,7 +18,6 @@ namespace layers
 			auto nl = std::make_unique<FractalLayer>();
 			nl->name = "Layer 1";
 			nl->cf.image = app.layers[0]->cf.image;
-			nl->cf_old.image.zoom = -1.;
 			app.layers.push_back(std::move(nl));
 			logErr(LogLevel::Trace) << "[LAYERS] Created default layer 1\n";
 			const int pixelCount = app.layers[0]->cf.image.size.x * app.layers[0]->cf.image.size.y;
@@ -56,21 +55,20 @@ namespace layers
 			FractalLayer& li = *app.layers[idx];
 			if (!li.imgKernelRequested)
 				scheduler::requestImgCompile(app, li);
-			while (li.needsStartup)
+			if (li.needsStartup)
 			{
-				logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": startup begin\n";
-				if (li.cf.makeCLCode(NEW_FILES))
-					li.cf.buildKernel = true;
-				else
-					li.fractalBuild.errors.parseError = 1;
-				logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": startup done, buildKernel=" << li.cf.buildKernel << "\n";
+				logErr(LogLevel::Trace) << "[LAYERS] " << li.name << ": startup\n";
 				li.needsStartup = false;
-				// Force layerSync::applyChanges through its "fractal changed"
-				// branch once, which is what seeds the undo history. A duplicate
-				// arrives with its source's history already copied, so leaving
-				// cf_old alone keeps it from re-running its linked layers.
+				li.appliedImage = li.cf.image;
+				// layerSync::applyChanges generates the code and builds the
+				// kernel later this frame. A new layer starts from the
+				// fragments' default parameters, which also seeds its undo
+				// history. A duplicate arrives with its source's parameters and
+				// history, and keeps both.
 				if (li.history.empty())
-					li.cf_old.image.zoom = -1.; // just ANY difference will do for startup
+					li.markChanged(Change::Fragments);
+				else
+					li.markChanged(Change::Code | Change::NoHistory);
 			}
 		}
 	}
@@ -85,27 +83,10 @@ namespace layers
 		}
 	}
 
-	void syncImageSize(AppState& app)
-	{
-		clFractal& cf = app.active().cf;
-		clFractal& cf_old = app.active().cf_old;
-		if (cf_old.image.size != cf.image.size)
-		{
-			for (auto& lp : app.layers) {
-				lp->cf.image.size = cf.image.size;
-				lp->cf.image.updateComplexSubplane();
-				lp->restartRender();
-			}
-			app.textureColors.resize(cf.image.size.x * cf.image.size.y);
-			app.navPreviewImage.resize(cf.image.size.x * cf.image.size.y);
-			cf_old.image = cf.image;
-		}
-	}
-
 	void propagateNavigation(AppState& app, const FractalLayer& source, unsigned fields)
 	{
 		const clFractalImage& src = source.cf.image;
-		const clFractalImage& srcOld = source.cf_old.image;
+		const clFractalImage& srcOld = source.appliedImage;
 		for (auto& lp : app.layers) {
 			FractalLayer& li = *lp;
 			if (&li == &source || !li.linkedNavigation) continue;
@@ -120,7 +101,7 @@ namespace layers
 				continue;
 			}
 			li.restartRender();
-			li.cf_old = li.cf;
+			li.appliedImage = li.cf.image;
 		}
 	}
 
@@ -144,7 +125,6 @@ namespace layers
 		nl->name = uniqueLayerName(app, "Layer " + std::to_string(app.layers.size()));
 		// Copy navigation from the layer the new one is placed on
 		nl->cf.image = app.layers[index]->cf.image;
-		nl->cf_old.image.zoom = -1.;  // force difference for startup
 		const int newIndex = index + 1;
 		app.layers.insert(app.layers.begin() + newIndex, std::move(nl));
 		if (app.activeLayer >= newIndex) app.activeLayer++;
@@ -171,10 +151,8 @@ namespace layers
 		// The GPU bookkeeping stays default-constructed on purpose: a new id
 		// gets its own kernels and buffers in the GpuWorker.
 		nl->cf.status = clFractalStatus{};
-		nl->cf.buildKernel = false;
 		nl->cf.image.resetStatus();
 		nl->cf.timings.clear();
-		nl->cf_old = nl->cf;   // identical, so layerSync::applyChanges stays quiet
 		nl->needsStartup = true;
 		const int newIndex = index + 1;
 		app.layers.insert(app.layers.begin() + newIndex, std::move(nl));

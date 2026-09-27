@@ -11,6 +11,26 @@
 #include "color.h"
 #include "gpu_worker.h"
 
+// What an edit to a layer's fractal requires. Whoever makes the edit (a panel
+// widget, the mouse, a menu) marks it on the layer with markChanged(), and
+// layerSync::applyChanges() acts on it once per frame.
+namespace Change
+{
+    enum : unsigned
+    {
+        None       = 0,
+        Fragments  = 1u << 0, // different fragment files: new parameters, rebuild the kernel
+        Code       = 1u << 1, // same fragments, other code (precision, flame mode, reload): rebuild
+        Render     = 1u << 2, // anything the fractal kernel reads: render again from zero
+        Navigation = 1u << 3, // center, zoom or angle: render again and move linked layers along
+        Size       = 1u << 4, // image size: every layer is resized to match
+        Tonemap    = 1u << 5, // flame render settings: rerun only the image kernel
+        NoHistory  = 1u << 6, // not an undo step of its own (undo and redo themselves)
+        // the whole fractal was replaced (open, paste)
+        Replaced   = Code | Render | Navigation | Size | Tonemap
+    };
+}
+
 // Identifies a layer to the GpuWorker. UI thread only.
 inline uint64_t newLayerId()
 {
@@ -80,11 +100,14 @@ inline float blendChannel(const BlendMode mode, const float s, const float d)
 
 struct FractalLayer {
     clFractal cf;
-    clFractal cf_old;
+    // Change:: flags marked since the last layerSync::applyChanges()
+    unsigned pendingChanges = Change::None;
+    void markChanged(const unsigned changes) { pendingChanges |= changes; }
+    // cf.image as of the last applyChanges(); the navigation step a change
+    // made is measured from here and replayed on linked layers.
+    clFractalImage appliedImage;
     std::vector<clFractalContainer> history;
     int historyIndex = -1;
-    bool undone = false;
-    bool redone = false;
 
     // GPU bookkeeping, UI thread only. The kernels and buffers themselves live
     // in the GpuWorker under `id`; everything here is updated from its results.
