@@ -385,9 +385,9 @@ void gradientWindow(FractalLayer& L)
     static int colorNodeCount = 4;
     static int currentGradientIndex = 3;
     static int previousGradientIndex = -1; // make sure that this is different initially
-    const char* items[] = { "UF Default", "UF Default Muted", "Volcano Under a Glacier", "Volcano Under a Glacier2", "Jet", "CBR_coldhot", "nice_random", "Test" };
+    const char* items[] = { "UF Default", "UF Default Muted", "Volcano Under a Glacier", "Volcano Under a Glacier2", "Undo Error", "Jet", "CBR_coldhot", "nice_random", "Test" };
     static std::vector<color> gradient_img_data(400 * 30, color(0.f));
-    static std::vector<Gradient> gradients = { uf_default, standard_muted, volcano_under_a_glacier, volcano_under_a_glacier2, jet, CBR_coldhot, nice_random, test };
+    static std::vector<Gradient> gradients = { uf_default, standard_muted, volcano_under_a_glacier, volcano_under_a_glacier2, undo_error, jet, CBR_coldhot, nice_random, test };
     if (previousGradientIndex != currentGradientIndex)
     {
         workGradient = gradients[currentGradientIndex];

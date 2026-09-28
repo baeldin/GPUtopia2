@@ -61,6 +61,17 @@ const Gradient volcano_under_a_glacier2(
 	},
 	{ 0, 33, 122, 152, 199, 286, 376 }
 );
+const Gradient undo_error(
+	400,
+	{
+		color(237 * inv255, 255 * inv255, 255 * inv255),
+		color(82 * inv255, 169 * inv255, 205 * inv255),
+		color(0 * inv255,   0 * inv255,   0 * inv255),
+		color(77 * inv255,   7 * inv255,   9 * inv255),
+
+	},
+	{ 0, 33, 122, 152 }
+);
 //jet:
 extern const int jet_length = 64;
 static const std::vector<int> jet_indices{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
