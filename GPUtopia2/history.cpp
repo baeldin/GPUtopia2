@@ -1,16 +1,20 @@
 #include "history.h"
 
+#include <algorithm>
+
+#include "layer_scheduler.h"
 #include "log.h"
 
 namespace
 {
-	// Make history[L.historyIndex] the layer's fractal. It is not recorded as
-	// an undo step of its own, and linked layers don't follow it.
-	void restoreHistoryEntry(FractalLayer& L)
+	// Make `fractal` the layer's fractal. The change is not recorded as a step
+	// of its own, and nothing is propagated to linked layers: each layer the
+	// step touched restores its own fractal.
+	void restoreFractal(FractalLayer& L, const clFractalContainer& fractal)
 	{
 		clFractal& cf = L.cf;
 		const clFractal previous = cf;
-		cf = clFractal(L.history[L.historyIndex]);
+		cf = clFractal(fractal);
 		cf.name = previous.name;
 		unsigned changes = Change::Render | Change::Tonemap | Change::NoHistory;
 		// The kernel only needs rebuilding if the code it is built from differs.
@@ -28,45 +32,141 @@ namespace
 			changes |= Change::Size;
 		L.markChanged(changes);
 	}
-}
 
-void undo(FractalLayer& L)
-{
-	if (L.historyIndex > 0)
+	void applySnapshot(FractalLayer& L, const LayerSnapshot& snapshot)
 	{
-		L.historyIndex--;
-		restoreHistoryEntry(L);
-		logOut(LogLevel::Trace) << "UNDO: History index = " << L.historyIndex << " and length of history vector is " << L.history.size() << "\n";
+		L.recorded = snapshot.fractal;
+		L.historyDirty = false;
+		L.name = snapshot.name;
+		L.visible = snapshot.visible;
+		L.opacity = snapshot.opacity;
+		L.blend = snapshot.blend;
+		L.linkedNavigation = snapshot.linkedNavigation;
 	}
-	else
-		logOut(LogLevel::Trace) << "UNDO: History is already at index " << L.historyIndex << ", no further steps to be undone.\n";
-}
 
-void redo(FractalLayer& L)
-{
-	if (L.historyIndex < (int)L.history.size() - 1)
+	// Make the layer stack what history step `target` holds: layers it lacks
+	// are removed, layers that were removed since are brought back, and every
+	// other layer gets the fractal and settings the step saved for it.
+	void restoreStep(AppState& app, int target, uint64_t selectKey)
 	{
-		L.historyIndex++;
-		restoreHistoryEntry(L);
-		logOut(LogLevel::Trace) << "REDO: History index = " << L.historyIndex << " and length of history vector is " << L.history.size() << "\n";
+		StackHistory& h = app.history;
+		h.index = target;
+		std::vector<std::unique_ptr<FractalLayer>> old = std::move(app.layers);
+		app.layers.clear();
+		for (const LayerSnapshot& snapshot : h.steps[target].layers)
+		{
+			std::unique_ptr<FractalLayer> L;
+			for (auto& lp : old)
+				if (lp && lp->historyKey == snapshot.key) {
+					L = std::move(lp);
+					break;
+				}
+			if (L)
+			{
+				if (L->recorded != snapshot.fractal)
+					restoreFractal(*L, *snapshot.fractal);
+			}
+			else
+			{
+				// Removed since: bring it back as a new layer with its own GPU
+				// state, keeping the parameters it had.
+				L = std::make_unique<FractalLayer>();
+				L->historyKey = snapshot.key;
+				L->cf = clFractal(*snapshot.fractal);
+				L->startFromDefaults = false;
+				logErr(LogLevel::Trace) << "[HISTORY] bringing back " << snapshot.name << "\n";
+			}
+			applySnapshot(*L, snapshot);
+			app.layers.push_back(std::move(L));
+		}
+		for (auto& lp : old)
+			if (lp) {
+				logErr(LogLevel::Trace) << "[HISTORY] removing " << lp->name << "\n";
+				scheduler::releaseLayer(app, *lp);
+			}
+		app.activeLayer = 0;
+		for (int i = 0; i < (int)app.layers.size(); i++)
+			if (app.layers[i]->historyKey == selectKey)
+				app.activeLayer = i;
+		app.compositeDirty = true;
+		logOut(LogLevel::Trace) << "[HISTORY] at step " << h.index << " of " << h.steps.size() << "\n";
 	}
-	else
-		logOut(LogLevel::Trace) << "REDO: History index is already at " << L.historyIndex << " and length of history vector is only " << L.history.size() << ", nothing to be redone.\n";
 }
 
-void popHistory(std::vector<clFractalContainer>& history, int* historyIndex)
+void undo(AppState& app)
 {
-	logOut(LogLevel::Trace) << "We are not at the end of history, but the fractal was changed:\n";
-	const int historyEnd = history.size();
-	for (int ii = *historyIndex + 1; ii < historyEnd; ii++)
-	{
-		logOut(LogLevel::Trace) << "Popping history[" << ii << "]\n";
-		history.pop_back();
-	}
-	// historyIndex still points at the current entry, which is now the last
-	// one; the caller pushes the new state and advances it.
-	logOut(LogLevel::Trace) << "POP: History index = " << *historyIndex << " and length of history vector is " << history.size() << "\n";
+	app.history.requestedSteps--;
 }
 
+void redo(AppState& app)
+{
+	app.history.requestedSteps++;
+}
 
+void applyRequestedHistorySteps(AppState& app)
+{
+	StackHistory& h = app.history;
+	const int requested = h.requestedSteps;
+	h.requestedSteps = 0;
+	if (requested == 0 || h.index < 0)
+		return;
+	const int target = std::clamp(h.index + requested, 0, (int)h.steps.size() - 1);
+	if (target == h.index)
+	{
+		logOut(LogLevel::Trace) << "[HISTORY] nothing to " << (requested < 0 ? "undo" : "redo") << "\n";
+		return;
+	}
+	// Select the layer the undone (or redone) step was made on, so what
+	// changed is what the panels show. Undo selects a layer it brings back,
+	// or the undone step's layer, unless it just removed that one (undoing a
+	// duplicate): then the layer selected before.
+	uint64_t selectKey = h.steps[target].activeKey;
+	if (requested < 0)
+	{
+		auto exists = [&app](uint64_t key) {
+			for (const auto& lp : app.layers)
+				if (lp->historyKey == key) return true;
+			return false;
+		};
+		bool broughtBack = false;
+		for (const LayerSnapshot& layer : h.steps[target].layers)
+		{
+			if (!broughtBack && !exists(layer.key)) {
+				selectKey = layer.key;
+				broughtBack = true;
+			}
+			else if (!broughtBack && layer.key == h.steps[h.index].activeKey)
+				selectKey = layer.key;
+		}
+	}
+	restoreStep(app, target, selectKey);
+}
 
+void recordHistoryStep(AppState& app)
+{
+	StackHistory& h = app.history;
+	bool changed = h.recordRequested;
+	for (const auto& lp : app.layers)
+		changed = changed || (lp->historyDirty && !lp->pendingRemoval);
+	if (!changed)
+		return;
+	h.recordRequested = false;
+	StackSnapshot step;
+	for (const auto& lp : app.layers)
+	{
+		FractalLayer& L = *lp;
+		if (L.pendingRemoval)
+			continue;
+		if (L.historyDirty || !L.recorded)
+			L.recorded = std::make_shared<const clFractalContainer>(L.cf.toExport());
+		L.historyDirty = false;
+		step.layers.push_back({ L.historyKey, L.recorded, L.name, L.visible, L.opacity, L.blend, L.linkedNavigation });
+	}
+	if (app.activeLayer >= 0 && app.activeLayer < (int)app.layers.size())
+		step.activeKey = app.layers[app.activeLayer]->historyKey;
+	// A change after an undo drops the steps that could have been redone.
+	h.steps.resize(h.index + 1);
+	h.steps.push_back(std::move(step));
+	h.index++;
+	logOut(LogLevel::Trace) << "[HISTORY] recorded step " << h.index << "\n";
+}

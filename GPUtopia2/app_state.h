@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "GL/glew.h"
@@ -15,6 +17,42 @@
 // context is still created on the first frame rather than at static-init time.
 // Not copyable: it owns the GPU worker thread.
 namespace compositor { struct GpuState; }
+
+// One layer as a history step saw it.
+struct LayerSnapshot
+{
+	uint64_t key = 0; // FractalLayer::historyKey
+	std::shared_ptr<const clFractalContainer> fractal;
+	std::string name;
+	bool visible = true;
+	float opacity = 1.f;
+	BlendMode blend = BlendMode::Normal;
+	bool linkedNavigation = true;
+};
+
+// The layer stack after one undoable step: every layer, back to front, and
+// the layer that was selected.
+struct StackSnapshot
+{
+	std::vector<LayerSnapshot> layers;
+	uint64_t activeKey = 0;
+};
+
+// Undo and redo step through snapshots of the whole stack, so a step that
+// touched several layers (a linked navigation, a size change) undoes on all of
+// them, and adding, duplicating, removing or reordering layers is undone too.
+struct StackHistory
+{
+	std::vector<StackSnapshot> steps;
+	int index = -1;
+	// A layer operation this frame is a step of its own, recorded with the
+	// fractal changes at the end of layerSync::applyChanges().
+	bool recordRequested = false;
+	// Undo (negative) or redo (positive) steps requested this frame; carried
+	// out by layers::beginFrame() before the layers are bound, because they
+	// can add and remove layers.
+	int requestedSteps = 0;
+};
 
 struct AppState
 {
@@ -40,6 +78,8 @@ struct AppState
 	// or stacking order changed, to composite again.
 	std::shared_ptr<compositor::GpuState> gpuComposite;
 	bool compositeDirty = false;
+
+	StackHistory history;
 
 	fractalNavigationParameters nav;
 	bool viewportHovered = false;  // the mouse was over the fractal image last frame

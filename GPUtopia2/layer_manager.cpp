@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <string>
 
+#include "history.h"
 #include "layer_scheduler.h"
 #include "log.h"
 
@@ -29,6 +30,8 @@ namespace layers
 		app.layers.erase(std::remove_if(app.layers.begin(), app.layers.end(),
 			[](const auto& l) { return l->pendingRemoval; }), app.layers.end());
 		app.activeLayer -= removedBelowActive;
+		// Undo and redo can add and remove layers too.
+		applyRequestedHistorySteps(app);
 		if (app.activeLayer >= (int)app.layers.size())
 			app.activeLayer = (int)app.layers.size() - 1;
 		if (app.activeLayer < 0)
@@ -56,10 +59,10 @@ namespace layers
 				li.appliedImage = li.cf.image;
 				// layerSync::applyChanges generates the code and builds the
 				// kernel later this frame. A new layer starts from the
-				// fragments' default parameters, which also seeds its undo
-				// history. A duplicate arrives with its source's parameters and
-				// history, and keeps both.
-				if (li.history.empty())
+				// fragments' default parameters, which makes adding it a history
+				// step. A duplicate (a step of its own) or a layer undo brought
+				// back keeps its parameters.
+				if (li.startFromDefaults)
 					li.markChanged(Change::Fragments);
 				else
 					li.markChanged(Change::Code | Change::NoHistory);
@@ -67,10 +70,11 @@ namespace layers
 		}
 	}
 
-	void propagateNavigation(AppState& app, const FractalLayer& source, unsigned fields)
+	std::vector<FractalLayer*> propagateNavigation(AppState& app, const FractalLayer& source, unsigned fields)
 	{
 		const clFractalImage& src = source.cf.image;
 		const clFractalImage& srcOld = source.appliedImage;
+		std::vector<FractalLayer*> moved;
 		for (auto& lp : app.layers) {
 			FractalLayer& li = *lp;
 			if (&li == &source || !li.linkedNavigation) continue;
@@ -86,7 +90,9 @@ namespace layers
 			}
 			li.restartRender();
 			li.appliedImage = li.cf.image;
+			moved.push_back(&li);
 		}
+		return moved;
 	}
 
 	std::string uniqueLayerName(const AppState& app, const std::string& base)
@@ -122,8 +128,6 @@ namespace layers
 		auto nl = std::make_unique<FractalLayer>();
 		// The fractal definition and everything the user tuned by hand
 		nl->cf = src.cf;
-		nl->history = src.history;
-		nl->historyIndex = src.historyIndex;
 		nl->layerImageLinear = src.layerImageLinear; // shows the source image until it renders its own
 		nl->visible = src.visible;
 		nl->opacity = src.opacity;
@@ -137,10 +141,13 @@ namespace layers
 		nl->cf.image.resetStatus();
 		nl->cf.timings.clear();
 		nl->needsStartup = true;
+		nl->startFromDefaults = false;
+		nl->historyDirty = true;
 		const int newIndex = index + 1;
 		app.layers.insert(app.layers.begin() + newIndex, std::move(nl));
 		app.activeLayer = newIndex;   // select the copy
 		app.compositeDirty = true;
+		app.history.recordRequested = true;
 		logErr(LogLevel::Trace) << "[LAYERS] duplicated " << src.name << " as "
 			<< app.layers[newIndex]->name << "\n";
 		return newIndex;
@@ -151,6 +158,7 @@ namespace layers
 		if (app.layers.size() < 2) return;
 		app.layers[index]->pendingRemoval = true;
 		app.compositeDirty = true;
+		app.history.recordRequested = true;
 	}
 
 	void moveLayer(AppState& app, int index, int delta)
@@ -163,6 +171,7 @@ namespace layers
 		if (app.activeLayer == index) app.activeLayer = target;
 		else if (app.activeLayer == target) app.activeLayer = index;
 		app.compositeDirty = true;
+		app.history.recordRequested = true;
 	}
 
 	namespace
@@ -257,7 +266,10 @@ namespace layers
 					{
 						std::string wanted(renameBuffer);
 						if (!wanted.empty() && wanted != li.name)
+						{
 							li.name = uniqueLayerName(app, wanted);
+							app.history.recordRequested = true;
+						}
 						renamingLayer = -1;
 					}
 				}
@@ -311,12 +323,16 @@ namespace layers
 
 				ImGui::TableSetColumnIndex(1);
 				if (ImGui::Checkbox("##vis", &li.visible))
+				{
 					app.compositeDirty = true;
+					app.history.recordRequested = true;
+				}
 				if (ImGui::IsItemHovered())
 					ImGui::SetTooltip("Visible. Hidden layers are left out of the\nimage and stop rendering.");
 
 				ImGui::TableSetColumnIndex(2);
-				ImGui::Checkbox("##nav", &li.linkedNavigation);
+				if (ImGui::Checkbox("##nav", &li.linkedNavigation))
+					app.history.recordRequested = true;
 				if (ImGui::IsItemHovered())
 					ImGui::SetTooltip("Linked navigation: pan, zoom and rotate\nfollow the selected layer.");
 
@@ -327,6 +343,7 @@ namespace layers
 				{
 					li.blend = (BlendMode)blendIndex;
 					app.compositeDirty = true;
+					app.history.recordRequested = true;
 				}
 				if (ImGui::IsItemHovered())
 					ImGui::SetTooltip("How the layer is combined with the layers\nbehind it. Normal just covers them.");
@@ -335,6 +352,9 @@ namespace layers
 				ImGui::SetNextItemWidth(-FLT_MIN);
 				if (ImGui::SliderFloat("##opacity", &li.opacity, 0.f, 1.f, "%.2f"))
 					app.compositeDirty = true;
+				// one step per drag, not one per frame of it
+				if (ImGui::IsItemDeactivatedAfterEdit())
+					app.history.recordRequested = true;
 
 				ImGui::PopID();
 			}
