@@ -451,6 +451,25 @@ int main()
 		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
 	}
 
+	std::printf("U duplicate in the frame the source was changed\n");
+	{
+		const size_t h = app.history.index + 1; // T left a redo step, which this drops
+		const double zoom = L().cf.image.zoom;
+		L().cf.image.zoom *= 2.;
+		L().markChanged(Change::Navigation);
+		L().cf.bailout = 77.f;
+		L().markChanged(Change::Render);
+		layers::duplicateLayer(app, app.activeLayer);
+		runUntilIdle(app);
+		const FractalLayer& source = *app.layers[app.activeLayer - 1];
+		CHECK(L().cf.image.zoom == 2. * zoom && source.cf.image.zoom == 2. * zoom);
+		CHECK(L().cf.bailout == 77.f);
+		CHECK(app.history.steps.size() == h + 2); // the change, then the duplicate
+		undo(app);
+		runUntilIdle(app);
+		CHECK(L().cf.image.zoom == 2. * zoom && L().cf.bailout == 77.f);
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }

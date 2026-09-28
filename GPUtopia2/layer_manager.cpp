@@ -7,6 +7,7 @@
 
 #include "history.h"
 #include "layer_scheduler.h"
+#include "layer_sync.h"
 #include "log.h"
 
 namespace layers
@@ -124,6 +125,12 @@ namespace layers
 
 	int duplicateLayer(AppState& app, int index)
 	{
+		// Apply what the source was changed to this frame first. Otherwise the
+		// copy would have the change without its history step, and a pending
+		// navigation would move the copy twice: it already has the new
+		// position, and the source then replays the move on it.
+		if (app.layers[index]->pendingChanges != Change::None)
+			layerSync::applyChanges(app);
 		const FractalLayer& src = *app.layers[index];
 		auto nl = std::make_unique<FractalLayer>();
 		// The fractal definition and everything the user tuned by hand
