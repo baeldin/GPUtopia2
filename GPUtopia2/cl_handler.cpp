@@ -16,6 +16,36 @@ namespace
 	const fragment::Prefixes insideColoringPrefixes{ "ciPar_", "ciVar_", "ciFunc_" };
 	const fragment::Prefixes outsideColoringPrefixes{ "coPar_", "coVar_", "coFunc_" };
 
+	// Give the parameters in `fresh` (just parsed, with their kernel argument
+	// indices) the values they have in `old`, where both have one of that
+	// name and type.
+	template <class Map>
+	void keepValues(Map& fresh, const Map& old)
+	{
+		for (auto& [name, entry] : fresh)
+		{
+			const auto it = old.find(name);
+			if (it != old.end())
+				entry.first = it->second.first;
+		}
+	}
+
+	void keepValues(parameterMaps& fresh, const parameterMaps& old)
+	{
+		keepValues(fresh.integerParameters, old.integerParameters);
+		keepValues(fresh.boolParameters, old.boolParameters);
+		keepValues(fresh.realParameters, old.realParameters);
+		keepValues(fresh.complexParameters, old.complexParameters);
+		// the labels come from the fragment, only the choice is kept
+		for (auto& [name, entry] : fresh.enumParameters)
+		{
+			const auto it = old.enumParameters.find(name);
+			if (it != old.enumParameters.end() && it->second.first.value >= 0 &&
+				it->second.first.value < (int)entry.first.labels.size())
+				entry.first.value = it->second.first.value;
+		}
+	}
+
 	void replaceAll(std::string& text, const std::string& marker, const std::string& replacement)
 	{
 		for (size_t at = text.find(marker); at != std::string::npos; at = text.find(marker, at + replacement.size()))
@@ -110,7 +140,19 @@ bool clFractal::makeCLCode(const bool newFiles)
 	replaceAll(code, "//@__kernelArguments", kernelArguments);
 
 	this->fullCLcode = code;
-	if (newFiles)
-		this->params = pc;
+	// The kernel argument indices come from this parse: they shift when
+	// another fragment's parameter count changes. The values are kept for
+	// every fragment that is still the one they were set for; with new files,
+	// the fragments that changed start from their defaults.
+	if (!newFiles || fractalCLFragmentFile == paramsFractalFile)
+		keepValues(pc.fractalParameterMaps, params.fractalParameterMaps);
+	if (!newFiles || insideColoringCLFragmentFile == paramsInsideFile)
+		keepValues(pc.insideColoringParameterMaps, params.insideColoringParameterMaps);
+	if (!newFiles || outsideColoringCLFragmentFile == paramsOutsideFile)
+		keepValues(pc.outsideColoringParameterMaps, params.outsideColoringParameterMaps);
+	this->params = pc;
+	paramsFractalFile = fractalCLFragmentFile;
+	paramsInsideFile = insideColoringCLFragmentFile;
+	paramsOutsideFile = outsideColoringCLFragmentFile;
 	return true;
 }

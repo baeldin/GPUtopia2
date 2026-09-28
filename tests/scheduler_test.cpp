@@ -470,6 +470,49 @@ int main()
 		CHECK(L().cf.image.zoom == 2. * zoom && L().cf.bailout == 77.f);
 	}
 
+	std::printf("V loading a coloring keeps the other fragments' parameters\n");
+	{
+		// mandelbrot with by_iteration outside; both colorings used here have
+		// a real parameter colorDensity
+		L().cf.fractalCLFragmentFile = "clFragments/fractalFormulas/mandelbrot.cl";
+		L().cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_iteration.cl";
+		L().cf.mode = 0;
+		L().markChanged(Change::Fragments);
+		runUntilIdle(app);
+		auto& p = L().cf.params;
+		p.fractalParameterMaps.complexParameters.at("exponent").first = Complex<double>(2.5, 0.3);
+		p.outsideColoringParameterMaps.realParameters.at("colorDensity").first = 5.;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+
+		L().cf.insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/buddha.cl";
+		L().markChanged(Change::Fragments);
+		runUntilIdle(app);
+		CHECK(p.fractalParameterMaps.complexParameters.at("exponent").first.y == 0.3);
+		CHECK(p.outsideColoringParameterMaps.realParameters.at("colorDensity").first == 5.);
+		CHECK(p.insideColoringParameterMaps.realParameters.at("colorDensity").first == 1.);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+
+		p.insideColoringParameterMaps.realParameters.at("colorDensity").first = 3.;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		L().cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/buddha.cl";
+		L().markChanged(Change::Fragments);
+		runUntilIdle(app);
+		CHECK(p.fractalParameterMaps.complexParameters.at("exponent").first.y == 0.3);
+		CHECK(p.insideColoringParameterMaps.realParameters.at("colorDensity").first == 3.);
+		CHECK(p.outsideColoringParameterMaps.realParameters.at("colorDensity").first == 1.);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+
+		// undo brings the previous coloring back with the value it had
+		undo(app);
+		runUntilIdle(app);
+		CHECK(L().cf.outsideColoringCLFragmentFile == "clFragments/coloringAlgorithms/by_iteration.cl");
+		CHECK(p.outsideColoringParameterMaps.realParameters.at("colorDensity").first == 5.);
+		CHECK(p.insideColoringParameterMaps.realParameters.at("colorDensity").first == 3.);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }

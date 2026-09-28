@@ -19,7 +19,7 @@ namespace Change
     enum : unsigned
     {
         None       = 0,
-        Fragments  = 1u << 0, // different fragment files: new parameters, rebuild the kernel
+        Fragments  = 1u << 0, // different fragment files: the new ones start from their default parameters, rebuild
         Code       = 1u << 1, // same fragments, other code (precision, flame mode, reload): rebuild
         Render     = 1u << 2, // anything the fractal kernel reads: render again from zero
         Navigation = 1u << 3, // center, zoom or angle: render again and move linked layers along

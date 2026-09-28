@@ -258,6 +258,10 @@ public:
 	std::string outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_iteration.cl";
 	std::string insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/gaussian_integer.cl";
 	std::string fullCLcode = "";
+	// The fragment files `params` were last generated from (not saved). When
+	// a fragment file changes, only that fragment's parameters start from
+	// their defaults; the others keep their values.
+	std::string paramsFractalFile, paramsInsideFile, paramsOutsideFile;
 	std::vector<float> timings;
 	bool useDouble = false;
 	bool vomit = false;
