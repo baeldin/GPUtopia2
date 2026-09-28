@@ -68,10 +68,15 @@ __kernel void imgProcessing(
         float alpha = pow(tmpColor.w, inv_gamma);
         float lsv = vibrancy * alpha / tmpColor.w;
         tmpColor.xyz = lsv * tmpColor.xyz + (1.f - vibrancy) * pow(tmpColor.xyz, inv_gamma);
-        tmpColor.xyz = (float3)(
+        // Alpha is coverage and has to stay within [0, 1] like the colours:
+        // the log-density scale takes it well above 1 at high brightness
+        // (log10(1 + 400000) = 5.6), and a coverage above 1 makes a layer
+        // subtract the layers beneath it when composited.
+        tmpColor = (float4)(
             clampZeroToOne(tmpColor.x),
             clampZeroToOne(tmpColor.y),
-            clampZeroToOne(tmpColor.z));
+            clampZeroToOne(tmpColor.z),
+            clampZeroToOne(tmpColor.w));
         outColors[i] = tmpColor;
     }
 }

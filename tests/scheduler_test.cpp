@@ -280,6 +280,16 @@ int main()
 		std::printf("  %zu empty pixels, %zu NaN\n", empty, nan);
 		CHECK(empty > 0);
 		CHECK(nan == 0);
+		// at high brightness the log-density scale takes the coverage far
+		// above 1, which made the layer subtract the ones beneath it
+		L().cf.frs.brightness = 400000.f;
+		L().markChanged(Change::Tonemap);
+		runUntilIdle(app);
+		float maxAlpha = 0.f;
+		for (const color& c : L().layerImageLinear)
+			maxAlpha = std::max(maxAlpha, c.a);
+		std::printf("  largest coverage at brightness 400000: %.3f\n", maxAlpha);
+		CHECK(maxAlpha <= 1.f);
 		CHECK(transferLUTIndex(std::nanf("")) == 0);
 		CHECK(transferLUTIndex(-1.f) == 0);
 		CHECK(transferLUTIndex(INFINITY) == transferLUTSize - 1);

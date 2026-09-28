@@ -121,8 +121,8 @@ void main()
     vec4 src = texelFetch(layer, p, 0);
     // Coverage is the layer's own alpha scaled by its opacity; using opacity
     // alone would let transparent parts of a flame layer occlude everything
-    // underneath.
-    float as = src.a * opacity;
+    // underneath. Clamped: a coverage above 1 would subtract the backdrop.
+    float as = sat(src.a) * opacity;
     if (mode == 0)
     {
         fragColor = vec4(src.rgb * as + dst.rgb * (1.0 - as), as + dst.a * (1.0 - as));
