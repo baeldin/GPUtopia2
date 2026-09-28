@@ -65,8 +65,14 @@ struct FractalLayer {
     // cf.image as of the last applyChanges(); the navigation step a change
     // made is measured from here and replayed on linked layers.
     clFractalImage appliedImage;
-    std::vector<clFractalContainer> history;
-    int historyIndex = -1;
+    // Undo bookkeeping (history.cpp). The stack history identifies the layer
+    // by historyKey, which undo keeps when it brings a removed layer back.
+    uint64_t historyKey = newLayerId();
+    // The fractal as the current history step holds it. Steps the layer did
+    // not change in share it.
+    std::shared_ptr<const clFractalContainer> recorded;
+    // Changed since the last recorded step: the next step saves it anew.
+    bool historyDirty = false;
 
     // GPU bookkeeping, UI thread only. The kernels and buffers themselves live
     // in the GpuWorker under `id`; everything here is updated from its results.
@@ -110,6 +116,9 @@ struct FractalLayer {
     float opacity = 1.0f;
     BlendMode blend = BlendMode::Normal;
     bool needsStartup = true;
+    // A new layer starts from its fragments' default parameters; a duplicate,
+    // or a layer undo brings back, keeps the parameters it has.
+    bool startFromDefaults = true;
     bool pendingRemoval = false;
     bool linkedNavigation = true; // pan/zoom/rotate together with active layer
 };

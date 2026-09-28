@@ -1,13 +1,18 @@
 #pragma once
 
-#include "cl_fractal.h"
-#include "fractal_layer.h"
+#include "app_state.h"
 
-#include "json.hpp"
-using json = nlohmann::ordered_json;
+// Undo and redo for the whole layer stack; see StackHistory in app_state.h.
 
-// Step the layer's fractal one entry back / forward through its history.
-void undo(FractalLayer& L);
-void redo(FractalLayer& L);
+// Ask for one step back / forward. The step is taken at the start of the
+// next frame (layers::beginFrame), because it can add and remove layers.
+void undo(AppState& app);
+void redo(AppState& app);
 
-void popHistory(std::vector<clFractalContainer>& history, int* historyIndex);
+// Take the steps undo()/redo() asked for. Called by layers::beginFrame()
+// before it binds the active layer.
+void applyRequestedHistorySteps(AppState& app);
+
+// Record a step if a layer changed (FractalLayer::historyDirty) or a layer
+// operation asked for one. Called at the end of layerSync::applyChanges().
+void recordHistoryStep(AppState& app);

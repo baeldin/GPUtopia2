@@ -21,8 +21,8 @@ namespace layers
 
 	// Replay the navigation step `source` just made (from its appliedImage to
 	// its cf.image) on every other layer with linked navigation, and restart
-	// those layers' renders.
-	void propagateNavigation(AppState& app, const FractalLayer& source, unsigned fields);
+	// those layers' renders. Returns the layers that moved.
+	std::vector<FractalLayer*> propagateNavigation(AppState& app, const FractalLayer& source, unsigned fields);
 
 	// `base`, or `base 2`, `base 3`, ... - whichever no layer is called yet.
 	std::string uniqueLayerName(const AppState& app, const std::string& base);

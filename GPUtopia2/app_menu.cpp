@@ -31,11 +31,11 @@ namespace menu
 			{
 				if (ImGui::MenuItem("Undo", "Ctrl+Z"))
 				{
-					undo(L);
+					undo(app);
 				}
 				if (ImGui::MenuItem("Redo", "Ctrl+Y"))
 				{
-					redo(L);
+					redo(app);
 				}
 				if (ImGui::MenuItem("TODO: Copy"))
 				{

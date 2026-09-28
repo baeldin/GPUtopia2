@@ -30,11 +30,11 @@ namespace input
 			savePNG(compositor::readViewport(app), cf.image.size);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false))
 		{
-			undo(L);
+			undo(app);
 		}
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false))
 		{
-			redo(L);
+			redo(app);
 		}
 	}
 

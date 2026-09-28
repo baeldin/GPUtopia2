@@ -96,8 +96,9 @@ int main()
 	const std::vector<color> startImg = L().layerImageLinear;
 	std::printf("  mean luma %.4f\n", meanLuma(startImg));
 	CHECK(meanLuma(startImg) > 0.05);
-	const size_t hist0 = L().history.size();
-	CHECK(hist0 == 1);
+	// one step for the first layer, one for adding the second
+	const size_t hist0 = app.history.steps.size();
+	CHECK(hist0 == 2);
 
 	std::printf("B parameter change in the middle of a long render\n");
 	L().cf.image.targetQuality = 9;
@@ -109,7 +110,7 @@ int main()
 	L().markChanged(Change::Render);
 	runUntilIdle(app);
 	CHECK(L().cf.status.done);
-	CHECK(L().history.size() == hist0 + 2);
+	CHECK(app.history.steps.size() == hist0 + 2);
 	const std::vector<color> cubicImg = L().layerImageLinear;
 	CHECK(meanAbsDiff(cubicImg, startImg) > 0.01);
 	L().cf.params.fractalParameterMaps.enumParameters["test"].first.value = 0;
@@ -149,7 +150,7 @@ int main()
 	CHECK(meanAbsDiff(shipImg, L().layerImageLinear) == 0 && meanAbsDiff(shipImg, floatImg) > 0.01);
 
 	std::printf("F undo back to mandelbrot\n");
-	undo(L());
+	undo(app);
 	runUntilIdle(app);
 	CHECK(L().cf.fractalCLFragmentFile == "clFragments/fractalFormulas/mandelbrot.cl");
 	CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
@@ -193,9 +194,9 @@ int main()
 
 	std::printf("K idle frames record nothing\n");
 	{
-		const size_t h = L().history.size();
+		const size_t h = app.history.steps.size();
 		for (int i = 0; i < 30; i++) frame(app);
-		CHECK(L().history.size() == h);
+		CHECK(app.history.steps.size() == h);
 		CHECK(L().cf.status.done);
 	}
 
@@ -210,7 +211,7 @@ int main()
 		runUntilIdle(app);
 		CHECK((L().cf.fullCLcode.find("#define USE_DOUBLE") != std::string::npos) == !wasDouble);
 		const uint64_t seqBefore = L().compileSeq;
-		undo(L());
+		undo(app);
 		runUntilIdle(app);
 		CHECK(L().cf.useDouble == wasDouble);
 		CHECK(L().compileSeq == seqBefore + 1);
@@ -219,7 +220,7 @@ int main()
 		CHECK(L().fractalKernelReady && L().cf.status.done);
 		// undoing a parameter change does not rebuild
 		const uint64_t seq2 = L().compileSeq;
-		undo(L());
+		undo(app);
 		runUntilIdle(app);
 		CHECK(L().compileSeq == seq2);
 		CHECK(L().cf.params.fractalParameterMaps.complexParameters["exponent"].first.x == 2.);
@@ -231,14 +232,14 @@ int main()
 	{
 		L().cf.maxIter = 150; L().markChanged(Change::Render); runUntilIdle(app);
 		L().cf.maxIter = 200; L().markChanged(Change::Render); runUntilIdle(app);
-		undo(L()); runUntilIdle(app);
+		undo(app); runUntilIdle(app);
 		CHECK(L().cf.maxIter == 150);
 		L().cf.maxIter = 300; L().markChanged(Change::Render); runUntilIdle(app);
-		CHECK(L().historyIndex == (int)L().history.size() - 1);
-		CHECK(L().history.back().maxIter == 300);
-		redo(L()); runUntilIdle(app);
+		CHECK(app.history.index == (int)app.history.steps.size() - 1);
+		CHECK(app.history.steps.back().layers[app.activeLayer].fractal->maxIter == 300);
+		redo(app); runUntilIdle(app);
 		CHECK(L().cf.maxIter == 300);
-		undo(L()); runUntilIdle(app);
+		undo(app); runUntilIdle(app);
 		CHECK(L().cf.maxIter == 150);
 	}
 
@@ -248,12 +249,12 @@ int main()
 		L().markChanged(Change::Render);
 		runUntilIdle(app);
 		const std::vector<color> src = L().layerImageLinear;
-		const size_t h = L().history.size();
+		const size_t h = app.history.steps.size();
 		const int copy = layers::duplicateLayer(app, app.activeLayer);
 		runUntilIdle(app);
 		FractalLayer& D = *app.layers[copy];
 		CHECK(D.cf.params.fractalParameterMaps.enumParameters["test"].first.value == 1);
-		CHECK(D.history.size() == h);
+		CHECK(app.history.steps.size() == h + 1); // duplicating is one step
 		CHECK(D.cf.status.done && D.fractalKernelReady);
 		std::printf("  copy vs source diff %.6f\n", meanAbsDiff(D.layerImageLinear, src));
 		CHECK(meanAbsDiff(D.layerImageLinear, src) < 1e-6);
@@ -347,7 +348,7 @@ int main()
 		L().cf.maxIter += 1;
 		L().markChanged(Change::Render);
 		runUntilIdle(app);
-		undo(L());
+		undo(app);
 		runUntilIdle(app);
 		const Gradient& after = L().cf.gradient;
 		double largest = 0.;
@@ -358,6 +359,96 @@ int main()
 		std::printf("  nodes after undo %d, largest colour difference %.4f\n", after.nodeCount, largest);
 		CHECK(after.nodeCount == 7);
 		CHECK(largest < 1e-6);
+	}
+
+	std::printf("R undo of a linked navigation moves every linked layer back\n");
+	{
+		CHECK(app.layers.size() >= 2);
+		std::vector<double> zoom;
+		for (auto& lp : app.layers)
+		{
+			lp->linkedNavigation = true;
+			lp->visible = true; // scenario P hid all but the active layer
+			lp->cf.image.targetQuality = 3;
+			lp->markChanged(Change::Render);
+			zoom.push_back(lp->cf.image.zoom);
+		}
+		runUntilIdle(app);
+		auto zoomedBy = [&](double factor) {
+			bool all = true;
+			for (size_t i = 0; i < app.layers.size(); i++)
+				all = all && std::fabs(app.layers[i]->cf.image.zoom - zoom[i] * factor) < 1e-9 * zoom[i];
+			return all;
+		};
+		app.activeLayer = (int)app.layers.size() - 1;
+		frame(app);
+		L().cf.image.zoom *= 2.;
+		L().markChanged(Change::Navigation);
+		runUntilIdle(app);
+		CHECK(zoomedBy(2.));
+		undo(app);
+		runUntilIdle(app);
+		CHECK(zoomedBy(1.));
+		redo(app);
+		runUntilIdle(app);
+		CHECK(zoomedBy(2.));
+		undo(app);
+		runUntilIdle(app);
+		CHECK(zoomedBy(1.));
+		for (auto& lp : app.layers)
+			CHECK(lp->cf.status.done);
+	}
+
+	std::printf("S undo removes a duplicate, redo brings it back\n");
+	{
+		const size_t layerCount = app.layers.size();
+		L().cf.bailout = 123.f;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		const std::string sourceName = L().name;
+		layers::duplicateLayer(app, app.activeLayer);
+		runUntilIdle(app);
+		CHECK(app.layers.size() == layerCount + 1);
+		const std::string copyName = L().name;
+		// an edit on the copy, then undo both steps
+		L().cf.maxIter += 10;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		undo(app);
+		runUntilIdle(app);
+		CHECK(app.layers.size() == layerCount + 1);
+		CHECK(L().name == copyName);
+		CHECK(L().cf.bailout == 123.f);
+		undo(app);
+		runUntilIdle(app);
+		CHECK(app.layers.size() == layerCount);
+		CHECK(L().name == sourceName);
+		CHECK(L().cf.bailout == 123.f);
+		redo(app);
+		runUntilIdle(app);
+		CHECK(app.layers.size() == layerCount + 1);
+		CHECK(L().name == copyName);
+		CHECK(L().cf.bailout == 123.f);
+		CHECK(L().fractalKernelReady && L().cf.status.done);
+		redo(app);
+		runUntilIdle(app);
+		CHECK(L().cf.status.done);
+	}
+
+	std::printf("T undo brings a removed layer back\n");
+	{
+		const size_t layerCount = app.layers.size();
+		const int removed = app.activeLayer;
+		const std::string name = L().name;
+		const int maxIter = L().cf.maxIter;
+		layers::requestRemoveLayer(app, removed);
+		runUntilIdle(app);
+		CHECK(app.layers.size() == layerCount - 1);
+		undo(app);
+		runUntilIdle(app);
+		CHECK(app.layers.size() == layerCount);
+		CHECK(app.activeLayer == removed && L().name == name && L().cf.maxIter == maxIter);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
 	}
 
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);

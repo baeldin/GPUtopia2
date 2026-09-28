@@ -12,25 +12,18 @@ namespace layerSync
 {
 	namespace
 	{
-		void recordHistory(FractalLayer& L)
-		{
-			// A change after an undo drops the steps that could have been redone.
-			if (L.historyIndex < (int)L.history.size() - 1)
-				popHistory(L.history, &L.historyIndex);
-			L.history.push_back(L.cf.toExport());
-			L.historyIndex++;
-			logOut(LogLevel::Trace) << L.name << ": history index = " << L.historyIndex
-				<< ", length = " << L.history.size() << "\n";
-		}
-
 		// Give every layer the image size `source` was set to.
 		void applySize(AppState& app, const FractalLayer& source)
 		{
 			const clSize size = source.cf.image.size;
+			// The resize is part of the step that changed the size (an undo
+			// restores every layer's size from its own history entry).
+			const bool record = !(source.pendingChanges & Change::NoHistory);
 			for (auto& lp : app.layers) {
 				FractalLayer& li = *lp;
 				li.cf.image.size = size;
 				li.appliedImage.size = size;
+				li.historyDirty = li.historyDirty || record;
 				li.cf.image.updateComplexSubplane();
 				li.restartRender();
 			}
@@ -63,11 +56,17 @@ namespace layerSync
 			}
 			else if (changes & Change::Tonemap)
 				L.tonemapPending = true;
+			std::vector<FractalLayer*> moved;
 			if (changes & Change::Navigation)
-				layers::propagateNavigation(app, L, layers::Center | layers::Zoom | layers::Angle);
+				moved = layers::propagateNavigation(app, L, layers::Center | layers::Zoom | layers::Angle);
 			L.appliedImage = cf.image;
 			if (!(changes & Change::NoHistory))
-				recordHistory(L);
+			{
+				// The linked layers moved along are part of the same step.
+				L.historyDirty = true;
+				for (FractalLayer* li : moved)
+					li->historyDirty = true;
+			}
 		}
 	}
 
@@ -83,5 +82,6 @@ namespace layerSync
 		for (auto& lp : app.layers)
 			if (lp->pendingChanges != Change::None && !lp->needsStartup)
 				applyLayerChanges(app, *lp);
+		recordHistoryStep(app);
 	}
 }
