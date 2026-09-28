@@ -15,6 +15,8 @@
 
 #include "app_state.h"
 #include "history.h"
+#include "fileOperations.h"
+#include "stack_file.h"
 #include "layer_manager.h"
 #include "layer_scheduler.h"
 #include "layer_sync.h"
@@ -521,6 +523,77 @@ int main()
 		CHECK(p.outsideColoringParameterMaps.realParameters.at("colorDensity").first == 5.);
 		CHECK(p.insideColoringParameterMaps.realParameters.at("colorDensity").first == 3.);
 		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+	}
+
+	std::printf("W saving and opening keep every layer\n");
+	{
+		while (app.layers.size() < 2)
+		{
+			layers::addLayer(app, app.activeLayer);
+			runUntilIdle(app);
+		}
+		FractalLayer& back = *app.layers[0];
+		FractalLayer& front = *app.layers[1];
+		back.name = "back"; back.opacity = 0.4f; back.blend = BlendMode::Screen; back.visible = true;
+		front.name = "front"; front.visible = false; front.linkedNavigation = false;
+		front.cf.maxIter = 321;
+		front.markChanged(Change::Render);
+		app.activeLayer = 1;
+		runUntilIdle(app);
+		const size_t count = app.layers.size();
+		auto fractals = [&]() {
+			std::vector<std::string> v;
+			for (auto& lp : app.layers) v.push_back(json(lp->cf.toExport()).dump());
+			return v;
+		};
+		const std::vector<std::string> savedFractals = fractals();
+		const std::string saved = stackFile::toJson(app).dump(4);
+
+		// change the stack, then open what was saved
+		layers::addLayer(app, 0);
+		runUntilIdle(app);
+		stackFile::requestReplace(app, stackFile::fromJson(json::parse(saved), "saved"));
+		runUntilIdle(app);
+		CHECK(app.layers.size() == count);
+		CHECK(fractals() == savedFractals);
+		CHECK(app.layers[0]->name == "back" && app.layers[0]->opacity == 0.4f && app.layers[0]->blend == BlendMode::Screen);
+		CHECK(app.layers[1]->name == "front" && !app.layers[1]->visible && !app.layers[1]->linkedNavigation);
+		CHECK(app.activeLayer == 1);
+		CHECK(app.layers[0]->cf.status.done && !app.layers[0]->hasError());
+
+		// opening is one undo step
+		undo(app);
+		runUntilIdle(app);
+		CHECK(app.layers.size() == count + 1);
+		redo(app);
+		runUntilIdle(app);
+		CHECK(app.layers.size() == count && fractals() == savedFractals);
+
+		// a file from before layers were saved holds one fractal
+		const std::string single = json(app.layers[1]->cf.toExport()).dump(4);
+		stackFile::requestReplace(app, stackFile::fromJson(json::parse(single), "old"));
+		runUntilIdle(app);
+		CHECK(app.layers.size() == 1 && L().name == "old" && L().cf.maxIter == 321);
+		CHECK(L().cf.status.done && !L().hasError());
+
+		// importing adds the layers on top and selects the top one
+		stackFile::requestImport(app, stackFile::fromJson(json::parse(saved), "saved"));
+		runUntilIdle(app);
+		CHECK(app.layers.size() == 1 + count);
+		CHECK(app.activeLayer == (int)count && app.layers[1]->name == "back" && app.layers[2]->name == "front");
+		CHECK(app.layers[1]->cf.status.done && !app.layers[1]->hasError());
+		undo(app);
+		runUntilIdle(app);
+		CHECK(app.layers.size() == 1);
+
+		// File > New: one default layer
+		newCLF(app);
+		runUntilIdle(app);
+		CHECK(app.layers.size() == 1 && L().cf.maxIter == clFractal().maxIter);
+		CHECK(L().cf.status.done && !L().hasError());
+		undo(app);
+		runUntilIdle(app);
+		CHECK(app.layers.size() == 1 && L().name == "old");
 	}
 
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);

@@ -5,6 +5,7 @@
 #include "fileOperations.h"
 #include "history.h"
 #include "selectFile.h"
+#include "stack_file.h"
 
 namespace menu
 {
@@ -18,11 +19,13 @@ namespace menu
 			if (ImGui::BeginMenu("File"))
 			{
 				if (ImGui::MenuItem("New", "Ctrl+N"))
-					newCLF(L);
+					newCLF(app);
 				if (ImGui::MenuItem("Open", "Ctrl+O"))
-					openCLF(L);
+					openCLF(app);
+				if (ImGui::MenuItem("Import as layer"))
+					importCLF(app);
 				if (ImGui::MenuItem("Save As", "Ctrl+Shift+S"))
-					saveCLF(cf);
+					saveCLF(app);
 				if (ImGui::MenuItem("Export Image", "Ctrl+E"))
 					savePNG(compositor::readViewport(app), cf.image.size);
 				ImGui::EndMenu();
@@ -37,22 +40,28 @@ namespace menu
 				{
 					redo(app);
 				}
-				if (ImGui::MenuItem("TODO: Copy"))
-				{
-					json json = cf.toExport();
-					std::string json_out = json.dump(4);
-					CopyStringToClipboard(json.dump(4));
-				}
-				if (ImGui::MenuItem("TODO: Paste"))
+				if (ImGui::MenuItem("Copy layer"))
+					CopyStringToClipboard(json(cf.toExport()).dump(4));
+				if (ImGui::MenuItem("Copy all layers"))
+					CopyStringToClipboard(stackFile::toJson(app).dump(4));
+				// A single fractal replaces the selected layer's; copied layers
+				// are added on top of the stack.
+				if (ImGui::MenuItem("Paste"))
 				{
 					try {
-						clFractal pasted(json::parse(ReadStringFromClipboard()).get<clFractalContainer>());
-						pasted.name = cf.name;
-						cf = pasted;
-						L.markChanged(Change::Replaced);
+						const json pasted = json::parse(ReadStringFromClipboard());
+						if (pasted.is_object() && pasted.contains("layers"))
+							stackFile::requestImport(app, stackFile::fromJson(pasted, L.name));
+						else
+						{
+							clFractal fractal(pasted.get<clFractalContainer>());
+							fractal.name = cf.name;
+							cf = fractal;
+							L.markChanged(Change::Replaced);
+						}
 					}
-					catch (const json::exception& e) {
-						showErrorMessage("Paste fractal", std::string("The clipboard does not hold a fractal:\n") + e.what());
+					catch (const std::exception& e) {
+						showErrorMessage("Paste", std::string("The clipboard does not hold a fractal or layers:\n") + e.what());
 					}
 				}
 				if (ImGui::MenuItem("TODO: Copy Image"))

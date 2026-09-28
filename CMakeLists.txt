@@ -52,6 +52,7 @@ set(CORE_SOURCES
     GPUtopia2/gpu_worker.cpp
     GPUtopia2/gradientWindow.cpp
     GPUtopia2/history.cpp
+    GPUtopia2/stack_file.cpp
     GPUtopia2/imageSettings.cpp
     GPUtopia2/info.cpp
     GPUtopia2/sampling.cpp

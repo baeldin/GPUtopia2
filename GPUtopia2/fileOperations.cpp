@@ -10,53 +10,61 @@ std::string getFileFromPath(std::string& fullPath) {
 	return p.filename().string(); // return full filename if not .clf}
 }
 
-void newCLF(FractalLayer& L)
+namespace
 {
-	L.cf = clFractal();
-	L.cf.image.size.x = 1280;
-	L.cf.image.size.y = 720;
-	// Fragments: start from the default fragments' default parameters
-	L.markChanged(Change::Fragments | Change::Render | Change::Navigation | Change::Size | Change::Tonemap);
-}
-
-void openCLF(FractalLayer& L)
-{
-	std::string path;
-	bool success = false;
-
-	openFileDialog(path, success, "clf", "GPUtopia Fractals (*.clf)");
-	if (success)
+	// Ask for a .clf and read it as a layer stack; false if cancelled or
+	// unreadable (the user has been told why).
+	bool readCLF(StackSnapshot& stack, const char* what)
 	{
+		std::string path;
+		bool success = false;
+		openFileDialog(path, success, "clf", "GPUtopia Fractals (*.clf)");
+		if (!success)
+			return false;
 		std::ifstream inFile(path);
 		std::stringstream strStream;
 		strStream << inFile.rdbuf();
-		clFractal cf_in;
 		try {
-			cf_in = clFractal(json::parse(strStream.str()).get<clFractalContainer>());
+			stack = stackFile::fromJson(json::parse(strStream.str()), getFileFromPath(path));
 		}
-		catch (const json::exception& e) {
-			showErrorMessage("Open fractal", "Could not read " + path + ":\n" + e.what());
-			return;
+		catch (const std::exception& e) {
+			showErrorMessage(what, "Could not read " + path + ":\n" + e.what());
+			return false;
 		}
-		cf_in.name = getFileFromPath(path);
-		L.cf = cf_in;
-		L.cf.gradient.isNew = true;
-		L.markChanged(Change::Replaced);
+		return true;
 	}
 }
 
-void saveCLF(clFractal& cf)
+void newCLF(AppState& app)
+{
+	stackFile::requestNew(app);
+}
+
+void openCLF(AppState& app)
+{
+	StackSnapshot stack;
+	if (readCLF(stack, "Open fractal"))
+		stackFile::requestReplace(app, std::move(stack));
+}
+
+void importCLF(AppState& app)
+{
+	StackSnapshot stack;
+	if (readCLF(stack, "Import as layer"))
+		stackFile::requestImport(app, std::move(stack));
+}
+
+void saveCLF(AppState& app)
 {
 	bool success = false;
 	std::string path;
 	saveFileDialog(path, success, "clf", "GPUtopia Fractals (*.clf)");
 	if (success)
 	{
-		json json = cf.toExport();
 		std::ofstream outFile(path);
-		outFile << json.dump(4);
-		outFile.close();
-		cf.name = getFileFromPath(path);
+		outFile << stackFile::toJson(app).dump(4);
+		if (!outFile)
+			showErrorMessage("Save fractal", "Could not write " + path);
 	}
 }
 
