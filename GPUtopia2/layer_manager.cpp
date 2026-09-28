@@ -8,6 +8,7 @@
 #include "history.h"
 #include "layer_scheduler.h"
 #include "layer_sync.h"
+#include "stack_file.h"
 #include "log.h"
 
 namespace layers
@@ -31,8 +32,10 @@ namespace layers
 		app.layers.erase(std::remove_if(app.layers.begin(), app.layers.end(),
 			[](const auto& l) { return l->pendingRemoval; }), app.layers.end());
 		app.activeLayer -= removedBelowActive;
-		// Undo and redo can add and remove layers too.
+		// Undo and redo can add and remove layers too, and so can opening a
+		// file or pasting layers.
 		applyRequestedHistorySteps(app);
+		stackFile::applyRequest(app);
 		if (app.activeLayer >= (int)app.layers.size())
 			app.activeLayer = (int)app.layers.size() - 1;
 		if (app.activeLayer < 0)

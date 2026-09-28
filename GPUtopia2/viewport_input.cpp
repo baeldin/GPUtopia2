@@ -21,11 +21,11 @@ namespace input
 			return;
 		// Check if Ctrl is held and the key was just pressed (without auto-repeat):
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N, false))
-			newCLF(L);
+			newCLF(app);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
-			openCLF(L);
+			openCLF(app);
 		if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S, false))
-			saveCLF(cf);
+			saveCLF(app);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_E, false))
 			savePNG(compositor::readViewport(app), cf.image.size);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false))

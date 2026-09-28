@@ -13,6 +13,12 @@ void redo(AppState& app);
 // before it binds the active layer.
 void applyRequestedHistorySteps(AppState& app);
 
+// Make the layer stack `stack`: layers it lacks are released, layers it
+// has that don't exist (any more) are created, every other layer gets the
+// fractal and settings it holds. Selects the layer `selectKey`. Only safe
+// before layers::beginFrame() binds the active layer.
+void setLayerStack(AppState& app, const StackSnapshot& stack, uint64_t selectKey);
+
 // Record a step if a layer changed (FractalLayer::historyDirty) or a layer
 // operation asked for one. Called at the end of layerSync::applyChanges().
 void recordHistoryStep(AppState& app);

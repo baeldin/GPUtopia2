@@ -43,52 +43,58 @@ namespace
 		L.blend = snapshot.blend;
 		L.linkedNavigation = snapshot.linkedNavigation;
 	}
+}
 
-	// Make the layer stack what history step `target` holds: layers it lacks
-	// are removed, layers that were removed since are brought back, and every
-	// other layer gets the fractal and settings the step saved for it.
+void setLayerStack(AppState& app, const StackSnapshot& stack, uint64_t selectKey)
+{
+	std::vector<std::unique_ptr<FractalLayer>> old = std::move(app.layers);
+	app.layers.clear();
+	for (const LayerSnapshot& snapshot : stack.layers)
+	{
+		std::unique_ptr<FractalLayer> L;
+		for (auto& lp : old)
+			if (lp && lp->historyKey == snapshot.key) {
+				L = std::move(lp);
+				break;
+			}
+		if (L)
+		{
+			if (L->recorded != snapshot.fractal)
+				restoreFractal(*L, *snapshot.fractal);
+		}
+		else
+		{
+			// Removed since, or from a file: a new layer with its own GPU
+			// state, keeping the parameters it comes with.
+			L = std::make_unique<FractalLayer>();
+			L->historyKey = snapshot.key;
+			L->cf = clFractal(*snapshot.fractal);
+			L->startFromDefaults = false;
+			logErr(LogLevel::Trace) << "[HISTORY] creating " << snapshot.name << "\n";
+		}
+		applySnapshot(*L, snapshot);
+		app.layers.push_back(std::move(L));
+	}
+	for (auto& lp : old)
+		if (lp) {
+			logErr(LogLevel::Trace) << "[HISTORY] removing " << lp->name << "\n";
+			scheduler::releaseLayer(app, *lp);
+		}
+	app.activeLayer = 0;
+	for (int i = 0; i < (int)app.layers.size(); i++)
+		if (app.layers[i]->historyKey == selectKey)
+			app.activeLayer = i;
+	app.compositeDirty = true;
+}
+
+namespace
+{
+	// Make the layer stack what history step `target` holds.
 	void restoreStep(AppState& app, int target, uint64_t selectKey)
 	{
 		StackHistory& h = app.history;
 		h.index = target;
-		std::vector<std::unique_ptr<FractalLayer>> old = std::move(app.layers);
-		app.layers.clear();
-		for (const LayerSnapshot& snapshot : h.steps[target].layers)
-		{
-			std::unique_ptr<FractalLayer> L;
-			for (auto& lp : old)
-				if (lp && lp->historyKey == snapshot.key) {
-					L = std::move(lp);
-					break;
-				}
-			if (L)
-			{
-				if (L->recorded != snapshot.fractal)
-					restoreFractal(*L, *snapshot.fractal);
-			}
-			else
-			{
-				// Removed since: bring it back as a new layer with its own GPU
-				// state, keeping the parameters it had.
-				L = std::make_unique<FractalLayer>();
-				L->historyKey = snapshot.key;
-				L->cf = clFractal(*snapshot.fractal);
-				L->startFromDefaults = false;
-				logErr(LogLevel::Trace) << "[HISTORY] bringing back " << snapshot.name << "\n";
-			}
-			applySnapshot(*L, snapshot);
-			app.layers.push_back(std::move(L));
-		}
-		for (auto& lp : old)
-			if (lp) {
-				logErr(LogLevel::Trace) << "[HISTORY] removing " << lp->name << "\n";
-				scheduler::releaseLayer(app, *lp);
-			}
-		app.activeLayer = 0;
-		for (int i = 0; i < (int)app.layers.size(); i++)
-			if (app.layers[i]->historyKey == selectKey)
-				app.activeLayer = i;
-		app.compositeDirty = true;
+		setLayerStack(app, h.steps[target], selectKey);
 		logOut(LogLevel::Trace) << "[HISTORY] at step " << h.index << " of " << h.steps.size() << "\n";
 	}
 }

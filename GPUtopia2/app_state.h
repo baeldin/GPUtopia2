@@ -54,6 +54,14 @@ struct StackHistory
 	int requestedSteps = 0;
 };
 
+// A change to the whole stack from a file or the clipboard (stack_file.h),
+// carried out at the start of the next frame like undo.
+struct StackRequest
+{
+	enum class Kind { None, Replace, Import, New } kind = Kind::None;
+	StackSnapshot stack;
+};
+
 struct AppState
 {
 	// The one thread that talks to OpenCL, for all layers. The UI thread only
@@ -80,6 +88,7 @@ struct AppState
 	bool compositeDirty = false;
 
 	StackHistory history;
+	StackRequest stackRequest;
 
 	fractalNavigationParameters nav;
 	bool viewportHovered = false;  // the mouse was over the fractal image last frame
