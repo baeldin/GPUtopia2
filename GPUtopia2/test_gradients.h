@@ -25,6 +25,7 @@ extern const Gradient nice_random;
 extern const Gradient test;
 extern const Gradient CBR_coldhot;
 extern const Gradient volcano_under_a_glacier2;
+extern const Gradient undo_error;
 extern const Gradient jet;
 extern const Gradient standard_muted;
 extern const Gradient volcano_under_a_glacier;
