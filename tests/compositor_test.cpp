@@ -6,6 +6,7 @@
 // move pixels exactly like the CPU functions they replaced.
 //
 // Needs an OpenGL context; exits with 77 (skipped) if none can be created.
+#include <algorithm>
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 #include <cmath>
@@ -59,7 +60,7 @@ static std::vector<uint8_t> cpuComposite(AppState& app, int pixelCount)
         const float opacity = lp->opacity; const BlendMode mode = lp->blend;
         for (int p = 0; p < pixelCount; p++) {
             const color& src = lp->layerImageLinear[p]; color& dst = tex[p];
-            const float as = src.a * opacity;
+            const float as = std::clamp(src.a, 0.f, 1.f) * opacity; // coverage above 1 would subtract the backdrop
             if (mode == BlendMode::Normal) {
                 const float invAs = 1.f - as;
                 dst.r = src.r * as + dst.r * invAs; dst.g = src.g * as + dst.g * invAs; dst.b = src.b * as + dst.b * invAs; dst.a = as + dst.a * invAs;
@@ -162,7 +163,27 @@ int main(int argc, char** argv)
         const int ox = (int)o.x, oy = (int)o.y;
         return (ox >= 0 && oy >= 0 && ox < W && oy < H) ? px(base, oy * W + ox) : black; });
 
+    // A bright flame layer can come with a coverage above 1; it has to cover
+    // the layer beneath, not subtract it (a dark imprint of the layer on top).
+    int coverageDiff = 0;
+    {
+        app.layers[0]->layerImageLinear.assign(N, color(1.f, 1.f, 1.f, 1.f));  app.layers[0]->imageVersion++;
+        app.layers[0]->blend = BlendMode::Normal; app.layers[0]->opacity = 1.f;
+        app.layers[1]->layerImageLinear.assign(N, color(0.5f, 0.5f, 0.5f, 2.4f)); app.layers[1]->imageVersion++;
+        app.layers[1]->blend = BlendMode::Normal; app.layers[1]->opacity = 1.f;
+        app.layers[2]->visible = false;
+        app.compositeDirty = true;
+        compositor::compositeAndUpload(app);
+        const std::vector<uint8_t> gpu = compositor::readViewport(app);
+        const int expected = 188; // linear 0.5 in sRGB
+        for (int i = 0; i < N; i++)
+            for (int c = 0; c < 3; c++)
+                coverageDiff = std::max(coverageDiff, std::abs(int(gpu[4 * i + c]) - expected));
+        std::printf("  coverage 2.4 over white: largest difference to %d is %d\n", expected, coverageDiff);
+    }
+
+    const bool passed = worst <= 1 && previewMismatches == 0 && coverageDiff <= 1;
     std::printf("%s (largest blend difference %d/255, %d preview mismatches)\n",
-        (worst <= 1 && previewMismatches == 0) ? "PASSED" : "FAILED", worst, previewMismatches);
-    return (worst <= 1 && previewMismatches == 0) ? 0 : 1;
+        passed ? "PASSED" : "FAILED", worst, previewMismatches);
+    return passed ? 0 : 1;
 }
