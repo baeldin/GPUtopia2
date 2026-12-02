@@ -16,7 +16,9 @@
 #include "cl_fractal.h"
 #include "color.h"
 
-constexpr int WG_SIZE = 256; // Workgroup size
+constexpr int WG_SIZE = 256; // Workgroup size for 1D image kernel
+constexpr int WG_X = 8;      // 2D workgroup dimensions for fractal kernel (64 work-items)
+constexpr int WG_Y = 8;
 
 // Enum for fractal kernel argument indices.
 // Note: You may need to update other parts of the code if these indices are referenced.
@@ -88,9 +90,9 @@ struct clLayerState {
     // secondQueue can wait for it without blocking the host.
     cl::Event setupDone;
     int currentRenderSize = 0;
-    // Rows per fractal kernel band and samples per full-image launch, adapted
-    // by the GPU worker to keep each kernel launch near its target duration.
-    int launchRows = 0;
+    // Tile-rows (each WG_Y pixels tall) per fractal kernel band and samples per
+    // full-image launch, adapted by the GPU worker to target ~30 ms per launch.
+    int launchTileRows = 0;
     int autoSamplesPerRun = 1;
 };
 
@@ -235,9 +237,10 @@ public:
     void setImgKernelArguments(clLayerState& ls, const clFractal& cf, const flameRenderSettings& frs, uint32_t samples);
     void setDefaultFractalArguments(clLayerState& ls, const clFractal& cf);
 
-    // Enqueue the fractal kernel for `rowCount` rows starting at logical row
-    // `firstRow` (permuted by `rowStride`) on queue 0 or 1; `done` signals completion.
-    void enqueueFractalBand(clLayerState& ls, int firstRow, int rowCount, int rowStride,
+    // Enqueue the 2D fractal kernel for `tileRowCount` tile-rows (WG_Y rows each)
+    // starting at logical tile-row `firstTileRow` (permuted by `tileRowStride`)
+    // on queue 0 or 1; `done` signals completion.
+    void enqueueFractalBand(clLayerState& ls, int firstTileRow, int tileRowCount, int tileRowStride,
         int imageWidth, int queueIndex, cl::Event& done,
         const cl::Event* waitEvent = nullptr) const;
     // Wait until both queues are idle.
