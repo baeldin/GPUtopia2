@@ -86,7 +86,11 @@ struct clLayerState {
     // Backing store kept alive for async enqueueWriteBuffer into gradientBuffer.
     std::vector<cl_float4> linearGradientStaging;
     cl::Buffer imgIntRGBABuffer;
-    cl::Buffer imgFloatBuffer;
+    cl::Buffer imgHalfBuffer;
+    // Pinned host staging buffer (CL_MEM_ALLOC_HOST_PTR) kept mapped across
+    // readbacks so GPU->CPU DMA avoids driver bounce copies and page faults.
+    cl::Buffer pinnedReadbackBuffer;
+    void* pinnedReadbackPtr = nullptr;
     // Signalled when queue 0 finishes clearing/uploading setup buffers so
     // secondQueue can wait for it without blocking the host.
     cl::Event setupDone;
@@ -262,8 +266,11 @@ public:
     void finishQueues() const;
     void runImgKernel(clLayerState& ls, bool vomit) const;
 
-    // Read image data from buffer
-    void getImg(clLayerState& ls, std::vector<color>& img) const;
+    // Unmap and release per-layer pinned readback buffers cleanly.
+    void releaseLayerBuffers(clLayerState& ls) const;
+
+    // Read linear RGBA16F image data from device via pinned staging buffer.
+    void getImg(clLayerState& ls, std::vector<HalfColor>& img) const;
 };
 
 // cast parameter map of double to float

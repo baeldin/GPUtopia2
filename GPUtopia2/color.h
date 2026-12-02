@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <cstring>
 #include <vector>
 #include <iostream>
 #include <cmath>
@@ -110,5 +111,53 @@ inline color fastLinearToSRGB(const color& c)
     return color(transferLUT.toSRGB[transferLUTIndex(c.r)],
         transferLUT.toSRGB[transferLUTIndex(c.g)],
         transferLUT.toSRGB[transferLUTIndex(c.b)], c.a);
+}
+
+// Trivially-copyable IEEE 754 binary16 RGBA pixel (8 bytes/pixel) used for
+// fast GPU->CPU->GPU transfers (RGBA16F) without CPU default-init overhead.
+struct HalfColor
+{
+    uint16_t r;
+    uint16_t g;
+    uint16_t b;
+    uint16_t a;
+};
+static_assert(sizeof(HalfColor) == 8, "HalfColor must be tightly packed 8 bytes");
+
+inline float halfToFloat(const uint16_t h)
+{
+    const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
+    uint32_t exp = (h >> 10) & 0x1Fu;
+    uint32_t mant = h & 0x03FFu;
+    uint32_t bits = 0;
+    if (exp == 0)
+    {
+        if (mant == 0)
+            bits = sign;
+        else
+        {
+            // Subnormal half -> normal float
+            exp = 1;
+            while ((mant & 0x0400u) == 0) { mant <<= 1; exp--; }
+            mant &= 0x03FFu;
+            bits = sign | ((exp + 112u) << 23) | (mant << 13);
+        }
+    }
+    else if (exp == 31)
+    {
+        bits = sign | 0x7F800000u | (mant << 13);
+    }
+    else
+    {
+        bits = sign | ((exp + 112u) << 23) | (mant << 13);
+    }
+    float out;
+    std::memcpy(&out, &bits, sizeof(out));
+    return out;
+}
+
+inline color halfToColor(const HalfColor& c)
+{
+    return color(halfToFloat(c.r), halfToFloat(c.g), halfToFloat(c.b), halfToFloat(c.a));
 }
 

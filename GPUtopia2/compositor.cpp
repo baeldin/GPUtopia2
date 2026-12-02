@@ -1,6 +1,7 @@
 #include "compositor.h"
 
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <unordered_map>
 
@@ -44,6 +45,14 @@ namespace compositor
 		GLuint blendProgram = 0;
 		GLuint encodeProgram = 0;
 		GLuint previewProgram = 0;
+		// Cached uniform locations (resolved once at shader link time).
+		GLint uBlendBackdrop = -1, uBlendLayer = -1, uBlendMode = -1, uBlendOpacity = -1;
+		GLint uEncodeComposite = -1;
+		GLint uPrevImage = -1, uPrevKind = -1, uPrevOffset = -1, uPrevZoomCenter = -1;
+		GLint uPrevZoomFactor = -1, uPrevRotation = -1, uPrevSize = -1;
+		// Double-buffered pixel unpack buffers for async texture uploads.
+		GLuint uploadPBO[2] = { 0, 0 };
+		int pboIndex = 0;
 		// the stack so far, linear light, premultiplied; passes alternate
 		GLuint accumulator[2] = { 0, 0 };
 		GLuint viewport = 0; // RGBA8, sRGB-encoded composite: what the main view shows
@@ -54,6 +63,7 @@ namespace compositor
 		struct LayerTexture
 		{
 			GLuint texture = 0;
+			GLint internalFormat = 0;
 			int width = 0;
 			int height = 0;
 			uint64_t version = 0; // FractalLayer::imageVersion it holds
@@ -247,8 +257,9 @@ void main()
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-			glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, GL_RGBA,
-				internalFormat == GL_RGBA8 ? GL_UNSIGNED_BYTE : GL_FLOAT, nullptr);
+			const GLenum glType = (internalFormat == GL_RGBA8) ? GL_UNSIGNED_BYTE
+				: (internalFormat == GL_RGBA16F) ? GL_HALF_FLOAT : GL_FLOAT;
+			glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, GL_RGBA, glType, nullptr);
 		}
 
 		// The displayed textures are minified with linear filtering, like before.
@@ -269,8 +280,24 @@ void main()
 				s.encodeProgram = linkProgram(encodeFragmentShader, "encode");
 				s.previewProgram = linkProgram(previewFragmentShader, "preview");
 				s.failed = !s.blendProgram || !s.encodeProgram || !s.previewProgram;
+				if (!s.failed)
+				{
+					s.uBlendBackdrop = glGetUniformLocation(s.blendProgram, "backdrop");
+					s.uBlendLayer = glGetUniformLocation(s.blendProgram, "layer");
+					s.uBlendMode = glGetUniformLocation(s.blendProgram, "mode");
+					s.uBlendOpacity = glGetUniformLocation(s.blendProgram, "opacity");
+					s.uEncodeComposite = glGetUniformLocation(s.encodeProgram, "composite");
+					s.uPrevImage = glGetUniformLocation(s.previewProgram, "image");
+					s.uPrevKind = glGetUniformLocation(s.previewProgram, "kind");
+					s.uPrevOffset = glGetUniformLocation(s.previewProgram, "offset");
+					s.uPrevZoomCenter = glGetUniformLocation(s.previewProgram, "zoomCenter");
+					s.uPrevZoomFactor = glGetUniformLocation(s.previewProgram, "zoomFactor");
+					s.uPrevRotation = glGetUniformLocation(s.previewProgram, "rotation");
+					s.uPrevSize = glGetUniformLocation(s.previewProgram, "size");
+				}
 				glGenVertexArrays(1, &s.vertexArray);
 				glGenFramebuffers(1, &s.framebuffer);
+				glGenBuffers(2, s.uploadPBO);
 			}
 			return s;
 		}
@@ -279,7 +306,7 @@ void main()
 		// frame later and main() clears the default framebuffer.
 		struct SavedGLState
 		{
-			GLint framebuffer, program, vertexArray, texture0, texture1, activeTexture;
+			GLint framebuffer, program, vertexArray, texture0, texture1, activeTexture, unpackPBO;
 			GLint viewport[4];
 			GLboolean blend, scissor, depth, cull;
 			SavedGLState()
@@ -287,6 +314,7 @@ void main()
 				glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
 				glGetIntegerv(GL_CURRENT_PROGRAM, &program);
 				glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vertexArray);
+				glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpackPBO);
 				glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
 				glActiveTexture(GL_TEXTURE1);
 				glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture1);
@@ -301,9 +329,11 @@ void main()
 				glDisable(GL_SCISSOR_TEST);
 				glDisable(GL_DEPTH_TEST);
 				glDisable(GL_CULL_FACE);
+				glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 			}
 			~SavedGLState()
 			{
+				glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpackPBO);
 				glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
 				glUseProgram(program);
 				glBindVertexArray(vertexArray);
@@ -331,8 +361,19 @@ void main()
 		}
 	}
 
+	void storeLayerImage(FractalLayer& layer, std::vector<HalfColor>&& linearHalf, GpuWorker& gpu)
+	{
+		std::vector<HalfColor> old = std::move(layer.layerImageHalf);
+		layer.layerImageHalf = std::move(linearHalf);
+		layer.layerImageLinear.clear();
+		layer.imageVersion++;
+		if (!old.empty())
+			gpu.recycleImage(std::move(old));
+	}
+
 	void storeLayerImage(FractalLayer& layer, std::vector<color>&& linearImage)
 	{
+		layer.layerImageHalf.clear();
 		layer.layerImageLinear = std::move(linearImage);
 		layer.imageVersion++;
 	}
@@ -371,19 +412,45 @@ void main()
 		for (auto& lp : app.layers)
 		{
 			const FractalLayer& L = *lp;
-			if (L.layerImageLinear.size() != pixels) continue; // not rendered at this size yet
+			const bool hasHalf = (L.layerImageHalf.size() == pixels);
+			const bool hasFloat = (!hasHalf && L.layerImageLinear.size() == pixels);
+			if (!hasHalf && !hasFloat) continue; // not rendered at this size yet
 			GpuState::LayerTexture& t = s.layers[L.id];
-			if (t.texture != 0 && t.version == L.imageVersion && t.width == s.width && t.height == s.height)
+			const GLint wantFormat = hasHalf ? GL_RGBA16F : GL_RGBA32F;
+			if (t.texture != 0 && t.version == L.imageVersion && t.width == s.width && t.height == s.height && t.internalFormat == wantFormat)
 				continue;
-			if (t.texture == 0 || t.width != s.width || t.height != s.height)
+			if (t.texture == 0 || t.width != s.width || t.height != s.height || t.internalFormat != wantFormat)
 			{
-				allocateTexture(t.texture, GL_RGBA32F, s.width, s.height);
+				allocateTexture(t.texture, wantFormat, s.width, s.height);
+				t.internalFormat = wantFormat;
 				t.width = s.width;
 				t.height = s.height;
 			}
 			glBindTexture(GL_TEXTURE_2D, t.texture);
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, s.width, s.height, GL_RGBA, GL_FLOAT, L.layerImageLinear.data());
+			const void* srcData = hasHalf
+				? static_cast<const void*>(L.layerImageHalf.data())
+				: static_cast<const void*>(L.layerImageLinear.data());
+			const size_t bytes = pixels * (hasHalf ? sizeof(HalfColor) : sizeof(color));
+			const GLenum glType = hasHalf ? GL_HALF_FLOAT : GL_FLOAT;
+			const GLuint pbo = s.uploadPBO[s.pboIndex];
+			s.pboIndex ^= 1;
+			glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
+			glBufferData(GL_PIXEL_UNPACK_BUFFER, static_cast<GLsizeiptr>(bytes), nullptr, GL_STREAM_DRAW);
+			void* mapped = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, static_cast<GLsizeiptr>(bytes),
+				GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+			if (mapped)
+			{
+				std::memcpy(mapped, srcData, bytes);
+				glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
+				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, s.width, s.height, GL_RGBA, glType, nullptr);
+			}
+			else
+			{
+				glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, s.width, s.height, GL_RGBA, glType, srcData);
+			}
+			glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 			t.version = L.imageVersion;
 		}
 
@@ -396,14 +463,15 @@ void main()
 		glClearColor(0.f, 0.f, 0.f, 0.f);
 		glClear(GL_COLOR_BUFFER_BIT);
 		glUseProgram(s.blendProgram);
-		glUniform1i(glGetUniformLocation(s.blendProgram, "backdrop"), 0);
-		glUniform1i(glGetUniformLocation(s.blendProgram, "layer"), 1);
+		glUniform1i(s.uBlendBackdrop, 0);
+		glUniform1i(s.uBlendLayer, 1);
 		for (auto& lp : app.layers)
 		{
 			const FractalLayer& L = *lp;
-			if (!L.visible || L.layerImageLinear.size() != pixels) continue;
-			glUniform1i(glGetUniformLocation(s.blendProgram, "mode"), static_cast<int>(L.blend));
-			glUniform1f(glGetUniformLocation(s.blendProgram, "opacity"), L.opacity);
+			const bool hasImage = (L.layerImageHalf.size() == pixels || L.layerImageLinear.size() == pixels);
+			if (!L.visible || !hasImage) continue;
+			glUniform1i(s.uBlendMode, static_cast<int>(L.blend));
+			glUniform1f(s.uBlendOpacity, L.opacity);
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(GL_TEXTURE_2D, s.accumulator[current]);
 			glActiveTexture(GL_TEXTURE1);
@@ -413,7 +481,7 @@ void main()
 		}
 
 		glUseProgram(s.encodeProgram);
-		glUniform1i(glGetUniformLocation(s.encodeProgram, "composite"), 0);
+		glUniform1i(s.uEncodeComposite, 0);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, s.accumulator[current]);
 		drawInto(s, s.viewport);
@@ -426,15 +494,14 @@ void main()
 		if (s.failed || s.viewport == 0) return;
 		const SavedGLState saved;
 		const fractalNavigationParameters& nav = app.nav;
-		const GLuint p = s.previewProgram;
-		glUseProgram(p);
-		glUniform1i(glGetUniformLocation(p, "image"), 0);
-		glUniform1i(glGetUniformLocation(p, "kind"), static_cast<int>(preview));
-		glUniform2f(glGetUniformLocation(p, "offset"), (float)nav.dragOffset.x, (float)nav.dragOffset.y);
-		glUniform2f(glGetUniformLocation(p, "zoomCenter"), (float)nav.dragStart.x, (float)nav.dragStart.y);
-		glUniform1f(glGetUniformLocation(p, "zoomFactor"), (float)nav.dragZoomFactor);
-		glUniform2f(glGetUniformLocation(p, "rotation"), std::cos((float)nav.dragAngle), -std::sin((float)nav.dragAngle));
-		glUniform2f(glGetUniformLocation(p, "size"), (float)s.width, (float)s.height);
+		glUseProgram(s.previewProgram);
+		glUniform1i(s.uPrevImage, 0);
+		glUniform1i(s.uPrevKind, static_cast<int>(preview));
+		glUniform2f(s.uPrevOffset, (float)nav.dragOffset.x, (float)nav.dragOffset.y);
+		glUniform2f(s.uPrevZoomCenter, (float)nav.dragStart.x, (float)nav.dragStart.y);
+		glUniform1f(s.uPrevZoomFactor, (float)nav.dragZoomFactor);
+		glUniform2f(s.uPrevRotation, std::cos((float)nav.dragAngle), -std::sin((float)nav.dragAngle));
+		glUniform2f(s.uPrevSize, (float)s.width, (float)s.height);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, s.viewport);
 		drawInto(s, s.preview);

@@ -93,9 +93,9 @@ int main()
 	{
 		CHECK(lp->fractalKernelReady && lp->imgKernelReady && !lp->hasError());
 		CHECK(lp->cf.image.current_sample_count == lp->cf.image.target_sample_count);
-		CHECK(lp->layerImageLinear.size() == size_t(lp->cf.image.size.x * lp->cf.image.size.y));
+		CHECK(lp->layerImageHalf.size() == size_t(lp->cf.image.size.x * lp->cf.image.size.y));
 	}
-	const std::vector<color> startImg = L().layerImageLinear;
+	const std::vector<color> startImg = L().layerImageToFloat();
 	std::printf("  mean luma %.4f\n", meanLuma(startImg));
 	CHECK(meanLuma(startImg) > 0.05);
 	// one step for the first layer, one for adding the second
@@ -113,13 +113,13 @@ int main()
 	runUntilIdle(app);
 	CHECK(L().cf.status.done);
 	CHECK(app.history.steps.size() == hist0 + 2);
-	const std::vector<color> cubicImg = L().layerImageLinear;
+	const std::vector<color> cubicImg = L().layerImageToFloat();
 	CHECK(meanAbsDiff(cubicImg, startImg) > 0.01);
 	L().cf.params.fractalParameterMaps.enumParameters["test"].first.value = 0;
 	L().cf.image.targetQuality = 3;
 	L().markChanged(Change::Render);
 	runUntilIdle(app);
-	const std::vector<color> floatImg = L().layerImageLinear;
+	const std::vector<color> floatImg = L().layerImageToFloat();
 	std::printf("  back to z^2 at quality 3: diff to startup image %.5f\n", meanAbsDiff(floatImg, startImg));
 	CHECK(meanAbsDiff(floatImg, startImg) < 1e-6);
 
@@ -129,8 +129,8 @@ int main()
 	runUntilIdle(app);
 	CHECK(L().fractalKernelReady && !L().hasError());
 	CHECK(L().cf.fullCLcode.find("#define USE_DOUBLE") != std::string::npos);
-	std::printf("  double vs float diff %.5f\n", meanAbsDiff(L().layerImageLinear, floatImg));
-	CHECK(meanAbsDiff(L().layerImageLinear, floatImg) < 0.02);
+	std::printf("  double vs float diff %.5f\n", meanAbsDiff(L().layerImageToFloat(), floatImg));
+	CHECK(meanAbsDiff(L().layerImageToFloat(), floatImg) < 0.02);
 
 	std::printf("D tonemap-only change\n");
 	const size_t timingsBefore = L().cf.timings.size();
@@ -148,15 +148,15 @@ int main()
 	runUntilIdle(app);
 	CHECK(L().cf.fractalCLFragmentFile == "clFragments/fractalFormulas/burningship.cl");
 	CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
-	const std::vector<color> shipImg = L().layerImageLinear;
-	CHECK(meanAbsDiff(shipImg, L().layerImageLinear) == 0 && meanAbsDiff(shipImg, floatImg) > 0.01);
+	const std::vector<color> shipImg = L().layerImageToFloat();
+	CHECK(meanAbsDiff(shipImg, L().layerImageToFloat()) == 0 && meanAbsDiff(shipImg, floatImg) > 0.01);
 
 	std::printf("F undo back to mandelbrot\n");
 	undo(app);
 	runUntilIdle(app);
 	CHECK(L().cf.fractalCLFragmentFile == "clFragments/fractalFormulas/mandelbrot.cl");
 	CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
-	CHECK(meanAbsDiff(L().layerImageLinear, shipImg) > 0.01);
+	CHECK(meanAbsDiff(L().layerImageToFloat(), shipImg) > 0.01);
 
 	std::printf("G linked navigation\n");
 	FractalLayer& other = *app.layers[1];
@@ -181,7 +181,7 @@ int main()
 	runUntilIdle(app);
 	for (auto& lp : app.layers)
 	{
-		CHECK(lp->layerImageLinear.size() == size_t(333 * 217));
+		CHECK(lp->layerImageHalf.size() == size_t(333 * 217));
 		CHECK(lp->cf.status.done);
 	}
 
@@ -250,7 +250,7 @@ int main()
 		L().cf.params.fractalParameterMaps.enumParameters["test"].first.value = 1;
 		L().markChanged(Change::Render);
 		runUntilIdle(app);
-		const std::vector<color> src = L().layerImageLinear;
+		const std::vector<color> src = L().layerImageToFloat();
 		const size_t h = app.history.steps.size();
 		const int copy = layers::duplicateLayer(app, app.activeLayer);
 		runUntilIdle(app);
@@ -258,8 +258,8 @@ int main()
 		CHECK(D.cf.params.fractalParameterMaps.enumParameters["test"].first.value == 1);
 		CHECK(app.history.steps.size() == h + 1); // duplicating is one step
 		CHECK(D.cf.status.done && D.fractalKernelReady);
-		std::printf("  copy vs source diff %.6f\n", meanAbsDiff(D.layerImageLinear, src));
-		CHECK(meanAbsDiff(D.layerImageLinear, src) < 1e-6);
+		std::printf("  copy vs source diff %.6f\n", meanAbsDiff(D.layerImageToFloat(), src));
+		CHECK(meanAbsDiff(D.layerImageToFloat(), src) < 1e-6);
 	}
 
 	std::printf("O flame coloring that leaves pixels empty\n");
@@ -276,7 +276,7 @@ int main()
 		runUntilIdle(app);
 		CHECK(L().fractalKernelReady && L().cf.status.done);
 		size_t nan = 0, empty = 0;
-		for (const color& c : L().layerImageLinear)
+		for (const color& c : L().layerImageToFloat())
 		{
 			if (c.r != c.r || c.g != c.g || c.b != c.b || c.a != c.a) nan++;
 			if (c.a == 0.f) empty++;
@@ -290,7 +290,7 @@ int main()
 		L().markChanged(Change::Tonemap);
 		runUntilIdle(app);
 		float maxAlpha = 0.f;
-		for (const color& c : L().layerImageLinear)
+		for (const color& c : L().layerImageToFloat())
 			maxAlpha = std::max(maxAlpha, c.a);
 		std::printf("  largest coverage at brightness 400000: %.3f\n", maxAlpha);
 		CHECK(maxAlpha <= 1.f);

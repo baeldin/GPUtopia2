@@ -19,8 +19,10 @@ void makeTexture(GLuint& texture, const int sizeX, const int sizeY, std::vector<
 // another shader, so neither needs per-pixel work on the CPU.
 namespace compositor
 {
-	// Take a freshly tonemapped image for the layer, already decoded to linear
-	// light by the GPU worker. It is uploaded at the next composite.
+	// Take a freshly tonemapped linear RGBA16F image for the layer and recycle
+	// the layer's previous buffer back to the GPU worker pool.
+	void storeLayerImage(FractalLayer& layer, std::vector<HalfColor>&& linearHalf, GpuWorker& gpu);
+	// Overload for CPU/test callers supplying float RGBA.
 	void storeLayerImage(FractalLayer& layer, std::vector<color>&& linearImage);
 
 	// If any layer image changed or the stack was edited (app.compositeDirty),
