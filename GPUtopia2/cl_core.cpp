@@ -53,11 +53,18 @@ void clCore::setQueue()
 }
 
 cl_int clCore::compileNewKernel(clKernelContainer& kc, const std::string& fullCLcode,
-    const std::string kernelFunctionName)
+    const std::string kernelFunctionName, const bool useDouble)
 {
     std::vector<std::string> programStrings{ fullCLcode };
     kc.program = cl::Program(this->context, programStrings, &kc.errors.programError);
-    kc.errors.compileError = kc.program.build({ this->device }, "-cl-std=CL2.0");
+    // Single-precision constants prevent unsuffixed float literals in fragments
+    // from silently promoting expressions to slow FP64 in float mode.
+    // Avoid -cl-finite-math-only (and thus -cl-fast-relaxed-math) because
+    // diverging orbits can produce Inf/NaN before bailout.
+    const char* buildOpts = useDouble
+        ? "-cl-std=CL2.0 -cl-unsafe-math-optimizations"
+        : "-cl-std=CL2.0 -cl-unsafe-math-optimizations -cl-single-precision-constant";
+    kc.errors.compileError = kc.program.build({ this->device }, buildOpts);
     if (kc.errors.compileError != CL_SUCCESS) {
         kc.program.getBuildInfo(this->device, CL_PROGRAM_BUILD_LOG, &kc.buildLog);
         return kc.errors.compileError;
@@ -157,9 +164,9 @@ void clCore::setFractalParameterArgs(clLayerState& ls, const clFractal& cf)
     }
 }
 
-void clCore::compileFractalKernel(clLayerState& ls, const std::string& fullCLcode)
+void clCore::compileFractalKernel(clLayerState& ls, const std::string& fullCLcode, const bool useDouble)
 {
-    this->compileNewKernel(ls.fractalKernel, fullCLcode, "computeLoop");
+    this->compileNewKernel(ls.fractalKernel, fullCLcode, "computeLoop", useDouble);
 }
 
 void clCore::enqueueFractalBand(clLayerState& ls, const int firstPixel, const int pixelCount,

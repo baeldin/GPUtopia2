@@ -109,8 +109,8 @@ public:
     cl::CommandQueue makeQueue();
     // fractal kernel
     cl_int compileNewKernel(clKernelContainer& kc, const std::string& fullCLcode,
-        const std::string kernelFunctionName);
-    void compileFractalKernel(clLayerState& ls, const std::string& fullCLcode);
+        const std::string kernelFunctionName, bool useDouble = false);
+    void compileFractalKernel(clLayerState& ls, const std::string& fullCLcode, bool useDouble = false);
     // image kernel
     void compileImgKernel(clLayerState& ls);
 

@@ -111,7 +111,7 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 		clLayerState& ls = layers[job.layer];
 		ls.fractalKernel.errors.reset();
 		ls.fractalKernel.buildLog.clear();
-		core.compileFractalKernel(ls, job.code);
+		core.compileFractalKernel(ls, job.code, job.useDouble);
 		result.build = { ls.fractalKernel.errors, ls.fractalKernel.buildLog };
 		break;
 	}

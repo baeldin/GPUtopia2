@@ -46,6 +46,7 @@ struct GpuJob
 	// CompileFractal: sequence number, so the UI can tell the latest build apart
 	uint64_t compileSeq = 0;
 	std::string code;
+	bool useDouble = false;
 
 	// Render / Tonemap: the fractal as it was when this generation started
 	std::shared_ptr<const clFractal> fractal;
