@@ -186,6 +186,16 @@ namespace fragment
 						result.sections[s.name] = code;
 					}
 					if (!functions) result.sections["functions"] = "";
+					if (const Section* init = section("init"))
+					{
+						std::string decls, assigns;
+						if (emitInitSplit(*init, decls, assigns))
+						{
+							result.sections["initDecls"] = std::move(decls);
+							result.sections["initAssigns"] = std::move(assigns);
+							result.initSplittable = true;
+						}
+					}
 				}
 				return result;
 			}
@@ -569,6 +579,119 @@ namespace fragment
 				for (const Parameter& p : result.parameters)
 					if (p.name == name) return &p;
 				return nullptr;
+			}
+
+			// Emit token range [begin, end) with parameter/variable/function renames.
+			// Assumes emit() already validated @references for the enclosing section.
+			std::string emitRange(const size_t begin, const size_t end, const size_t sectionBegin) const
+			{
+				std::string out;
+				for (size_t i = begin; i < end; i++)
+				{
+					const Token& t = tokens[i];
+					if (t.kind == TokenKind::Punct && t.text == "@")
+					{
+						const Parameter* p = parameter(tokens[i + 1].text);
+						if (p) { out += p->kernelName; i++; continue; }
+					}
+					if (t.kind == TokenKind::Identifier)
+					{
+						const size_t before = previousSignificant(i, sectionBegin);
+						const bool member = before != std::string::npos && tokens[before].kind == TokenKind::Punct &&
+							(tokens[before].text == "." ||
+								(tokens[before].text == ">" && before > sectionBegin && tokens[before - 1].text == "-"));
+						if (!member)
+						{
+							const auto v = variables.find(t.text);
+							if (v != variables.end()) { out += v->second.to; continue; }
+							const auto f = functions.find(t.text);
+							if (f != functions.end()) { out += f->second.to; continue; }
+						}
+					}
+					out += t.text;
+				}
+				return out;
+			}
+
+			// Split __init: into hoisted declarations (with `const` stripped) and
+			// per-sample reset assignments so a persistent lane-refill loop can
+			// reinitialize variables without redeclaring them. Returns false if
+			// __init: contains constructs that cannot be trivially split (arrays,
+			// preprocessor directives, or control-flow blocks).
+			bool emitInitSplit(const Section& s, std::string& decls, std::string& assigns) const
+			{
+				size_t pos = s.begin;
+				while (pos < s.end)
+				{
+					pos = nextSignificant(pos, s.end, true);
+					if (pos >= s.end) break;
+					if (tokens[pos].preprocessor) return false;
+
+					// Find the statement-terminating ';' at bracket depth 0.
+					int depth = 0;
+					size_t stmtEnd = s.end;
+					for (size_t j = pos; j < s.end; j++)
+					{
+						const Token& u = tokens[j];
+						if (u.preprocessor) return false;
+						if (u.kind != TokenKind::Punct) continue;
+						if (isOpening(u.text)) depth++;
+						else if (isClosing(u.text))
+						{
+							depth--;
+							if (depth == 0 && u.text == "}") return false; // block statement
+						}
+						else if (u.text == ";" && depth == 0)
+						{
+							stmtEnd = j;
+							break;
+						}
+					}
+					if (stmtEnd >= s.end) return false;
+
+					// Check if this statement is a simple declaration: [const] <type> <name> [= <rhs>];
+					size_t typeIdx = (tokens[pos].kind == TokenKind::Identifier && tokens[pos].text == "const")
+						? nextSignificant(pos + 1, stmtEnd, true) : pos;
+					bool isDecl = false;
+					if (typeIdx < stmtEnd && tokens[typeIdx].kind == TokenKind::Identifier && isTypeName(tokens[typeIdx].text))
+					{
+						const size_t nameIdx = nextSignificant(typeIdx + 1, stmtEnd, true);
+						if (nameIdx < stmtEnd && tokens[nameIdx].kind == TokenKind::Identifier && !isTypeName(tokens[nameIdx].text))
+						{
+							const size_t after = nextSignificant(nameIdx + 1, stmtEnd + 1, true);
+							if (after <= stmtEnd && (tokens[after].text == "=" || tokens[after].text == ";" || tokens[after].text == "["))
+							{
+								if (tokens[after].text == "[") return false; // array declaration
+								isDecl = true;
+								const std::string& typeStr = tokens[typeIdx].text;
+								const auto it = variables.find(tokens[nameIdx].text);
+								const std::string renamed = (it != variables.end()) ? it->second.to : tokens[nameIdx].text;
+								decls += "    " + typeStr + " " + renamed + ";\n";
+								if (tokens[after].text == "=")
+								{
+									const size_t rhsStart = nextSignificant(after + 1, stmtEnd, true);
+									const size_t rhsLast = previousSignificant(stmtEnd, rhsStart);
+									if (rhsStart < stmtEnd && rhsLast != std::string::npos &&
+										tokens[rhsStart].text == "{" && tokens[rhsLast].text == "}")
+									{
+										assigns += "    " + renamed + " = (" + typeStr + ")(" +
+											emitRange(rhsStart + 1, rhsLast, s.begin) + ");\n";
+									}
+									else
+									{
+										assigns += "    " + renamed + " = " +
+											emitRange(rhsStart, stmtEnd, s.begin) + ";\n";
+									}
+								}
+							}
+						}
+					}
+					if (!isDecl)
+						assigns += "    " + emitRange(pos, stmtEnd + 1, s.begin) + "\n";
+
+					pos = stmtEnd + 1;
+				}
+				return true;
 			}
 
 			// The section's code with the declared names renamed and every

@@ -122,9 +122,18 @@ bool clFractal::makeCLCode(const bool newFiles)
 		replaceAll(code, "//@__DOUBLE", "#define USE_DOUBLE");
 	if (this->mode >= 1)
 		replaceAll(code, "//@__MODE", "#define FLAME");
+	const bool useLaneRefill = (this->mode >= 1) && formula.initSplittable && inside.initSplittable && outside.initSplittable;
+	if (useLaneRefill)
+		replaceAll(code, "//@__LANE_REFILL", "#define USE_LANE_REFILL");
 	replaceAll(code, "//@__AA", readCLFragmentFromFile("clFragments/anti_aliasing.cl"));
 	replaceAll(code, "//@__COLORING", readCLFragmentFromFile("clFragments/colors.cl"));
 	replaceAll(code, "//@__COMPLEX", readCLFragmentFromFile("clFragments/complex.cl"));
+	replaceAll(code, "//@__formulaInitDecls", formula.initSplittable ? formula.sections.at("initDecls") : "");
+	replaceAll(code, "//@__formulaInitAssigns", formula.initSplittable ? formula.sections.at("initAssigns") : "");
+	replaceAll(code, "//@__coloringInsideInitDecls", inside.initSplittable ? inside.sections.at("initDecls") : "");
+	replaceAll(code, "//@__coloringInsideInitAssigns", inside.initSplittable ? inside.sections.at("initAssigns") : "");
+	replaceAll(code, "//@__coloringOutsideInitDecls", outside.initSplittable ? outside.sections.at("initDecls") : "");
+	replaceAll(code, "//@__coloringOutsideInitAssigns", outside.initSplittable ? outside.sections.at("initAssigns") : "");
 	replaceAll(code, "//@__formulaInit", formula.sections.at("init"));
 	replaceAll(code, "//@__formulaLoop", formula.sections.at("loop"));
 	replaceAll(code, "//@__bailout", formula.sections.at("bailout"));

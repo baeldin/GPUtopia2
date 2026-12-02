@@ -27,10 +27,12 @@ real2 disc(const real2 v) {
 }
 
 // Rational approximation of the inverse error function
-// Based on the approximation by J.M. Blair (1976)
-real erfinv(real x) {
-    real w = -log((1.f - x) * (1.f + x));
-    real p;
+// Based on the approximation by J.M. Blair (1976).
+// Coefficients are single-precision; always compute in float to avoid slow
+// FP64 log/sqrt/polynomial ops during subpixel/Gaussian sample generation.
+float erfinv_f(float x) {
+    float w = -log((1.f - x) * (1.f + x));
+    float p;
     if (w < 5.f) {
         w = w - 2.5f;
         p = 2.81022636e-08f;
@@ -57,12 +59,16 @@ real erfinv(real x) {
     return p * x;
 }
 
+real erfinv(real x) {
+    return (real)erfinv_f((float)x);
+}
+
 // Maps uniform [0,1] to a standard normal sample via inverse CDF
 // Analogous to tent() but produces gaussian-distributed samples
 real __attribute__((overloadable)) gaussian_tent(real x) {
-    x = clamp(2.f * x - 1.f, (real)-0.9999f, (real)0.9999f);
-    if (x == 0.f) { return 0.f; }
-    return 1.41421356237f * erfinv(x); // sqrt(2) * erfinv(x)
+    float fx = clamp(2.f * (float)x - 1.f, -0.9999f, 0.9999f);
+    if (fx == 0.f) { return (real)0.f; }
+    return (real)(1.41421356237f * erfinv_f(fx)); // sqrt(2) * erfinv(x)
 }
 
 real2 __attribute__((overloadable)) gaussian_tent(const real2 v) {

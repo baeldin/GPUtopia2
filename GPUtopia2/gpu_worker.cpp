@@ -225,7 +225,8 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 				const int tileRows = std::min(ls.launchTileRows, numTileRows - firstTileRow);
 				const cl::Event* waitEvent = (slot == 1 && ls.setupDone()) ? &ls.setupDone : nullptr;
 				enqueueTime[slot] = clock::now();
-				core.enqueueFractalBand(ls, firstTileRow, tileRows, tileRowStride, imageWidth, slot, pending[slot], waitEvent);
+				core.enqueueFractalBand(ls, firstTileRow, tileRows, tileRowStride, imageWidth,
+					static_cast<int>(batchSamples), slot, pending[slot], waitEvent);
 				if (waitEvent) ls.setupDone = cl::Event();
 				pendingTileRows[slot] = tileRows;
 				firstTileRow += tileRows;

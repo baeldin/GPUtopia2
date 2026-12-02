@@ -78,7 +78,11 @@ namespace fragment
 		// The code of each section, with names renamed and @ references
 		// replaced: "init", "loop", "bailout" (formulas) or "final"
 		// (colorings), and "functions" (empty if the fragment has none).
+		// When initSplittable is true, "initDecls" and "initAssigns" hold
+		// the __init section split into hoisted variable declarations and
+		// per-sample reset assignments (used by persistent lane-refill loops).
 		std::map<std::string, std::string> sections;
+		bool initSplittable = false;
 	};
 
 	Result parse(const std::string& source, Kind kind, const Prefixes& prefixes);
