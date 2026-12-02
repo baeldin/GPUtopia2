@@ -21,6 +21,7 @@ namespace scheduler
 		job.layer = L.id;
 		job.compileSeq = L.compileSeq;
 		job.code = L.cf.fullCLcode;
+		job.useDouble = L.cf.useDouble;
 		logErr(LogLevel::Trace) << "[LAYERS] " << L.name << ": compiling fractal kernel\n";
 		app.gpu.submit(std::move(job));
 	}
