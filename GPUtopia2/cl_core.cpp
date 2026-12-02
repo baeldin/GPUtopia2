@@ -116,21 +116,34 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::ITERATIONS), cf.maxIter, "iterations", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::BAILOUT), cf.bailout, "bailout", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::GRADIENT_LENGTH), cf.gradient.fineLength, "gradient_length", cf.verbosity);
-    // Pre-convert the gradient from sRGB to linear light and pre-scale by 256
-    // on the host so getColor() avoids per-lookup pow() calls on the GPU.
-    std::vector<cl_float4> linearGradient(cf.gradient.fineLength);
-    for (int i = 0; i < cf.gradient.fineLength; ++i)
+    // Reuse the device gradient buffer and only upload when the gradient changes.
+    // Pre-convert from sRGB to linear light and pre-scale by 256 on the host so
+    // getColor() avoids per-lookup pow() calls on the GPU.
+    if (!ls.gradientBuffer() || ls.uploadedGradient != cf.gradient.fineColors)
     {
-        const color& c = cf.gradient.fineColors[i];
-        linearGradient[i] = {
-            256.f * sRGBtoLinear(c.r),
-            256.f * sRGBtoLinear(c.g),
-            256.f * sRGBtoLinear(c.b),
-            256.f * clamp(c.a)
-        };
+        const size_t nColors = static_cast<size_t>(cf.gradient.fineLength);
+        ls.linearGradientStaging.resize(nColors);
+        for (size_t i = 0; i < nColors; ++i)
+        {
+            const color& c = cf.gradient.fineColors[i];
+            ls.linearGradientStaging[i] = {
+                256.f * sRGBtoLinear(c.r),
+                256.f * sRGBtoLinear(c.g),
+                256.f * sRGBtoLinear(c.b),
+                256.f * clamp(c.a)
+            };
+        }
+        const size_t bytes = sizeof(cl_float4) * nColors;
+        if (!ls.gradientBuffer() || ls.uploadedGradient.size() != nColors)
+        {
+            ls.gradientBuffer = cl::Buffer(this->context, CL_MEM_READ_ONLY, bytes, nullptr, &err);
+            checkError(err, "Creating gradient buffer", cf.verbosity);
+        }
+        err = this->queue.enqueueWriteBuffer(ls.gradientBuffer, CL_FALSE, 0, bytes, ls.linearGradientStaging.data());
+        checkError(err, "Uploading gradient buffer", cf.verbosity);
+        ls.uploadedGradient = cf.gradient.fineColors;
     }
-    ls.gradientBuffer = setBufferKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::GRADIENT_COLORS),
-        linearGradient.data(), sizeof(cl_float4) * linearGradient.size(), CL_MEM_READ_ONLY, "gradient_colors", &err, cf.verbosity);
+    setReusedBufferArgument(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::GRADIENT_COLORS), ls.gradientBuffer, "gradient_colors", cf.verbosity);
     setReusedBufferArgument(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::IMG_INT_RGBA), ls.imgIntRGBABuffer, "img", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::FLAME_POINT_SELECTION), cf.flamePointSelection, "flamePointSelection", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::FLAME_WARMUP), cf.flameWarmup, "flameWarmup", cf.verbosity);
@@ -140,6 +153,9 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
     setReusedBufferArgument(ls.imgKernel.kernel, 0, ls.imgIntRGBABuffer, "intImgBuffer", cf.verbosity);
     setReusedBufferArgument(ls.imgKernel.kernel, 2, ls.imgFloatBuffer, "imgFloatColorValues", cf.verbosity);
     err = setKernelArg(ls.imgKernel.kernel, 8, ls.currentRenderSize, "pixel count", cf.verbosity);
+    // Record completion of the async fill/upload on queue 0 so secondQueue can
+    // wait for it without blocking the host.
+    this->queue.enqueueMarkerWithWaitList(nullptr, &ls.setupDone);
 }
 
 void clCore::setFractalParameterArgs(clLayerState& ls, const clFractal& cf)
@@ -183,15 +199,18 @@ void clCore::compileFractalKernel(clLayerState& ls, const std::string& fullCLcod
 }
 
 void clCore::enqueueFractalBand(clLayerState& ls, const int firstPixel, const int pixelCount,
-    const int queueIndex, cl::Event& done) const
+    const int queueIndex, cl::Event& done, const cl::Event* waitEvent) const
 {
     // The work-item index is the pixel index: the global offset selects the
     // band, and the kernel skips the work-items the rounding adds at the end.
     const cl_int local_size = WG_SIZE;
     const cl_int global_size = (pixelCount + local_size - 1) / local_size * local_size;
     const cl::CommandQueue& q = queueIndex == 0 ? this->queue : this->secondQueue;
+    std::vector<cl::Event> waitList;
+    if (waitEvent && (*waitEvent)())
+        waitList.push_back(*waitEvent);
     const cl_int err = q.enqueueNDRangeKernel(ls.fractalKernel.kernel, cl::NDRange(firstPixel),
-        cl::NDRange(global_size), cl::NDRange(local_size), nullptr, &done);
+        cl::NDRange(global_size), cl::NDRange(local_size), waitList.empty() ? nullptr : &waitList, &done);
     if (err != CL_SUCCESS)
         std::cerr << "Failed to enqueue kernel. Error code: " << err << std::endl;
     q.flush();
@@ -234,7 +253,6 @@ void clCore::runImgKernel(clLayerState& ls, const bool vomit) const
     if (err != CL_SUCCESS) {
         std::cerr << "Failed to enqueue image kernel. Error code: " << err << std::endl;
     }
-    this->queue.finish();
     if (vomit)
     {
         std::vector<uint32_t> imgInt(4 * ls.currentRenderSize, 0);

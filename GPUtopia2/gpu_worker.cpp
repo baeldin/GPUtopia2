@@ -169,12 +169,15 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 						ls.launchPixels = adaptBandPixels(ls.launchPixels, pendingPixels[slot], seconds, imagePixels);
 				}
 				const int count = std::min(ls.launchPixels, imagePixels - first);
-				core.enqueueFractalBand(ls, first, count, slot, pending[slot]);
+				const cl::Event* waitEvent = (slot == 1 && ls.setupDone()) ? &ls.setupDone : nullptr;
+				core.enqueueFractalBand(ls, first, count, slot, pending[slot], waitEvent);
+				if (waitEvent) ls.setupDone = cl::Event();
 				pendingPixels[slot] = count;
 				first += count;
 			}
 			// both queues idle before the arguments change or the buffers are read
 			core.finishQueues();
+			ls.setupDone = cl::Event();
 			if (result.cancelled) break;
 			result.timings.push_back(std::chrono::duration<float>(clock::now() - sampleStart).count());
 			current = sampling_info.y;
@@ -204,10 +207,4 @@ void GpuWorker::tonemap(clLayerState& ls, const clFractal& cf, const flameRender
 	core.setImgKernelArguments(ls, cf, frs, samples);
 	core.runImgKernel(ls, cf.vomit);
 	core.getImg(ls, image);
-	// The screen applies the sRGB curve to whatever value it is handed, so
-	// the light a pixel emits is sRGBtoLinear(value), whichever tone curve
-	// produced it (escape time or flame). The compositor blends that light;
-	// decoding here keeps the per-pixel work off the UI thread.
-	for (color& p : image)
-		p = fastSRGBtoLinear(p);
 }

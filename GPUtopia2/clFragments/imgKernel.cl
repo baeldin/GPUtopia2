@@ -1,6 +1,6 @@
 float clampZeroToOne(const float x)
 {
-    return fmax(0.f, fmin(1.f, x));
+    return (x > 0.f) ? fmin(1.f, x) : 0.f;
 }
 
 
@@ -9,13 +9,14 @@ __constant float b = 1.f / 1.055f;
 __constant float inv256 = 1.f / 256.f;
 __constant float invGamma = 1.f / 2.4f;
 
-float flinearToSRGB(const float x) {
-    return (clampZeroToOne(x) <= 0.0031308f) ? clampZeroToOne(x) * 12.92f : 1.055f * pow(clampZeroToOne(x), invGamma) - 0.055f;
+float fsRGBtoLinear(const float x) {
+    const float c = clampZeroToOne(x);
+    return (c <= 0.04045f) ? c * a : pow((c + 0.055f) * b, 2.4f);
 }
 
-float4 linearToSRGB(const float4 v) {
+float4 sRGBtoLinear(const float4 v) {
     // Alpha is coverage, not a colour channel: clamp it, do not gamma it.
-    return (float4)(flinearToSRGB(v.x), flinearToSRGB(v.y), flinearToSRGB(v.z), clampZeroToOne(v.w));
+    return (float4)(fsRGBtoLinear(v.x), fsRGBtoLinear(v.y), fsRGBtoLinear(v.z), clampZeroToOne(v.w));
 }
 
 //log density scaling
@@ -47,9 +48,10 @@ __kernel void imgProcessing(
 
     if (mode == 0)
     {
-        // do ET stuff
+        // Escape time already accumulates linear light; output linear directly
+        // for the GPU compositor instead of encoding to sRGB and decoding back.
         const float invFactor = 1.f / (float)(256 * sampling.x);
-        outColors[i] = linearToSRGB(invFactor * convert_float4(inColorsRGBA[i]));
+        outColors[i] = clamp(invFactor * convert_float4(inColorsRGBA[i]), 0.f, 1.f);
     }
     else if (mode >= 1) // flame / flame gaussian - log density
     {
@@ -72,11 +74,7 @@ __kernel void imgProcessing(
         // the log-density scale takes it well above 1 at high brightness
         // (log10(1 + 400000) = 5.6), and a coverage above 1 makes a layer
         // subtract the layers beneath it when composited.
-        tmpColor = (float4)(
-            clampZeroToOne(tmpColor.x),
-            clampZeroToOne(tmpColor.y),
-            clampZeroToOne(tmpColor.z),
-            clampZeroToOne(tmpColor.w));
-        outColors[i] = tmpColor;
+        // Convert the display-referred flame tone curve to linear light on the GPU.
+        outColors[i] = sRGBtoLinear(tmpColor);
     }
 }

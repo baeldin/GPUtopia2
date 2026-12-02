@@ -78,8 +78,14 @@ struct clLayerState {
     clKernelContainer fractalKernel;
     clKernelContainer imgKernel;
     cl::Buffer gradientBuffer;
+    std::vector<color> uploadedGradient;
+    // Backing store kept alive for async enqueueWriteBuffer into gradientBuffer.
+    std::vector<cl_float4> linearGradientStaging;
     cl::Buffer imgIntRGBABuffer;
     cl::Buffer imgFloatBuffer;
+    // Signalled when queue 0 finishes clearing/uploading setup buffers so
+    // secondQueue can wait for it without blocking the host.
+    cl::Event setupDone;
     int currentRenderSize = 0;
     // Pixels per fractal kernel launch, adapted by the GPU worker so that one
     // launch takes about GpuWorker's target time (0: not measured yet).
@@ -229,7 +235,8 @@ public:
 
     // Enqueue the fractal kernel for pixels [firstPixel, firstPixel + pixelCount)
     // on queue 0 (queue) or 1 (secondQueue); `done` signals its completion.
-    void enqueueFractalBand(clLayerState& ls, int firstPixel, int pixelCount, int queueIndex, cl::Event& done) const;
+    void enqueueFractalBand(clLayerState& ls, int firstPixel, int pixelCount, int queueIndex, cl::Event& done,
+        const cl::Event* waitEvent = nullptr) const;
     // Wait until both queues are idle.
     void finishQueues() const;
     void runImgKernel(clLayerState& ls, bool vomit) const;
