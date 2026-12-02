@@ -239,19 +239,35 @@ __kernel void computeLoop(
     const int flameWarmup,             // 10: warmup before splatting flame samples
     const int mode,                    // 11: mode (0 = escape time, 1 = flame)
     const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
-    const int fPar_Type1,
+    const int fPar_Type1_arg,
     const real fPar_c1,
     const real fPar_f1,
-    const int fPar_Type2,
+    const int fPar_Type2_arg,
     const real fPar_c2,
     const real fPar_f2,
-    const int fPar_Type3,
+    const int fPar_Type3_arg,
     const real fPar_c3,
     const real fPar_f3,
     const real fPar_scale,
     const real ciPar_colorDensity,
     const real coPar_colorDensity)
 {
+#ifdef SPEC_fPar_Type1
+    const int fPar_Type1 = SPEC_fPar_Type1;
+#else
+    const int fPar_Type1 = fPar_Type1_arg;
+#endif
+#ifdef SPEC_fPar_Type2
+    const int fPar_Type2 = SPEC_fPar_Type2;
+#else
+    const int fPar_Type2 = fPar_Type2_arg;
+#endif
+#ifdef SPEC_fPar_Type3
+    const int fPar_Type3 = SPEC_fPar_Type3;
+#else
+    const int fPar_Type3 = fPar_Type3_arg;
+#endif
+
     const int sample_count = sampling.y - sampling.x;
     const int offset_fac = min(1, sampling.z - 1);
     const real2 px_scale = (real2)(complex_subplane.z / (real)image_size.x, complex_subplane.w / (real)image_size.y);

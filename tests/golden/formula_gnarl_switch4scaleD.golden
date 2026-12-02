@@ -231,16 +231,14 @@ complex fFunc_stream_func_pentarls2_X(const complex z)
     const real Pa2 = -0.8090169943749474241022934171828190588601545899028814310677243113526302314;
     const real Pb1 = 0.95105651629515357211643933337938214340569863412575022244730564443015317008;
     const real Pb2 = 0.58778525229247312916870595463907276859765243764314599107227248075727847416;
-    real gy = -Pb1*sin(Pa1*z.x+Pb1*z.y);
-    real hy = -Pb2*sin(Pa2*z.x+Pb2*z.y);
-    real iy =  Pb1*sin(Pa1*z.x-Pb1*z.y);
-    real jy =  Pb2*sin(Pa2*z.x-Pb2*z.y);
-    real fx = -sin(z.x);
-    real gx = -Pa1*sin(Pa1*z.x+Pb1*z.y);
-    real hx = -Pa2*sin(Pa2*z.x+Pb2*z.y);
-    real ix = -Pa1*sin(Pa1*z.x-Pb1*z.y);
-    real jx = -Pa2*sin(Pa2*z.x-Pb2*z.y);
-    return (complex)(gy+hy+iy+jy, -(fx+gx+hx+ix+jx));
+    const real s1 = sin(Pa1 * z.x + Pb1 * z.y);
+    const real s2 = sin(Pa2 * z.x + Pb2 * z.y);
+    const real s3 = sin(Pa1 * z.x - Pb1 * z.y);
+    const real s4 = sin(Pa2 * z.x - Pb2 * z.y);
+    const real fx = -sin(z.x);
+    return (complex)(
+        Pb1 * (s3 - s1) + Pb2 * (s4 - s2),
+        -(fx - Pa1 * (s1 + s3) - Pa2 * (s2 + s4)));
 }
 // ROUND GNARLS
 complex fFunc_round_gnarls(const complex z, const real N, const real shift)
@@ -356,21 +354,21 @@ __kernel void computeLoop(
     const int flameWarmup,             // 10: warmup before splatting flame samples
     const int mode,                    // 11: mode (0 = escape time, 1 = flame)
     const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
-    const int fPar_Type1,
+    const int fPar_Type1_arg,
     const real fPar_c1,
     const real fPar_f1,
     const real fPar_N1,
     const complex fPar_shift1,
     const real fPar_rot1,
     const real fPar_roundShift1,
-    const int fPar_Type2,
+    const int fPar_Type2_arg,
     const real fPar_c2,
     const real fPar_f2,
     const real fPar_N2,
     const complex fPar_shift2,
     const real fPar_rot2,
     const real fPar_roundShift2,
-    const int fPar_Type3,
+    const int fPar_Type3_arg,
     const real fPar_c3,
     const real fPar_f3,
     const real fPar_N3,
@@ -378,10 +376,31 @@ __kernel void computeLoop(
     const real fPar_rot3,
     const real fPar_roundShift3,
     const real fPar_scale,
-    const int fPar_numericalMethod,
+    const int fPar_numericalMethod_arg,
     const real ciPar_colorDensity,
     const real coPar_colorDensity)
 {
+#ifdef SPEC_fPar_Type1
+    const int fPar_Type1 = SPEC_fPar_Type1;
+#else
+    const int fPar_Type1 = fPar_Type1_arg;
+#endif
+#ifdef SPEC_fPar_Type2
+    const int fPar_Type2 = SPEC_fPar_Type2;
+#else
+    const int fPar_Type2 = fPar_Type2_arg;
+#endif
+#ifdef SPEC_fPar_Type3
+    const int fPar_Type3 = SPEC_fPar_Type3;
+#else
+    const int fPar_Type3 = fPar_Type3_arg;
+#endif
+#ifdef SPEC_fPar_numericalMethod
+    const int fPar_numericalMethod = SPEC_fPar_numericalMethod;
+#else
+    const int fPar_numericalMethod = fPar_numericalMethod_arg;
+#endif
+
     const int sample_count = sampling.y - sampling.x;
     const int offset_fac = min(1, sampling.z - 1);
     const real2 px_scale = (real2)(complex_subplane.z / (real)image_size.x, complex_subplane.w / (real)image_size.y);

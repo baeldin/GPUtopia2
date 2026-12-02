@@ -134,16 +134,14 @@ complex stream_func_pentarls2_X(const complex z)
     const real Pa2 = -0.8090169943749474241022934171828190588601545899028814310677243113526302314;
     const real Pb1 = 0.95105651629515357211643933337938214340569863412575022244730564443015317008;
     const real Pb2 = 0.58778525229247312916870595463907276859765243764314599107227248075727847416;
-    real gy = -Pb1*sin(Pa1*z.x+Pb1*z.y);
-    real hy = -Pb2*sin(Pa2*z.x+Pb2*z.y);
-    real iy =  Pb1*sin(Pa1*z.x-Pb1*z.y);
-    real jy =  Pb2*sin(Pa2*z.x-Pb2*z.y);
-    real fx = -sin(z.x);
-    real gx = -Pa1*sin(Pa1*z.x+Pb1*z.y);
-    real hx = -Pa2*sin(Pa2*z.x+Pb2*z.y);
-    real ix = -Pa1*sin(Pa1*z.x-Pb1*z.y);
-    real jx = -Pa2*sin(Pa2*z.x-Pb2*z.y);
-    return (complex)(gy+hy+iy+jy, -(fx+gx+hx+ix+jx));
+    const real s1 = sin(Pa1 * z.x + Pb1 * z.y);
+    const real s2 = sin(Pa2 * z.x + Pb2 * z.y);
+    const real s3 = sin(Pa1 * z.x - Pb1 * z.y);
+    const real s4 = sin(Pa2 * z.x - Pb2 * z.y);
+    const real fx = -sin(z.x);
+    return (complex)(
+        Pb1 * (s3 - s1) + Pb2 * (s4 - s2),
+        -(fx - Pa1 * (s1 + s3) - Pa2 * (s2 + s4)));
 }
 // ROUND GNARLS
 complex round_gnarls(const complex z, const real N, const real shift)

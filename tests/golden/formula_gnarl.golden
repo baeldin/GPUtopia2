@@ -154,6 +154,7 @@ __kernel void computeLoop(
     const real ciPar_colorDensity,
     const real coPar_colorDensity)
 {
+
     const int sample_count = sampling.y - sampling.x;
     const int offset_fac = min(1, sampling.z - 1);
     const real2 px_scale = (real2)(complex_subplane.z / (real)image_size.x, complex_subplane.w / (real)image_size.y);
