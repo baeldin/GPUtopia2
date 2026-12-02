@@ -116,8 +116,21 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::ITERATIONS), cf.maxIter, "iterations", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::BAILOUT), cf.bailout, "bailout", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::GRADIENT_LENGTH), cf.gradient.fineLength, "gradient_length", cf.verbosity);
+    // Pre-convert the gradient from sRGB to linear light and pre-scale by 256
+    // on the host so getColor() avoids per-lookup pow() calls on the GPU.
+    std::vector<cl_float4> linearGradient(cf.gradient.fineLength);
+    for (int i = 0; i < cf.gradient.fineLength; ++i)
+    {
+        const color& c = cf.gradient.fineColors[i];
+        linearGradient[i] = {
+            256.f * sRGBtoLinear(c.r),
+            256.f * sRGBtoLinear(c.g),
+            256.f * sRGBtoLinear(c.b),
+            256.f * clamp(c.a)
+        };
+    }
     ls.gradientBuffer = setBufferKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::GRADIENT_COLORS),
-        cf.gradient.fineColors.data(), sizeof(cl_float) * cf.gradient.fineLength * 4, CL_MEM_READ_ONLY, "gradient_colors", &err, cf.verbosity);
+        linearGradient.data(), sizeof(cl_float4) * linearGradient.size(), CL_MEM_READ_ONLY, "gradient_colors", &err, cf.verbosity);
     setReusedBufferArgument(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::IMG_INT_RGBA), ls.imgIntRGBABuffer, "img", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::FLAME_POINT_SELECTION), cf.flamePointSelection, "flamePointSelection", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::FLAME_WARMUP), cf.flameWarmup, "flameWarmup", cf.verbosity);
