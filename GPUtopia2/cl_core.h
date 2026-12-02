@@ -94,6 +94,9 @@ struct clLayerState {
     // full-image launch, adapted by the GPU worker to target ~30 ms per launch.
     int launchTileRows = 0;
     int autoSamplesPerRun = 1;
+    // Matches whether the currently compiled fractalKernel uses 1D persistent
+    // workgroup lane-refill dispatch (#define USE_LANE_REFILL).
+    bool useLaneRefill = false;
 };
 
 class clCore
@@ -237,11 +240,12 @@ public:
     void setImgKernelArguments(clLayerState& ls, const clFractal& cf, const flameRenderSettings& frs, uint32_t samples);
     void setDefaultFractalArguments(clLayerState& ls, const clFractal& cf);
 
-    // Enqueue the 2D fractal kernel for `tileRowCount` tile-rows (WG_Y rows each)
+    // Enqueue the fractal kernel for `tileRowCount` tile-rows (WG_Y rows each)
     // starting at logical tile-row `firstTileRow` (permuted by `tileRowStride`)
-    // on queue 0 or 1; `done` signals completion.
+    // on queue 0 or 1; `done` signals completion. Uses 1D persistent workgroups
+    // when ls.useLaneRefill is true, otherwise 2D WG_X x WG_Y workgroups.
     void enqueueFractalBand(clLayerState& ls, int firstTileRow, int tileRowCount, int tileRowStride,
-        int imageWidth, int queueIndex, cl::Event& done,
+        int imageWidth, int batchSamples, int queueIndex, cl::Event& done,
         const cl::Event* waitEvent = nullptr) const;
     // Wait until both queues are idle.
     void finishQueues() const;
