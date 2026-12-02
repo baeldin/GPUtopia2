@@ -136,10 +136,16 @@ __kernel void computeLoop(
     const int mode,                    // 11: mode (0 = escape time, 1 = flame)
     const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
     const complex fPar_exponent,
-    const int fPar_test,
+    const int fPar_test_arg,
     const real ciPar_colorDensity,
     const real coPar_density)
 {
+#ifdef SPEC_fPar_test
+    const int fPar_test = SPEC_fPar_test;
+#else
+    const int fPar_test = fPar_test_arg;
+#endif
+
     const int sample_count = sampling.y - sampling.x;
     const int offset_fac = min(1, sampling.z - 1);
     const real2 px_scale = (real2)(complex_subplane.z / (real)image_size.x, complex_subplane.w / (real)image_size.y);

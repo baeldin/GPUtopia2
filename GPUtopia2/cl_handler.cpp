@@ -54,12 +54,16 @@ namespace
 
 	// Add a fragment's parameters to its parameter maps and to the kernel's
 	// argument list. `index` counts kernel arguments over all three fragments.
+	// Enum parameters are bound via `<kernelName>_arg` and aliased at the top
+	// of computeLoop so the worker can specialize them at compile time with
+	// `-DSPEC_<kernelName>=<value>` without changing the kernel signature.
 	void addParameters(const std::vector<fragment::Parameter>& parameters, parameterMaps& maps,
-		int& index, std::string& kernelArguments)
+		int& index, std::string& kernelArguments, std::string& enumSpecializations)
 	{
 		for (const fragment::Parameter& p : parameters)
 		{
 			std::string type = "int";
+			std::string argName = p.kernelName;
 			switch (p.type)
 			{
 			case fragment::ParameterType::Int:
@@ -75,10 +79,16 @@ namespace
 				break;
 			case fragment::ParameterType::Enum:
 				maps.enumParameters[p.name] = std::make_pair(enumParameter{ p.integer, p.labels }, index);
+				argName = p.kernelName + "_arg";
+				enumSpecializations += "#ifdef SPEC_" + p.kernelName + "\n"
+					"    const int " + p.kernelName + " = SPEC_" + p.kernelName + ";\n"
+					"#else\n"
+					"    const int " + p.kernelName + " = " + argName + ";\n"
+					"#endif\n";
 				break;
 			}
 			if (!kernelArguments.empty()) kernelArguments += ",\n";
-			kernelArguments += "    const " + type + " " + p.kernelName;
+			kernelArguments += "    const " + type + " " + argName;
 			index++;
 		}
 	}
@@ -112,10 +122,11 @@ bool clFractal::makeCLCode(const bool newFiles)
 	// Kernel arguments in the order formula, inside coloring, outside coloring.
 	paramCollector pc;
 	std::string kernelArguments;
+	std::string enumSpecializations;
 	int index = 0;
-	addParameters(formula.parameters, pc.fractalParameterMaps, index, kernelArguments);
-	addParameters(inside.parameters, pc.insideColoringParameterMaps, index, kernelArguments);
-	addParameters(outside.parameters, pc.outsideColoringParameterMaps, index, kernelArguments);
+	addParameters(formula.parameters, pc.fractalParameterMaps, index, kernelArguments, enumSpecializations);
+	addParameters(inside.parameters, pc.insideColoringParameterMaps, index, kernelArguments, enumSpecializations);
+	addParameters(outside.parameters, pc.outsideColoringParameterMaps, index, kernelArguments, enumSpecializations);
 
 	std::string code = readCLFragmentFromFile("clFragments/full_template.cl");
 	if (this->useDouble)
@@ -147,6 +158,7 @@ bool clFractal::makeCLCode(const bool newFiles)
 	replaceAll(code, "//@__coloringInsideFunctions", inside.sections.at("functions"));
 	replaceAll(code, "//@__coloringOutsideFunctions", outside.sections.at("functions"));
 	replaceAll(code, "//@__kernelArguments", kernelArguments);
+	replaceAll(code, "//@__enumSpecializations", enumSpecializations);
 
 	this->fullCLcode = code;
 	// The kernel argument indices come from this parse: they shift when

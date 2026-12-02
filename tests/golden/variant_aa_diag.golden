@@ -154,14 +154,25 @@ __kernel void computeLoop(
     const int mode,                    // 11: mode (0 = escape time, 1 = flame)
     const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
     const int ciPar_diag_sample_count,
-    const int ciPar_pattern,
+    const int ciPar_pattern_arg,
     const real ciPar_dot_size,
     const real ciPar_gaussian_scale,
     const int coPar_diag_sample_count,
-    const int coPar_pattern,
+    const int coPar_pattern_arg,
     const real coPar_dot_size,
     const real coPar_gaussian_scale)
 {
+#ifdef SPEC_ciPar_pattern
+    const int ciPar_pattern = SPEC_ciPar_pattern;
+#else
+    const int ciPar_pattern = ciPar_pattern_arg;
+#endif
+#ifdef SPEC_coPar_pattern
+    const int coPar_pattern = SPEC_coPar_pattern;
+#else
+    const int coPar_pattern = coPar_pattern_arg;
+#endif
+
     const int sample_count = sampling.y - sampling.x;
     const int offset_fac = min(1, sampling.z - 1);
     const real2 px_scale = (real2)(complex_subplane.z / (real)image_size.x, complex_subplane.w / (real)image_size.y);

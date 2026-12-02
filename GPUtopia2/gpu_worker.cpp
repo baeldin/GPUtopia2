@@ -148,7 +148,7 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 		clLayerState& ls = layers[job.layer];
 		ls.fractalKernel.errors.reset();
 		ls.fractalKernel.buildLog.clear();
-		core.compileFractalKernel(ls, job.code, job.useDouble);
+		core.compileFractalKernel(ls, job.code, job.useDouble, job.specFlags);
 		result.build = { ls.fractalKernel.errors, ls.fractalKernel.buildLog };
 		break;
 	}
@@ -166,6 +166,7 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 		const int minSamples = std::max(job.samplesPerRun, 1);
 		if (job.sampleStart == 0)
 		{
+			core.ensureSpecializedKernel(ls, cf);
 			core.setDefaultFractalArguments(ls, cf);
 			core.setFractalParameterArgs(ls, cf);
 			// the cost per pixel may have changed completely: measure again

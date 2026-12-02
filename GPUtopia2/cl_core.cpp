@@ -53,8 +53,27 @@ void clCore::setQueue()
     this->secondQueue = makeQueue();
 }
 
+std::string buildSpecializationFlags(const clFractal& cf)
+{
+    std::string flags;
+    auto addEnums = [&](const char* prefix, const parameterMapEnum& m) {
+        for (const auto& [name, entry] : m)
+        {
+            flags += " -DSPEC_";
+            flags += prefix;
+            flags += name;
+            flags += "=";
+            flags += std::to_string(entry.first.value);
+        }
+    };
+    addEnums("fPar_", cf.params.fractalParameterMaps.enumParameters);
+    addEnums("ciPar_", cf.params.insideColoringParameterMaps.enumParameters);
+    addEnums("coPar_", cf.params.outsideColoringParameterMaps.enumParameters);
+    return flags;
+}
+
 cl_int clCore::compileNewKernel(clKernelContainer& kc, const std::string& fullCLcode,
-    const std::string kernelFunctionName, const bool useDouble)
+    const std::string kernelFunctionName, const bool useDouble, const std::string& extraFlags)
 {
     std::vector<std::string> programStrings{ fullCLcode };
     kc.program = cl::Program(this->context, programStrings, &kc.errors.programError);
@@ -62,10 +81,11 @@ cl_int clCore::compileNewKernel(clKernelContainer& kc, const std::string& fullCL
     // from silently promoting expressions to slow FP64 in float mode.
     // Avoid -cl-finite-math-only (and thus -cl-fast-relaxed-math) because
     // diverging orbits can produce Inf/NaN before bailout.
-    const char* buildOpts = useDouble
+    std::string buildOpts = useDouble
         ? "-cl-std=CL2.0 -cl-unsafe-math-optimizations"
         : "-cl-std=CL2.0 -cl-unsafe-math-optimizations -cl-single-precision-constant";
-    kc.errors.compileError = kc.program.build({ this->device }, buildOpts);
+    buildOpts += extraFlags;
+    kc.errors.compileError = kc.program.build({ this->device }, buildOpts.c_str());
     if (kc.errors.compileError != CL_SUCCESS) {
         kc.program.getBuildInfo(this->device, CL_PROGRAM_BUILD_LOG, &kc.buildLog);
         return kc.errors.compileError;
@@ -197,10 +217,42 @@ void clCore::setFractalParameterArgs(clLayerState& ls, const clFractal& cf)
     }
 }
 
-void clCore::compileFractalKernel(clLayerState& ls, const std::string& fullCLcode, const bool useDouble)
+void clCore::compileFractalKernel(clLayerState& ls, const std::string& fullCLcode,
+    const bool useDouble, const std::string& specFlags)
 {
     ls.useLaneRefill = (fullCLcode.find("#define USE_LANE_REFILL") != std::string::npos);
-    this->compileNewKernel(ls.fractalKernel, fullCLcode, "computeLoop", useDouble);
+    ls.fractalCode = fullCLcode;
+    ls.fractalUseDouble = useDouble;
+    ls.specializedKernels.clear();
+    ls.activeSpecFlags = specFlags;
+    if (this->compileNewKernel(ls.fractalKernel, fullCLcode, "computeLoop", useDouble, specFlags) == CL_SUCCESS)
+        ls.specializedKernels[specFlags] = ls.fractalKernel;
+}
+
+bool clCore::ensureSpecializedKernel(clLayerState& ls, const clFractal& cf)
+{
+    const std::string specFlags = buildSpecializationFlags(cf);
+    if (specFlags == ls.activeSpecFlags)
+        return true;
+    auto it = ls.specializedKernels.find(specFlags);
+    if (it != ls.specializedKernels.end())
+    {
+        ls.fractalKernel = it->second;
+        ls.activeSpecFlags = specFlags;
+        return true;
+    }
+    if (ls.fractalCode.empty())
+        return false;
+    constexpr size_t maxCachedSpecializations = 32;
+    if (ls.specializedKernels.size() >= maxCachedSpecializations)
+        ls.specializedKernels.clear();
+    clKernelContainer kc;
+    if (this->compileNewKernel(kc, ls.fractalCode, "computeLoop", ls.fractalUseDouble, specFlags) != CL_SUCCESS)
+        return false;
+    ls.specializedKernels[specFlags] = kc;
+    ls.fractalKernel = kc;
+    ls.activeSpecFlags = specFlags;
+    return true;
 }
 
 void clCore::enqueueFractalBand(clLayerState& ls, const int firstTileRow, const int tileRowCount,

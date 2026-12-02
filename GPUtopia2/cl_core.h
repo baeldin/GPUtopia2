@@ -6,6 +6,7 @@
 #include <vector>
 #include <string>
 #include <map>
+#include <unordered_map>
 #include <typeinfo>
 #include <chrono>
 #include <CL/cl2.hpp>
@@ -97,7 +98,15 @@ struct clLayerState {
     // Matches whether the currently compiled fractalKernel uses 1D persistent
     // workgroup lane-refill dispatch (#define USE_LANE_REFILL).
     bool useLaneRefill = false;
+    // Cached compile-time enum/mode specializations for the current fractalCode.
+    std::string fractalCode;
+    bool fractalUseDouble = false;
+    std::string activeSpecFlags;
+    std::unordered_map<std::string, clKernelContainer> specializedKernels;
 };
+
+// Build `-DSPEC_*=<value>` compiler flags for enum parameters and flame mode.
+std::string buildSpecializationFlags(const clFractal& cf);
 
 class clCore
 {
@@ -122,8 +131,10 @@ public:
     cl::CommandQueue makeQueue();
     // fractal kernel
     cl_int compileNewKernel(clKernelContainer& kc, const std::string& fullCLcode,
-        const std::string kernelFunctionName, bool useDouble = false);
-    void compileFractalKernel(clLayerState& ls, const std::string& fullCLcode, bool useDouble = false);
+        const std::string kernelFunctionName, bool useDouble = false, const std::string& extraFlags = "");
+    void compileFractalKernel(clLayerState& ls, const std::string& fullCLcode, bool useDouble = false,
+        const std::string& specFlags = "");
+    bool ensureSpecializedKernel(clLayerState& ls, const clFractal& cf);
     // image kernel
     void compileImgKernel(clLayerState& ls);
 
