@@ -70,8 +70,8 @@ struct GpuResult
 	bool cancelled = false;
 	KernelBuildStatus build;   // CompileImg / CompileFractal
 	uint32_t samplesDone = 0;  // Render / Tonemap
-	std::vector<float> timings;// Render: seconds per sample batch, all of its bands
-	std::vector<color> image;  // Render / Tonemap: tonemapped image in linear light, empty if cancelled
+	std::vector<float> timings;    // Render: seconds per sample batch, all of its bands
+	std::vector<HalfColor> image;  // Render / Tonemap: tonemapped linear RGBA16F image, empty if cancelled
 };
 
 // The only thread that talks to OpenCL. It owns the context, the queue and
@@ -88,12 +88,16 @@ public:
 	void submit(GpuJob job);
 	// Results finished since the last call, oldest first.
 	std::vector<GpuResult> takeResults();
+	// Return a previously delivered image buffer to avoid page-faulting fresh
+	// heap allocations on every preview update.
+	void recycleImage(std::vector<HalfColor>&& buf);
 
 private:
 	void run(std::stop_token stop);
 	void execute(const GpuJob& job, GpuResult& result);
 	void tonemap(clLayerState& ls, const clFractal& cf, const flameRenderSettings& frs,
-		uint32_t samples, std::vector<color>& image);
+		uint32_t samples, std::vector<HalfColor>& image);
+	std::vector<HalfColor> acquireImageBuffer(size_t pixels);
 
 	clCore core;
 	std::unordered_map<uint64_t, clLayerState> layers; // worker thread only
@@ -104,6 +108,9 @@ private:
 
 	std::mutex resultMutex;
 	std::vector<GpuResult> results;
+
+	std::mutex poolMutex;
+	std::vector<std::vector<HalfColor>> imagePool;
 
 	std::jthread thread; // last: started after, and joined before, everything above
 };

@@ -106,11 +106,25 @@ struct FractalLayer {
         tonemapPending = false;
     }
 
-    // The layer's latest image, decoded to linear light by the GPU worker.
-    // The compositor blends these: mixing the display-encoded values would
-    // make a 50% blend land at ~21% of the light it should.
+    // The layer's latest image in linear light. GPU renders deliver RGBA16F
+    // (layerImageHalf, 8 bytes/pixel) to halve PCIe/VRAM bandwidth; CPU/test
+    // callers may still populate layerImageLinear (RGBA32F).
+    std::vector<HalfColor> layerImageHalf;
     std::vector<color> layerImageLinear;
-    uint64_t imageVersion = 0; // bumped with every new layerImageLinear
+    uint64_t imageVersion = 0; // bumped with every new image
+
+    // Convert whichever image buffer is populated to float RGBA for inspection/tests.
+    std::vector<color> layerImageToFloat() const
+    {
+        if (!layerImageHalf.empty())
+        {
+            std::vector<color> out(layerImageHalf.size());
+            for (size_t i = 0; i < layerImageHalf.size(); ++i)
+                out[i] = halfToColor(layerImageHalf[i]);
+            return out;
+        }
+        return layerImageLinear;
+    }
     std::string name = "Layer 0";
     bool visible = true;
     float opacity = 1.0f;

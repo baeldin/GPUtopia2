@@ -110,7 +110,9 @@ int main(int, char**)
 
     // Create window with graphics context
     const std::string mainTitle = "Lincatëa";
+#ifndef NDEBUG
     glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GL_TRUE);
+#endif
     // WM_CLASS, which desktops use to find the window's .desktop entry and
     // with it the icon for panels and task switchers (StartupWMClass there).
     glfwWindowHintString(GLFW_X11_CLASS_NAME, "GPUtopia2");
@@ -123,9 +125,11 @@ int main(int, char**)
 
     glfwMakeContextCurrent(window);
     glewInit();
+#ifndef NDEBUG
     glEnable(GL_DEBUG_OUTPUT);
     glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
     glDebugMessageCallback(GLErrorCallback, 0);
+#endif
     glfwSwapInterval(1); // Enable vsync
 
     // Setup Dear ImGui context

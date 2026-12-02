@@ -138,7 +138,8 @@ namespace layers
 		auto nl = std::make_unique<FractalLayer>();
 		// The fractal definition and everything the user tuned by hand
 		nl->cf = src.cf;
-		nl->layerImageLinear = src.layerImageLinear; // shows the source image until it renders its own
+		nl->layerImageHalf = src.layerImageHalf; // shows the source image until it renders its own
+		nl->layerImageLinear = src.layerImageLinear;
 		nl->visible = src.visible;
 		nl->opacity = src.opacity;
 		nl->blend = src.blend;

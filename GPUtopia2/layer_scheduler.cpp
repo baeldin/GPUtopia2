@@ -143,7 +143,10 @@ namespace scheduler
 			case GpuJob::Kind::Tonemap:
 			{
 				if (r.cancelled || r.generation != L.generation->load(std::memory_order_relaxed))
+				{
+					app.gpu.recycleImage(std::move(r.image));
 					break; // rendered a state the layer has since left
+				}
 				if (r.kind == GpuJob::Kind::Render)
 				{
 					clFractalImage& img = L.cf.image;
@@ -157,7 +160,7 @@ namespace scheduler
 				}
 				logErr(LogLevel::Trace) << "[LAYERS] " << L.name << ": image ready, samples="
 					<< r.samplesDone << "\n";
-				compositor::storeLayerImage(L, std::move(r.image));
+				compositor::storeLayerImage(L, std::move(r.image), app.gpu);
 				app.compositeDirty = true;
 				break;
 			}

@@ -103,6 +103,36 @@ std::vector<GpuResult> GpuWorker::takeResults()
 	return out;
 }
 
+void GpuWorker::recycleImage(std::vector<HalfColor>&& buf)
+{
+	if (buf.capacity() == 0) return;
+	std::lock_guard lock(poolMutex);
+	if (imagePool.size() < 4)
+		imagePool.push_back(std::move(buf));
+}
+
+std::vector<HalfColor> GpuWorker::acquireImageBuffer(const size_t pixels)
+{
+	std::lock_guard lock(poolMutex);
+	// Prefer a buffer whose capacity already fits `pixels` so resize() never reallocates.
+	for (size_t i = 0; i < imagePool.size(); ++i)
+	{
+		if (imagePool[i].capacity() >= pixels)
+		{
+			std::vector<HalfColor> out = std::move(imagePool[i]);
+			imagePool.erase(imagePool.begin() + static_cast<ptrdiff_t>(i));
+			return out;
+		}
+	}
+	if (!imagePool.empty())
+	{
+		std::vector<HalfColor> out = std::move(imagePool.back());
+		imagePool.pop_back();
+		return out;
+	}
+	return {};
+}
+
 void GpuWorker::run(std::stop_token stop)
 {
 	while (true)
@@ -111,7 +141,12 @@ void GpuWorker::run(std::stop_token stop)
 		{
 			std::unique_lock lock(jobMutex);
 			if (!jobReady.wait(lock, stop, [this] { return !jobs.empty(); }))
+			{
+				for (auto& [id, ls] : layers)
+					core.releaseLayerBuffers(ls);
+				layers.clear();
 				return; // stop requested
+			}
 			job = std::move(jobs.front());
 			jobs.pop_front();
 		}
@@ -292,14 +327,22 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 		break;
 	}
 	case GpuJob::Kind::Release:
-		layers.erase(job.layer);
+	{
+		auto it = layers.find(job.layer);
+		if (it != layers.end())
+		{
+			core.releaseLayerBuffers(it->second);
+			layers.erase(it);
+		}
 		break;
+	}
 	}
 }
 
 void GpuWorker::tonemap(clLayerState& ls, const clFractal& cf, const flameRenderSettings& frs,
-	const uint32_t samples, std::vector<color>& image)
+	const uint32_t samples, std::vector<HalfColor>& image)
 {
+	image = acquireImageBuffer(static_cast<size_t>(ls.currentRenderSize));
 	core.setImgKernelArguments(ls, cf, frs, samples);
 	core.runImgKernel(ls, cf.vomit);
 	core.getImg(ls, image);

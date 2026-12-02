@@ -103,6 +103,20 @@ cl_int clCore::compileNewKernel(clKernelContainer& kc, const std::string& fullCL
     return CL_SUCCESS;
 }
 
+void clCore::releaseLayerBuffers(clLayerState& ls) const
+{
+    if (ls.pinnedReadbackPtr && ls.pinnedReadbackBuffer())
+    {
+        this->queue.enqueueUnmapMemObject(ls.pinnedReadbackBuffer, ls.pinnedReadbackPtr);
+        this->queue.finish();
+        ls.pinnedReadbackPtr = nullptr;
+    }
+    ls.pinnedReadbackBuffer = cl::Buffer();
+    ls.imgHalfBuffer = cl::Buffer();
+    ls.imgIntRGBABuffer = cl::Buffer();
+    ls.currentRenderSize = 0;
+}
+
 void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
 {
     const int pixelCount = cf.image.size.x * cf.image.size.y;
@@ -111,11 +125,21 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
     // the accumulation buffer is cleared on the device for every new render.
     if (pixelCount != ls.currentRenderSize)
     {
+        releaseLayerBuffers(ls);
         ls.currentRenderSize = pixelCount;
         ls.imgIntRGBABuffer = cl::Buffer(this->context, CL_MEM_READ_WRITE, 4 * sizeof(cl_int) * pixelCount, nullptr, &err);
         checkError(err, "Creating accumulation buffer", cf.verbosity);
-        ls.imgFloatBuffer = cl::Buffer(this->context, CL_MEM_WRITE_ONLY, sizeof(cl_float4) * pixelCount, nullptr, &err);
+        const size_t halfBytes = sizeof(HalfColor) * static_cast<size_t>(pixelCount);
+        ls.imgHalfBuffer = cl::Buffer(this->context, CL_MEM_WRITE_ONLY, halfBytes, nullptr, &err);
         checkError(err, "Creating image buffer", cf.verbosity);
+        ls.pinnedReadbackBuffer = cl::Buffer(this->context, CL_MEM_READ_WRITE | CL_MEM_ALLOC_HOST_PTR, halfBytes, nullptr, &err);
+        checkError(err, "Creating pinned readback buffer", cf.verbosity);
+        if (err == CL_SUCCESS)
+        {
+            ls.pinnedReadbackPtr = this->queue.enqueueMapBuffer(
+                ls.pinnedReadbackBuffer, CL_TRUE, CL_MAP_READ | CL_MAP_WRITE, 0, halfBytes, nullptr, nullptr, &err);
+            if (err != CL_SUCCESS) ls.pinnedReadbackPtr = nullptr;
+        }
     }
     err = this->queue.enqueueFillBuffer(ls.imgIntRGBABuffer, cl_int(0), 0, 4 * sizeof(cl_int) * pixelCount);
     checkError(err, "Clearing accumulation buffer", cf.verbosity);
@@ -175,7 +199,7 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
     ls.fractalKernel.argumentCount = 13;
     // the image kernel reads and writes the same buffers
     setReusedBufferArgument(ls.imgKernel.kernel, 0, ls.imgIntRGBABuffer, "intImgBuffer", cf.verbosity);
-    setReusedBufferArgument(ls.imgKernel.kernel, 2, ls.imgFloatBuffer, "imgFloatColorValues", cf.verbosity);
+    setReusedBufferArgument(ls.imgKernel.kernel, 2, ls.imgHalfBuffer, "imgHalfColorValues", cf.verbosity);
     err = setKernelArg(ls.imgKernel.kernel, 8, ls.currentRenderSize, "pixel count", cf.verbosity);
     // Record completion of the async fill/upload on queue 0 so secondQueue can
     // wait for it without blocking the host.
@@ -336,16 +360,29 @@ void clCore::runImgKernel(clLayerState& ls, const bool vomit) const
             std::cout << imgInt[ii] << " ";
         std::cout << std::endl;
         std::cout << " ============================================== " << std::endl;
-        std::vector<float> imgFloat(4 * ls.currentRenderSize, 0);
-        queue.enqueueReadBuffer(ls.imgFloatBuffer, CL_TRUE, 0, sizeof(cl_float4) * ls.currentRenderSize, imgFloat.data());
-        for (int ii = 0; ii < ls.currentRenderSize * 4; ii++)
-            std::cout << imgFloat[ii] << " ";
+        std::vector<HalfColor> imgHalf(ls.currentRenderSize);
+        queue.enqueueReadBuffer(ls.imgHalfBuffer, CL_TRUE, 0, sizeof(HalfColor) * ls.currentRenderSize, imgHalf.data());
+        for (int ii = 0; ii < ls.currentRenderSize; ii++)
+        {
+            const color c = halfToColor(imgHalf[ii]);
+            std::cout << c.r << " " << c.g << " " << c.b << " " << c.a << " ";
+        }
         std::cout << std::endl;
     }
 }
 
-void clCore::getImg(clLayerState& ls, std::vector<color>& img) const
+void clCore::getImg(clLayerState& ls, std::vector<HalfColor>& img) const
 {
-    img.resize(ls.currentRenderSize);
-    queue.enqueueReadBuffer(ls.imgFloatBuffer, CL_TRUE, 0, sizeof(cl_float4) * ls.currentRenderSize, img.data());
+    const size_t n = static_cast<size_t>(ls.currentRenderSize);
+    const size_t bytes = sizeof(HalfColor) * n;
+    img.resize(n);
+    if (ls.pinnedReadbackPtr)
+    {
+        queue.enqueueReadBuffer(ls.imgHalfBuffer, CL_TRUE, 0, bytes, ls.pinnedReadbackPtr);
+        std::memcpy(img.data(), ls.pinnedReadbackPtr, bytes);
+    }
+    else
+    {
+        queue.enqueueReadBuffer(ls.imgHalfBuffer, CL_TRUE, 0, bytes, img.data());
+    }
 }

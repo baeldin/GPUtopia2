@@ -30,7 +30,7 @@ float4 logscale(float4 acc, float brightness, float max_density)
 __kernel void imgProcessing(
     __global const int4* inColorsRGBA, // 0 accumulated int R
     const int inColorsMaxValues,       // 1 guessed max value for flames
-    __global float4* outColors,        // 2 output float4 colors
+    __global half* outColors,          // 2 output half4 (RGBA16F) linear colors
     const int3 sampling,               // 3 sampling info
     const int mode,                    // 4 mode (0 = escape time, 1 = flame)
     const float brightness,            // 5 flame brightness
@@ -48,10 +48,10 @@ __kernel void imgProcessing(
 
     if (mode == 0)
     {
-        // Escape time already accumulates linear light; output linear directly
-        // for the GPU compositor instead of encoding to sRGB and decoding back.
+        // Escape time already accumulates linear light; output linear RGBA16F
+        // directly for the GPU compositor to halve PCIe/VRAM bandwidth.
         const float invFactor = 1.f / (float)(256 * sampling.x);
-        outColors[i] = clamp(invFactor * convert_float4(inColorsRGBA[i]), 0.f, 1.f);
+        vstore_half4(clamp(invFactor * convert_float4(inColorsRGBA[i]), 0.f, 1.f), i, outColors);
     }
     else if (mode >= 1) // flame / flame gaussian - log density
     {
@@ -61,7 +61,7 @@ __kernel void imgProcessing(
         // scale below would divide 0 by 0 and make it NaN.
         if (tmpColor.w <= 0.f)
         {
-            outColors[i] = (float4)(0.f, 0.f, 0.f, 0.f);
+            vstore_half4((float4)(0.f, 0.f, 0.f, 0.f), i, outColors);
             return;
         }
         float ls = log10(1.f + brightness * tmpColor.w / (float)inColorsMaxValues) / (float)tmpColor.w;
@@ -75,6 +75,6 @@ __kernel void imgProcessing(
         // (log10(1 + 400000) = 5.6), and a coverage above 1 makes a layer
         // subtract the layers beneath it when composited.
         // Convert the display-referred flame tone curve to linear light on the GPU.
-        outColors[i] = sRGBtoLinear(tmpColor);
+        vstore_half4(sRGBtoLinear(tmpColor), i, outColors);
     }
 }
