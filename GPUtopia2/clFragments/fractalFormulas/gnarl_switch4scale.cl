@@ -15,7 +15,7 @@ __init:
 __loop:
 //=========| fractal formula loop
         if (@Type1 == 0)
-            z += @c1 * RK4_square(@f1 * z, @scale * @c1);
+            z += @scale * @c1 * RK4_square(@f1 * z, @scale * @c1);
         else if (@Type1 == 1)
             z += @scale * @c1 * RK4_tri(@f1 * z, @scale * @c1);
         else if (@Type1 == 2)

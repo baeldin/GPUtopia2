@@ -10,25 +10,23 @@
   "fractalParameterMaps": {
     "integerParameters": {},
     "boolParameters": {},
-    "realParameters": {
-      "exponentI": [
-        0.0,
-        1
-      ],
-      "exponentR": [
-        2.0,
+    "realParameters": {},
+    "complexParameters": {
+      "exponent": [
+        {
+          "x": 2.0,
+          "y": 0.0
+        },
         0
       ],
-      "seedI": [
-        0.4,
-        3
-      ],
-      "seedR": [
-        -0.6,
-        2
+      "seed": [
+        {
+          "x": -0.6,
+          "y": 0.4
+        },
+        1
       ]
     },
-    "complexParameters": {},
     "enumParameters": {}
   },
   "outsideColoringParameterMaps": {
@@ -37,7 +35,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        5
+        3
       ]
     },
     "complexParameters": {},
@@ -49,7 +47,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        4
+        2
       ]
     },
     "complexParameters": {},
@@ -127,10 +125,8 @@ __kernel void computeLoop(
     const int flameWarmup,             // 10: warmup before splatting flame samples
     const int mode,                    // 11: mode (0 = escape time, 1 = flame)
     const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
-    const real fPar_exponentR,
-    const real fPar_exponentI,
-    const real fPar_seedR,
-    const real fPar_seedI,
+    const complex fPar_exponent,
+    const complex fPar_seed,
     const real ciPar_colorDensity,
     const real coPar_colorDensity)
 {
@@ -183,8 +179,6 @@ __kernel void computeLoop(
     int y = 0;
     real2 z0 = (real2)((real)0, (real)0);
     complex z;
-    complex fVar_exponent;
-    complex fVar_seed;
 
     real ciVar_min_distance;
     real ciVar_d;
@@ -249,8 +243,6 @@ __kernel void computeLoop(
                 }
                 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
     z = z0;
-    fVar_exponent = (complex)(fPar_exponentR, fPar_exponentI);
-    fVar_seed = (complex)(fPar_seedR, fPar_seedI);
 
                 if (flamePointSelection > 0)
                 {
@@ -279,7 +271,7 @@ __kernel void computeLoop(
             //z = (float2)(
             //    z.x * z.x - z.y * z.y + z0.x,
             //    2.f * z.x * z.y + z0.y);
-            z = cpow(z, fVar_exponent) + fVar_seed;
+            z = cpow(z, fPar_exponent) + fPar_seed;
 
             if (splatting)
             {
@@ -316,8 +308,6 @@ __kernel void computeLoop(
                 if (keep)
                 {
     z = z0;
-    fVar_exponent = (complex)(fPar_exponentR, fPar_exponentI);
-    fVar_seed = (complex)(fPar_seedR, fPar_seedI);
 
     ciVar_min_distance = 1e20;
 
@@ -418,8 +408,6 @@ __kernel void computeLoop(
                 int iter = 0;
                 //=====| fractal formula init
         complex z = z0;
-        complex fVar_exponent = (complex)(fPar_exponentR, fPar_exponentI);
-        complex fVar_seed = (complex)(fPar_seedR, fPar_seedI);
     
                 bool bailedOut = false;
                 while (!bailedOut && iter < maxIterations)
@@ -428,7 +416,7 @@ __kernel void computeLoop(
             //z = (float2)(
             //    z.x * z.x - z.y * z.y + z0.x,
             //    2.f * z.x * z.y + z0.y);
-            z = cpow(z, fVar_exponent) + fVar_seed;
+            z = cpow(z, fPar_exponent) + fPar_seed;
 
                     //=| factal bailout function
     // must always define bailedOut!!!
@@ -444,8 +432,6 @@ __kernel void computeLoop(
                 int iter = 0;
                 //=====| fractal formula init
         complex z = z0;
-        complex fVar_exponent = (complex)(fPar_exponentR, fPar_exponentI);
-        complex fVar_seed = (complex)(fPar_seedR, fPar_seedI);
     
                 //=====| coloring init
         real ciVar_min_distance = 1e20;
@@ -461,7 +447,7 @@ __kernel void computeLoop(
             //z = (float2)(
             //    z.x * z.x - z.y * z.y + z0.x,
             //    2.f * z.x * z.y + z0.y);
-            z = cpow(z, fVar_exponent) + fVar_seed;
+            z = cpow(z, fPar_exponent) + fPar_seed;
 
 #ifdef FLAME
                     if (flamePointSelection != 1)

@@ -198,8 +198,7 @@ __kernel void computeLoop(
     real ciVar_min_distance;
     real ciVar_d;
 
-    float coVar_sum;
-    complex coVar_zold;
+    real coVar_sum;
 
 
     while (true)
@@ -270,7 +269,6 @@ __kernel void computeLoop(
     ciVar_min_distance = 1e20;
 
     coVar_sum = 0.f;
-    coVar_zold = (complex)(0., 0.);
 
                     splatting = true;
                 }
@@ -334,7 +332,6 @@ __kernel void computeLoop(
     ciVar_min_distance = 1e20;
 
     coVar_sum = 0.f;
-    coVar_zold = (complex)(0., 0.);
 
                     iter = 0;
                     bailedOut = false;
@@ -354,11 +351,7 @@ __kernel void computeLoop(
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.]
 //
-		int4 outColor = getColor(gradient, coPar_colorDensity * coVar_sum, nColors);
-		atomic_fetch_add(&colorsR[i], outColor.x); // , memory_order_relaxed, memory_scope_device);
-		atomic_fetch_add(&colorsG[i], outColor.y); //, memory_order_relaxed);
-		atomic_fetch_add(&colorsB[i], outColor.z); // , memory_order_relaxed);
-		atomic_fetch_add(&colorsA[i], outColor.w); // , memory_order_relaxed);
+		outColor += getColor(gradient, coPar_colorDensity * coVar_sum, nColors);
 
                 }
                 else
@@ -467,8 +460,7 @@ __kernel void computeLoop(
 	real ciVar_d;
 
                 //=====| coloring init 
-	    float coVar_sum = 0.f;
-	    complex coVar_zold = (complex)(0., 0.);
+	    real coVar_sum = 0.f;
 
 
                 bool bailedOut = false;
@@ -527,11 +519,7 @@ __kernel void computeLoop(
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.]
 //
-		int4 outColor = getColor(gradient, coPar_colorDensity * coVar_sum, nColors);
-		atomic_fetch_add(&colorsR[i], outColor.x); // , memory_order_relaxed, memory_scope_device);
-		atomic_fetch_add(&colorsG[i], outColor.y); //, memory_order_relaxed);
-		atomic_fetch_add(&colorsB[i], outColor.z); // , memory_order_relaxed);
-		atomic_fetch_add(&colorsA[i], outColor.w); // , memory_order_relaxed);
+		outColor += getColor(gradient, coPar_colorDensity * coVar_sum, nColors);
 
 		        }
                 else

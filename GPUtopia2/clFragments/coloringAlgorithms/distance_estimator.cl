@@ -3,13 +3,13 @@ float parameter colorDensity = 1.f;
 real parameter power = 2.;
 enum parameter repeat = 1 {No, Yes};
 __init:
-		complex dz = (0, 0);
+		complex dz = (complex)(0., 0.);
 __loop:
-			dz = cmul(cpow(z, @power-1.), dz);
-			dz = cmul(@power, dz) + (complex)(1., 0.);
+			dz = cmul(cpow(z, @power - (real)1.), dz);
+			dz = @power * dz + (complex)(1., 0.);
 __final:
 		real c = @power * log(length(z)) * length(z);
-		c = c / pow(length(dz), (real)1. / @power);
+		c = pow(c / length(dz), (real)1. / @power);
 		if (@repeat == 0)
 		    c = c > (real)1. ? (real)1. : c;
 		outColor += getColor(gradient, @colorDensity * c, nColors);

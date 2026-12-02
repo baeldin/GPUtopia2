@@ -555,7 +555,7 @@ __kernel void computeLoop(
         if (fPar_numericalMethod == 0)
         {
             if (fPar_Type1 == 0)
-                z += fPar_c1 * fFunc_MP_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fPar_scale * fPar_c1 * fFunc_MP_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
             else if (fPar_Type1 == 1)
                 z += fPar_scale * fPar_c1 * fFunc_MP_tri(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
             else if (fPar_Type1 == 2)
@@ -765,7 +765,7 @@ __kernel void computeLoop(
         if (fPar_numericalMethod == 0)
         {
             if (fPar_Type1 == 0)
-                z += fPar_c1 * fFunc_MP_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fPar_scale * fPar_c1 * fFunc_MP_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
             else if (fPar_Type1 == 1)
                 z += fPar_scale * fPar_c1 * fFunc_MP_tri(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
             else if (fPar_Type1 == 2)
@@ -854,7 +854,7 @@ __kernel void computeLoop(
         if (fPar_numericalMethod == 0)
         {
             if (fPar_Type1 == 0)
-                z += fPar_c1 * fFunc_MP_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fPar_scale * fPar_c1 * fFunc_MP_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
             else if (fPar_Type1 == 1)
                 z += fPar_scale * fPar_c1 * fFunc_MP_tri(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
             else if (fPar_Type1 == 2)

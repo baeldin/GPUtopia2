@@ -5,19 +5,18 @@ __parameters:
     float parameter f2 = 15.f;
     float parameter c3 = 0.005f;
     float parameter f3 = 45.f;
-    float parameter offsetReal = 0.f;
-    float parameter offsetImag = 0.001f;
+    complex parameter offset = (0., 0.001);
 __init:
 //=====| fractal formula init
-        float2 z = z0;
-        float x_old = 0.f;
+        real2 z = z0;
+        real x_old = 0.f;
 __loop:
 //=========| fractal formula loop
-            z += (float2)(
-                @c1 * cos(@f1 * z.y) + @c2 * cos (@f2 * z.y) + @c3 * cos(@f3 * z.y) + @offsetReal,
-                @c1 * cos(@f1 * z.x) + @c2 * cos (@f2 * z.x) + @c3 * cos(@f3 * z.x) + @offsetImag);
+            z += (real2)(
+                @c1 * cos(@f1 * z.y) + @c2 * cos (@f2 * z.y) + @c3 * cos(@f3 * z.y),
+                @c1 * cos(@f1 * z.x) + @c2 * cos (@f2 * z.x) + @c3 * cos(@f3 * z.x)) + @offset;
             x_old = z.x * z.x - z.y * z.y + z0.x;
-            z = (float2)(
+            z = (real2)(
                 x_old,
                 2.f * z.x * z.y + z0.y);
 __bailout:

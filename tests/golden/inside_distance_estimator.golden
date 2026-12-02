@@ -293,7 +293,7 @@ __kernel void computeLoop(
                 }
                 else
                 {
-    ciVar_dz = (0, 0);
+    ciVar_dz = (complex)(0., 0.);
 
 
                     splatting = true;
@@ -322,8 +322,8 @@ __kernel void computeLoop(
             {
                 if (flamePointSelection != 1)
                 {
-                    			ciVar_dz = cmul(cpow(z, ciPar_power-1.), ciVar_dz);
-			ciVar_dz = cmul(ciPar_power, ciVar_dz) + (complex)(1., 0.);
+                    			ciVar_dz = cmul(cpow(z, ciPar_power - (real)1.), ciVar_dz);
+			ciVar_dz = ciPar_power * ciVar_dz + (complex)(1., 0.);
 
                 }
                 if (flamePointSelection != 2)
@@ -348,7 +348,7 @@ __kernel void computeLoop(
                 {
     z = z0;
 
-    ciVar_dz = (0, 0);
+    ciVar_dz = (complex)(0., 0.);
 
 
                     iter = 0;
@@ -376,7 +376,7 @@ __kernel void computeLoop(
                 else
                 {
                     		real ciVar_c = ciPar_power * log(length(z)) * length(z);
-		ciVar_c = ciVar_c / pow(length(ciVar_dz), (real)1. / ciPar_power);
+		ciVar_c = pow(ciVar_c / length(ciVar_dz), (real)1. / ciPar_power);
 		if (ciPar_repeat == 0)
 		    ciVar_c = ciVar_c > (real)1. ? (real)1. : ciVar_c;
 		outColor += getColor(gradient, ciPar_colorDensity * ciVar_c, nColors);
@@ -471,7 +471,7 @@ __kernel void computeLoop(
                 //=====| fractal formula init
         complex z = z0;
     
-                		complex ciVar_dz = (0, 0);
+                		complex ciVar_dz = (complex)(0., 0.);
 
                 //=====| coloring init 
 
@@ -490,8 +490,8 @@ __kernel void computeLoop(
 #ifdef FLAME
                     if (flamePointSelection != 1)
                     {
-                        			ciVar_dz = cmul(cpow(z, ciPar_power-1.), ciVar_dz);
-			ciVar_dz = cmul(ciPar_power, ciVar_dz) + (complex)(1., 0.);
+                        			ciVar_dz = cmul(cpow(z, ciPar_power - (real)1.), ciVar_dz);
+			ciVar_dz = ciPar_power * ciVar_dz + (complex)(1., 0.);
 
                     }
                     if (flamePointSelection != 2)
@@ -500,8 +500,8 @@ __kernel void computeLoop(
 
                     }
 #else
-                    			ciVar_dz = cmul(cpow(z, ciPar_power-1.), ciVar_dz);
-			ciVar_dz = cmul(ciPar_power, ciVar_dz) + (complex)(1., 0.);
+                    			ciVar_dz = cmul(cpow(z, ciPar_power - (real)1.), ciVar_dz);
+			ciVar_dz = ciPar_power * ciVar_dz + (complex)(1., 0.);
 
                     //=========| coloring loop
 
@@ -525,7 +525,7 @@ __kernel void computeLoop(
                 else
                 {
                     		real ciVar_c = ciPar_power * log(length(z)) * length(z);
-		ciVar_c = ciVar_c / pow(length(ciVar_dz), (real)1. / ciPar_power);
+		ciVar_c = pow(ciVar_c / length(ciVar_dz), (real)1. / ciPar_power);
 		if (ciPar_repeat == 0)
 		    ciVar_c = ciVar_c > (real)1. ? (real)1. : ciVar_c;
 		outColor += getColor(gradient, ciPar_colorDensity * ciVar_c, nColors);

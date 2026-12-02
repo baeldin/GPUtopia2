@@ -6,7 +6,7 @@ __loop:
 //=========| fractal formula loop
 __bailout:
 //=| factal bailout function
-    // must always define bool bailedout!!!
-bool bailedout = true;
+    // must always define bailedOut!!!
+bailedOut = true;
 __functions:
 //=| functions which are usable in the init, loop, and bailout parts

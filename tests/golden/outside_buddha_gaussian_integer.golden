@@ -199,6 +199,8 @@ __kernel void computeLoop(
     real ciVar_min_distance;
     real ciVar_d;
 
+    real coVar_min_distance;
+    real coVar_d;
 
 
     while (true)
@@ -268,6 +270,8 @@ __kernel void computeLoop(
                 {
     ciVar_min_distance = 1e20;
 
+    coVar_min_distance = 1e20;
+    coVar_d = 1e10;
 
                     splatting = true;
                 }
@@ -308,29 +312,21 @@ __kernel void computeLoop(
                 if (flamePointSelection != 2)
                 {
                     //=========| coloring loop
-			// empty for smooth mandelbrot
-			coVar_d = length(z - coVar_z_old);
+			coVar_d = length(z - round(z));
 			if (coVar_d < coVar_min_distance)
 			{
 				coVar_min_distance = coVar_d;
 			}
-			int2 coVar_xy = revert_complex_coordinates(z, image_size, complex_subplane);
-			if (coVar_xy.x < image_size.x && coVar_xy.x >= 0 && coVar_xy.y < image_size.y && coVar_xy.y >= 0)
+			if (iter >= flameWarmup)
 			{
-				
-				int4 coVar_color = getColor(gradient, coPar_colorDensity * coVar_min_distance, nColors);
-				int coVar_pixelIndex = coVar_xy.y * image_size.x + coVar_xy.x;
-				int4 coVar_col = getColor(gradient, coPar_colorDensity * coVar_min_distance, nColors);
-				// colors[pixelIndex] += (int4)(col.x, col.y, col.z, 256); // color;
-				// atomic_fetch_add_explicit(&hitCounts[hitY * width + hitX], 1, memory_order_relaxed);
-				atomic_fetch_add(&colorsR[coVar_pixelIndex], coVar_col.x); // , memory_order_relaxed, memory_scope_device);
-				atomic_fetch_add(&colorsG[coVar_pixelIndex], coVar_col.y); //, memory_order_relaxed);
-				atomic_fetch_add(&colorsB[coVar_pixelIndex], coVar_col.z); // , memory_order_relaxed);
-				atomic_fetch_add(&colorsA[coVar_pixelIndex], coVar_col.w); // , memory_order_relaxed);
+				int2 coVar_xy = revert_complex_coordinates_fast(z, complex_subplane.xy, rot_conj, inv_cz_scale, half_img_m1);
+				if (coVar_xy.x < image_size.x && coVar_xy.x >= 0 && coVar_xy.y < image_size.y && coVar_xy.y >= 0)
+				{
+					int coVar_pixelIndex = (image_size.y - 1 - coVar_xy.y) * image_size.x + coVar_xy.x;
+					int4 coVar_col = getColor(gradient, coPar_colorDensity * coVar_min_distance, nColors);
+					setColor(colorsRGBA, coVar_col, coVar_pixelIndex);
+				}
 			}
-			coVar_z_old = z;
-			//int xx = 500 * z.x;
-			//int yy = 500 * z.y;
 
                 }
             }
@@ -352,6 +348,8 @@ __kernel void computeLoop(
 
     ciVar_min_distance = 1e20;
 
+    coVar_min_distance = 1e20;
+    coVar_d = 1e10;
 
                     iter = 0;
                     bailedOut = false;
@@ -483,9 +481,8 @@ __kernel void computeLoop(
 	real ciVar_d;
 
                 //=====| coloring init
-        float coVar_min_distance = 1.;
-        float coVar_d = 1e10;
-        complex coVar_z_old = {0., 0.};
+        real coVar_min_distance = 1e20;
+        real coVar_d = 1e10;
 
 
                 bool bailedOut = false;
@@ -515,29 +512,21 @@ __kernel void computeLoop(
                     if (flamePointSelection != 2)
                     {
                         //=========| coloring loop
-			// empty for smooth mandelbrot
-			coVar_d = length(z - coVar_z_old);
+			coVar_d = length(z - round(z));
 			if (coVar_d < coVar_min_distance)
 			{
 				coVar_min_distance = coVar_d;
 			}
-			int2 coVar_xy = revert_complex_coordinates(z, image_size, complex_subplane);
-			if (coVar_xy.x < image_size.x && coVar_xy.x >= 0 && coVar_xy.y < image_size.y && coVar_xy.y >= 0)
+			if (iter >= flameWarmup)
 			{
-				
-				int4 coVar_color = getColor(gradient, coPar_colorDensity * coVar_min_distance, nColors);
-				int coVar_pixelIndex = coVar_xy.y * image_size.x + coVar_xy.x;
-				int4 coVar_col = getColor(gradient, coPar_colorDensity * coVar_min_distance, nColors);
-				// colors[pixelIndex] += (int4)(col.x, col.y, col.z, 256); // color;
-				// atomic_fetch_add_explicit(&hitCounts[hitY * width + hitX], 1, memory_order_relaxed);
-				atomic_fetch_add(&colorsR[coVar_pixelIndex], coVar_col.x); // , memory_order_relaxed, memory_scope_device);
-				atomic_fetch_add(&colorsG[coVar_pixelIndex], coVar_col.y); //, memory_order_relaxed);
-				atomic_fetch_add(&colorsB[coVar_pixelIndex], coVar_col.z); // , memory_order_relaxed);
-				atomic_fetch_add(&colorsA[coVar_pixelIndex], coVar_col.w); // , memory_order_relaxed);
+				int2 coVar_xy = revert_complex_coordinates_fast(z, complex_subplane.xy, rot_conj, inv_cz_scale, half_img_m1);
+				if (coVar_xy.x < image_size.x && coVar_xy.x >= 0 && coVar_xy.y < image_size.y && coVar_xy.y >= 0)
+				{
+					int coVar_pixelIndex = (image_size.y - 1 - coVar_xy.y) * image_size.x + coVar_xy.x;
+					int4 coVar_col = getColor(gradient, coPar_colorDensity * coVar_min_distance, nColors);
+					setColor(colorsRGBA, coVar_col, coVar_pixelIndex);
+				}
 			}
-			coVar_z_old = z;
-			//int xx = 500 * z.x;
-			//int yy = 500 * z.y;
 
                     }
 #else
@@ -551,29 +540,21 @@ __kernel void computeLoop(
 			
 
                     //=========| coloring loop
-			// empty for smooth mandelbrot
-			coVar_d = length(z - coVar_z_old);
+			coVar_d = length(z - round(z));
 			if (coVar_d < coVar_min_distance)
 			{
 				coVar_min_distance = coVar_d;
 			}
-			int2 coVar_xy = revert_complex_coordinates(z, image_size, complex_subplane);
-			if (coVar_xy.x < image_size.x && coVar_xy.x >= 0 && coVar_xy.y < image_size.y && coVar_xy.y >= 0)
+			if (iter >= flameWarmup)
 			{
-				
-				int4 coVar_color = getColor(gradient, coPar_colorDensity * coVar_min_distance, nColors);
-				int coVar_pixelIndex = coVar_xy.y * image_size.x + coVar_xy.x;
-				int4 coVar_col = getColor(gradient, coPar_colorDensity * coVar_min_distance, nColors);
-				// colors[pixelIndex] += (int4)(col.x, col.y, col.z, 256); // color;
-				// atomic_fetch_add_explicit(&hitCounts[hitY * width + hitX], 1, memory_order_relaxed);
-				atomic_fetch_add(&colorsR[coVar_pixelIndex], coVar_col.x); // , memory_order_relaxed, memory_scope_device);
-				atomic_fetch_add(&colorsG[coVar_pixelIndex], coVar_col.y); //, memory_order_relaxed);
-				atomic_fetch_add(&colorsB[coVar_pixelIndex], coVar_col.z); // , memory_order_relaxed);
-				atomic_fetch_add(&colorsA[coVar_pixelIndex], coVar_col.w); // , memory_order_relaxed);
+				int2 coVar_xy = revert_complex_coordinates_fast(z, complex_subplane.xy, rot_conj, inv_cz_scale, half_img_m1);
+				if (coVar_xy.x < image_size.x && coVar_xy.x >= 0 && coVar_xy.y < image_size.y && coVar_xy.y >= 0)
+				{
+					int coVar_pixelIndex = (image_size.y - 1 - coVar_xy.y) * image_size.x + coVar_xy.x;
+					int4 coVar_col = getColor(gradient, coPar_colorDensity * coVar_min_distance, nColors);
+					setColor(colorsRGBA, coVar_col, coVar_pixelIndex);
+				}
 			}
-			coVar_z_old = z;
-			//int xx = 500 * z.x;
-			//int yy = 500 * z.y;
 
 #endif
                     //=| factal bailout function

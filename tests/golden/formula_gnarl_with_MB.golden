@@ -34,17 +34,17 @@
       "f3": [
         45.0,
         5
-      ],
-      "offsetImag": [
-        0.001,
-        7
-      ],
-      "offsetReal": [
-        0.0,
+      ]
+    },
+    "complexParameters": {
+      "offset": [
+        {
+          "x": 0.0,
+          "y": 0.001
+        },
         6
       ]
     },
-    "complexParameters": {},
     "enumParameters": {}
   },
   "outsideColoringParameterMaps": {
@@ -53,7 +53,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        9
+        8
       ]
     },
     "complexParameters": {},
@@ -65,7 +65,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        8
+        7
       ]
     },
     "complexParameters": {},
@@ -149,8 +149,7 @@ __kernel void computeLoop(
     const real fPar_f2,
     const real fPar_c3,
     const real fPar_f3,
-    const real fPar_offsetReal,
-    const real fPar_offsetImag,
+    const complex fPar_offset,
     const real ciPar_colorDensity,
     const real coPar_colorDensity)
 {
@@ -202,8 +201,8 @@ __kernel void computeLoop(
     int x = 0;
     int y = 0;
     real2 z0 = (real2)((real)0, (real)0);
-    float2 z;
-    float fVar_x_old;
+    real2 z;
+    real fVar_x_old;
 
     real ciVar_min_distance;
     real ciVar_d;
@@ -294,11 +293,11 @@ __kernel void computeLoop(
         if (iter < maxIterations)
         {
             //=========| fractal formula loop
-            z += (float2)(
-                fPar_c1 * cos(fPar_f1 * z.y) + fPar_c2 * cos (fPar_f2 * z.y) + fPar_c3 * cos(fPar_f3 * z.y) + fPar_offsetReal,
-                fPar_c1 * cos(fPar_f1 * z.x) + fPar_c2 * cos (fPar_f2 * z.x) + fPar_c3 * cos(fPar_f3 * z.x) + fPar_offsetImag);
+            z += (real2)(
+                fPar_c1 * cos(fPar_f1 * z.y) + fPar_c2 * cos (fPar_f2 * z.y) + fPar_c3 * cos(fPar_f3 * z.y),
+                fPar_c1 * cos(fPar_f1 * z.x) + fPar_c2 * cos (fPar_f2 * z.x) + fPar_c3 * cos(fPar_f3 * z.x)) + fPar_offset;
             fVar_x_old = z.x * z.x - z.y * z.y + z0.x;
-            z = (float2)(
+            z = (real2)(
                 fVar_x_old,
                 2.f * z.x * z.y + z0.y);
 
@@ -437,18 +436,18 @@ __kernel void computeLoop(
             {
                 int iter = 0;
                 //=====| fractal formula init
-        float2 z = z0;
-        float fVar_x_old = 0.f;
+        real2 z = z0;
+        real fVar_x_old = 0.f;
 
                 bool bailedOut = false;
                 while (!bailedOut && iter < maxIterations)
                 {
                     //=========| fractal formula loop
-            z += (float2)(
-                fPar_c1 * cos(fPar_f1 * z.y) + fPar_c2 * cos (fPar_f2 * z.y) + fPar_c3 * cos(fPar_f3 * z.y) + fPar_offsetReal,
-                fPar_c1 * cos(fPar_f1 * z.x) + fPar_c2 * cos (fPar_f2 * z.x) + fPar_c3 * cos(fPar_f3 * z.x) + fPar_offsetImag);
+            z += (real2)(
+                fPar_c1 * cos(fPar_f1 * z.y) + fPar_c2 * cos (fPar_f2 * z.y) + fPar_c3 * cos(fPar_f3 * z.y),
+                fPar_c1 * cos(fPar_f1 * z.x) + fPar_c2 * cos (fPar_f2 * z.x) + fPar_c3 * cos(fPar_f3 * z.x)) + fPar_offset;
             fVar_x_old = z.x * z.x - z.y * z.y + z0.x;
-            z = (float2)(
+            z = (real2)(
                 fVar_x_old,
                 2.f * z.x * z.y + z0.y);
 
@@ -465,8 +464,8 @@ __kernel void computeLoop(
             {
                 int iter = 0;
                 //=====| fractal formula init
-        float2 z = z0;
-        float fVar_x_old = 0.f;
+        real2 z = z0;
+        real fVar_x_old = 0.f;
 
                 //=====| coloring init
         real ciVar_min_distance = 1e20;
@@ -479,11 +478,11 @@ __kernel void computeLoop(
                 while (!bailedOut && iter < maxIterations)
                 {
                     //=========| fractal formula loop
-            z += (float2)(
-                fPar_c1 * cos(fPar_f1 * z.y) + fPar_c2 * cos (fPar_f2 * z.y) + fPar_c3 * cos(fPar_f3 * z.y) + fPar_offsetReal,
-                fPar_c1 * cos(fPar_f1 * z.x) + fPar_c2 * cos (fPar_f2 * z.x) + fPar_c3 * cos(fPar_f3 * z.x) + fPar_offsetImag);
+            z += (real2)(
+                fPar_c1 * cos(fPar_f1 * z.y) + fPar_c2 * cos (fPar_f2 * z.y) + fPar_c3 * cos(fPar_f3 * z.y),
+                fPar_c1 * cos(fPar_f1 * z.x) + fPar_c2 * cos (fPar_f2 * z.x) + fPar_c3 * cos(fPar_f3 * z.x)) + fPar_offset;
             fVar_x_old = z.x * z.x - z.y * z.y + z0.x;
-            z = (float2)(
+            z = (real2)(
                 fVar_x_old,
                 2.f * z.x * z.y + z0.y);
 

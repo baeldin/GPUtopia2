@@ -267,7 +267,7 @@ __kernel void computeLoop(
                 {
     ciVar_sum1 = 0.f;
     ciVar_sum2 = 0.f;
-    ciVar_z_old = (complex)(0., 0.);
+    ciVar_z_old = z;
 
 
                     splatting = true;
@@ -297,7 +297,7 @@ __kernel void computeLoop(
                 if (flamePointSelection != 1)
                 {
                     //=========| coloring loop
-            ciVar_sum1 += exp(1.f/length(z-ciVar_z_old));
+            ciVar_sum1 += exp(-1.f / length(z - ciVar_z_old));
             ciVar_sum2 += exp(-length(z));
             ciVar_z_old = z;
 
@@ -326,7 +326,7 @@ __kernel void computeLoop(
 
     ciVar_sum1 = 0.f;
     ciVar_sum2 = 0.f;
-    ciVar_z_old = (complex)(0., 0.);
+    ciVar_z_old = z;
 
 
                     iter = 0;
@@ -357,16 +357,14 @@ __kernel void computeLoop(
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.]
 //
-		int4 outColor = {1, 0, 0, 1};
-		if (bailed_out(z, bailout)) 
+		if (bailedOut)
 		{
-			outColor = getColor(gradient, ciPar_colorDensity * 0.01 * ciVar_sum2, nColors);
-		} 
-		else 
-		{
-			outColor = getColor(gradient, ciPar_colorDensity * 0.01 * ciVar_sum1, nColors);
+			outColor += getColor(gradient, ciPar_colorDensity * 0.01f * ciVar_sum2, nColors);
 		}
-		setColor(colorsRGBA, outColor, pixelIdx);
+		else
+		{
+			outColor += getColor(gradient, ciPar_colorDensity * 0.01f * ciVar_sum1, nColors);
+		}
 
                 }
                 if (any(outColor != 0))
@@ -461,7 +459,7 @@ __kernel void computeLoop(
                 //=====| coloring init 
 	    real ciVar_sum1 = 0.f;
 	    real ciVar_sum2 = 0.f;
-	    complex ciVar_z_old = (complex)(0., 0.);
+	    complex ciVar_z_old = z;
 
                 //=====| coloring init 
 
@@ -481,7 +479,7 @@ __kernel void computeLoop(
                     if (flamePointSelection != 1)
                     {
                         //=========| coloring loop
-            ciVar_sum1 += exp(1.f/length(z-ciVar_z_old));
+            ciVar_sum1 += exp(-1.f / length(z - ciVar_z_old));
             ciVar_sum2 += exp(-length(z));
             ciVar_z_old = z;
 
@@ -493,7 +491,7 @@ __kernel void computeLoop(
                     }
 #else
                     //=========| coloring loop
-            ciVar_sum1 += exp(1.f/length(z-ciVar_z_old));
+            ciVar_sum1 += exp(-1.f / length(z - ciVar_z_old));
             ciVar_sum2 += exp(-length(z));
             ciVar_z_old = z;
 
@@ -522,16 +520,14 @@ __kernel void computeLoop(
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.]
 //
-		int4 outColor = {1, 0, 0, 1};
-		if (bailed_out(z, bailout)) 
+		if (bailedOut)
 		{
-			outColor = getColor(gradient, ciPar_colorDensity * 0.01 * ciVar_sum2, nColors);
-		} 
-		else 
-		{
-			outColor = getColor(gradient, ciPar_colorDensity * 0.01 * ciVar_sum1, nColors);
+			outColor += getColor(gradient, ciPar_colorDensity * 0.01f * ciVar_sum2, nColors);
 		}
-		setColor(colorsRGBA, outColor, pixelIdx);
+		else
+		{
+			outColor += getColor(gradient, ciPar_colorDensity * 0.01f * ciVar_sum1, nColors);
+		}
 
 		        }
             }

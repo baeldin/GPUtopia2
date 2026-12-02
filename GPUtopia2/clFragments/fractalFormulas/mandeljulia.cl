@@ -1,17 +1,16 @@
 __parameters:
-float parameter juliaX = -0.6f;
-float parameter juliaY = 0.4f;
+complex parameter julia = (-0.6, 0.4);
 __init:
 //=====| fractal formula init
-        float2 z = (float2)(0.f, 0.f);
+        complex z = (complex)(0.f, 0.f);
 __loop:
 //=========| fractal formula loop
-            z = (float2)(
+            z = (complex)(
                 z.x * z.x - z.y * z.y + z0.x,
                 2.f * z.x * z.y + z0.y);
-            z = (float2)(
-                z.x * z.x - z.y * z.y + @juliaX,
-                2.f * z.x * z.y + @juliaY);
+            z = (complex)(
+                z.x * z.x - z.y * z.y + @julia.x,
+                2.f * z.x * z.y + @julia.y);
 __bailout:
 //=| factal bailout function
     // must always define bailedOut!!!

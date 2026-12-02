@@ -4,8 +4,7 @@ __parameters:
     float parameter c2 = 0.01f;
     float parameter f2 = 10.f;
     float parameter pentarlOffset = 0.2f;
-    float parameter offsetReal = 0.f;
-    float parameter offsetImag = 0.001f;
+    complex parameter offset = (0., 0.001);
 __init:
 //=====| fractal formula init
         complex z = z0;
@@ -24,11 +23,9 @@ __loop:
 //=========| fractal formula loop
             z += (real2)(
                 @c1 * stream_func_pentarls2_X(@f1 * z.x, @f1 * z.y, a1, a2, a3, a4, b1, b2, b3, b4, os) + 
-                @c2 * stream_func_pentarls2_X(@f2 * z.x, @f2 * z.y, a1, a2, a3, a4, b1, b2, b3, b4, os) +
-                @offsetReal,
+                @c2 * stream_func_pentarls2_X(@f2 * z.x, @f2 * z.y, a1, a2, a3, a4, b1, b2, b3, b4, os),
                 @c1 * stream_func_pentarls2_Y(@f1 * z.x, @f1 * z.y, a1, a2, a3, a4, b1, b2, b3, b4, os) +
-                @c2 * stream_func_pentarls2_Y(@f2 * z.x, @f2 * z.y, a1, a2, a3, a4, b1, b2, b3, b4, os) +
-                @offsetImag);
+                @c2 * stream_func_pentarls2_Y(@f2 * z.x, @f2 * z.y, a1, a2, a3, a4, b1, b2, b3, b4, os)) + @offset;
 __bailout:
 //=| factal bailout function
     // must always define bailedOut!!!

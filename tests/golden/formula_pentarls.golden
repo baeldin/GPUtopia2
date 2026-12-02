@@ -27,20 +27,20 @@
         10.0,
         3
       ],
-      "offsetImag": [
-        0.001,
-        6
-      ],
-      "offsetReal": [
-        0.0,
-        5
-      ],
       "pentarlOffset": [
         0.2,
         4
       ]
     },
-    "complexParameters": {},
+    "complexParameters": {
+      "offset": [
+        {
+          "x": 0.0,
+          "y": 0.001
+        },
+        5
+      ]
+    },
     "enumParameters": {}
   },
   "outsideColoringParameterMaps": {
@@ -49,7 +49,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        8
+        7
       ]
     },
     "complexParameters": {},
@@ -61,7 +61,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        7
+        6
       ]
     },
     "complexParameters": {},
@@ -170,8 +170,7 @@ __kernel void computeLoop(
     const real fPar_c2,
     const real fPar_f2,
     const real fPar_pentarlOffset,
-    const real fPar_offsetReal,
-    const real fPar_offsetImag,
+    const complex fPar_offset,
     const real ciPar_colorDensity,
     const real coPar_colorDensity)
 {
@@ -337,11 +336,9 @@ __kernel void computeLoop(
             //=========| fractal formula loop
             z += (real2)(
                 fPar_c1 * fFunc_stream_func_pentarls2_X(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) + 
-                fPar_c2 * fFunc_stream_func_pentarls2_X(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
-                fPar_offsetReal,
+                fPar_c2 * fFunc_stream_func_pentarls2_X(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os),
                 fPar_c1 * fFunc_stream_func_pentarls2_Y(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
-                fPar_c2 * fFunc_stream_func_pentarls2_Y(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
-                fPar_offsetImag);
+                fPar_c2 * fFunc_stream_func_pentarls2_Y(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os)) + fPar_offset;
 
             if (splatting)
             {
@@ -507,11 +504,9 @@ __kernel void computeLoop(
                     //=========| fractal formula loop
             z += (real2)(
                 fPar_c1 * fFunc_stream_func_pentarls2_X(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) + 
-                fPar_c2 * fFunc_stream_func_pentarls2_X(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
-                fPar_offsetReal,
+                fPar_c2 * fFunc_stream_func_pentarls2_X(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os),
                 fPar_c1 * fFunc_stream_func_pentarls2_Y(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
-                fPar_c2 * fFunc_stream_func_pentarls2_Y(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
-                fPar_offsetImag);
+                fPar_c2 * fFunc_stream_func_pentarls2_Y(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os)) + fPar_offset;
 
                     //=| factal bailout function
     // must always define bailedOut!!!
@@ -552,11 +547,9 @@ __kernel void computeLoop(
                     //=========| fractal formula loop
             z += (real2)(
                 fPar_c1 * fFunc_stream_func_pentarls2_X(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) + 
-                fPar_c2 * fFunc_stream_func_pentarls2_X(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
-                fPar_offsetReal,
+                fPar_c2 * fFunc_stream_func_pentarls2_X(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os),
                 fPar_c1 * fFunc_stream_func_pentarls2_Y(fPar_f1 * z.x, fPar_f1 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
-                fPar_c2 * fFunc_stream_func_pentarls2_Y(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os) +
-                fPar_offsetImag);
+                fPar_c2 * fFunc_stream_func_pentarls2_Y(fPar_f2 * z.x, fPar_f2 * z.y, fVar_a1, fVar_a2, fVar_a3, fVar_a4, fVar_b1, fVar_b2, fVar_b3, fVar_b4, fVar_os)) + fPar_offset;
 
 #ifdef FLAME
                     if (flamePointSelection != 1)

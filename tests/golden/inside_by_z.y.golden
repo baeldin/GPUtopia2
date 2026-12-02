@@ -346,8 +346,7 @@ __kernel void computeLoop(
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.)
 //
-		int4 outColor = getColor(gradient, ciPar_colorDensity * z.y, nColors);
-		setColor(colorsRGBA, outColor, pixelIdx);
+		outColor += getColor(gradient, ciPar_colorDensity * z.y, nColors);
 
                 }
                 if (any(outColor != 0))
@@ -496,8 +495,7 @@ __kernel void computeLoop(
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.)
 //
-		int4 outColor = getColor(gradient, ciPar_colorDensity * z.y, nColors);
-		setColor(colorsRGBA, outColor, pixelIdx);
+		outColor += getColor(gradient, ciPar_colorDensity * z.y, nColors);
 
 		        }
             }

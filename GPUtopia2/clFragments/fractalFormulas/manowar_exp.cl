@@ -1,13 +1,9 @@
 __parameters:
-float parameter exponentR = 2.f;
-float parameter exponentI = 0.f;
 __init:
 //=====| fractal formula init
         complex z = z0;
-        complex z_old = {0.f, 0.f};
-        complex z1 = {0.f, 0.f};
-        complex z2 = {0.f, 0.f};
-        complex exponent = (complex)(@exponentR, @exponentI);
+        complex z_old = (complex)(0.f, 0.f);
+        complex z1 = (complex)(0.f, 0.f);
 __loop:
 //=========| fractal formula loop
             z_old = z;
