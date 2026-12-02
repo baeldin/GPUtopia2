@@ -33,6 +33,7 @@ enum class FractalKernelArg : int {
     FLAME_POINT_SELECTION = 9,
     FLAME_WARMUP = 10,
     FRACTAL_MODE = 11,
+    BAND_INFO = 12,
     // Add any further indices here if needed.
 };
 
@@ -87,9 +88,10 @@ struct clLayerState {
     // secondQueue can wait for it without blocking the host.
     cl::Event setupDone;
     int currentRenderSize = 0;
-    // Pixels per fractal kernel launch, adapted by the GPU worker so that one
-    // launch takes about GpuWorker's target time (0: not measured yet).
-    int launchPixels = 0;
+    // Rows per fractal kernel band and samples per full-image launch, adapted
+    // by the GPU worker to keep each kernel launch near its target duration.
+    int launchRows = 0;
+    int autoSamplesPerRun = 1;
 };
 
 class clCore
@@ -233,9 +235,10 @@ public:
     void setImgKernelArguments(clLayerState& ls, const clFractal& cf, const flameRenderSettings& frs, uint32_t samples);
     void setDefaultFractalArguments(clLayerState& ls, const clFractal& cf);
 
-    // Enqueue the fractal kernel for pixels [firstPixel, firstPixel + pixelCount)
-    // on queue 0 (queue) or 1 (secondQueue); `done` signals its completion.
-    void enqueueFractalBand(clLayerState& ls, int firstPixel, int pixelCount, int queueIndex, cl::Event& done,
+    // Enqueue the fractal kernel for `rowCount` rows starting at logical row
+    // `firstRow` (permuted by `rowStride`) on queue 0 or 1; `done` signals completion.
+    void enqueueFractalBand(clLayerState& ls, int firstRow, int rowCount, int rowStride,
+        int imageWidth, int queueIndex, cl::Event& done,
         const cl::Event* waitEvent = nullptr) const;
     // Wait until both queues are idle.
     void finishQueues() const;

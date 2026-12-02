@@ -30,6 +30,7 @@ cl::CommandQueue clCore::makeQueue()
     if (this->device.getInfo<CL_DEVICE_EXTENSIONS>().find("cl_khr_priority_hints") != std::string::npos)
     {
         cl_queue_properties props[] = {
+            CL_QUEUE_PROPERTIES, CL_QUEUE_PROFILING_ENABLE,
             CL_QUEUE_PRIORITY_KHR, CL_QUEUE_PRIORITY_LOW_KHR,
             0
         };
@@ -40,7 +41,7 @@ cl::CommandQueue clCore::makeQueue()
         std::cerr << "clCreateCommandQueueWithProperties failed with error: " << this->queueError << "\n";
         // Fall back to a default queue.
     }
-    cl::CommandQueue q(this->context, this->device, 0, &this->queueError);
+    cl::CommandQueue q(this->context, this->device, CL_QUEUE_PROFILING_ENABLE, &this->queueError);
     if (this->queueError != CL_SUCCESS)
         std::cout << "Failed to create command queue. Error code: " << this->queueError << std::endl;
     return q;
@@ -148,7 +149,9 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::FLAME_POINT_SELECTION), cf.flamePointSelection, "flamePointSelection", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::FLAME_WARMUP), cf.flameWarmup, "flameWarmup", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::FRACTAL_MODE), cf.mode, "fractal mode", cf.verbosity);
-    ls.fractalKernel.argumentCount = 12;
+    const cl_int3 defaultBand = { 0, cf.image.size.y, 1 };
+    err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::BAND_INFO), defaultBand, "band_info", cf.verbosity);
+    ls.fractalKernel.argumentCount = 13;
     // the image kernel reads and writes the same buffers
     setReusedBufferArgument(ls.imgKernel.kernel, 0, ls.imgIntRGBABuffer, "intImgBuffer", cf.verbosity);
     setReusedBufferArgument(ls.imgKernel.kernel, 2, ls.imgFloatBuffer, "imgFloatColorValues", cf.verbosity);
@@ -198,18 +201,22 @@ void clCore::compileFractalKernel(clLayerState& ls, const std::string& fullCLcod
     this->compileNewKernel(ls.fractalKernel, fullCLcode, "computeLoop", useDouble);
 }
 
-void clCore::enqueueFractalBand(clLayerState& ls, const int firstPixel, const int pixelCount,
-    const int queueIndex, cl::Event& done, const cl::Event* waitEvent) const
+void clCore::enqueueFractalBand(clLayerState& ls, const int firstRow, const int rowCount,
+    const int rowStride, const int imageWidth, const int queueIndex, cl::Event& done,
+    const cl::Event* waitEvent) const
 {
-    // The work-item index is the pixel index: the global offset selects the
-    // band, and the kernel skips the work-items the rounding adds at the end.
+    const cl_int3 bandInfo = { firstRow, rowCount, rowStride };
+    cl_int err = ls.fractalKernel.kernel.setArg(static_cast<int>(FractalKernelArg::BAND_INFO), bandInfo);
+    if (err != CL_SUCCESS)
+        std::cerr << "Failed to set band_info argument. Error code: " << err << std::endl;
+    const int pixelCount = rowCount * imageWidth;
     const cl_int local_size = WG_SIZE;
     const cl_int global_size = (pixelCount + local_size - 1) / local_size * local_size;
     const cl::CommandQueue& q = queueIndex == 0 ? this->queue : this->secondQueue;
     std::vector<cl::Event> waitList;
     if (waitEvent && (*waitEvent)())
         waitList.push_back(*waitEvent);
-    const cl_int err = q.enqueueNDRangeKernel(ls.fractalKernel.kernel, cl::NDRange(firstPixel),
+    err = q.enqueueNDRangeKernel(ls.fractalKernel.kernel, cl::NullRange,
         cl::NDRange(global_size), cl::NDRange(local_size), waitList.empty() ? nullptr : &waitList, &done);
     if (err != CL_SUCCESS)
         std::cerr << "Failed to enqueue kernel. Error code: " << err << std::endl;

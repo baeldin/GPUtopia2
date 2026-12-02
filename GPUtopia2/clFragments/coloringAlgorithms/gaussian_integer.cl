@@ -21,7 +21,6 @@ __final:
 		// float c = 0.01f * ((float)iter + il * lp - il * log(0.5f * log(dot(z, z))));
 
 		// c = sqrt(c);
-		int4 outColor = getColor(gradient, @colorDensity * min_distance, nColors);
-		setColor(colorsRGBA, outColor, pixelIdx);
+		outColor += getColor(gradient, @colorDensity * min_distance, nColors);
 __functions:
 // empty
