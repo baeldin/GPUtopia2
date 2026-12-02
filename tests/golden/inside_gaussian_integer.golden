@@ -133,23 +133,26 @@ __kernel void computeLoop(
     const int flamePointSelection,     // 9: discard points, used for flame
     const int flameWarmup,             // 10: warmup before splatting flame samples
     const int mode,                    // 11: mode (0 = escape time, 1 = flame)
-    const int3 band_info,              // 12: {firstRow, rowCount, rowStride}
+    const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
     const complex fPar_exponent,
     const int fPar_test,
     const real ciPar_colorDensity,
     const real coPar_colorDensity)
 {
-    // Get Parallel Index
-    unsigned int i = get_global_id(0);
-    // the global size is rounded up to a multiple of the work-group size
-    if (i >= (unsigned int)(band_info.y * image_size.x))
+    // 2D 8x8 work-groups give compact 8x4 waves for lower divergence and
+    // 128-byte coalesced writes, with zero integer division for (x, row).
+    const int x = (int)get_global_id(0);
+    const int localY = (int)get_global_id(1);
+    const int localTileRow = localY >> 3;
+    const int ty = localY & 7;
+    const int seqTileRow = band_info.x + localTileRow;
+    const int numTileRows = (image_size.y + 7) >> 3;
+    const int tileRow = (band_info.z == 1)
+        ? seqTileRow
+        : (int)(((uint)seqTileRow * (uint)band_info.z) % (uint)numTileRows);
+    const int row = (tileRow << 3) + ty;
+    if (x >= image_size.x || row >= image_size.y)
         return;
-    const int localRow = i / image_size.x;
-    const int x = i - localRow * image_size.x;
-    const int seqRow = band_info.x + localRow;
-    const int row = (band_info.z == 1)
-        ? seqRow
-        : (int)(((uint)seqRow * (uint)band_info.z) % (uint)image_size.y);
     const int pixelIdx = row * image_size.x + x;
     const int y = (image_size.y - 1) - row;
     const int sample_count = sampling.y - sampling.x;

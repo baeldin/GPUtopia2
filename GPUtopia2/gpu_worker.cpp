@@ -159,18 +159,20 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 		const clFractal& cf = *job.fractal;
 		const int imageWidth = cf.image.size.x;
 		const int imageHeight = cf.image.size.y;
-		const int minBandRows = std::clamp((minBandPixels + imageWidth - 1) / imageWidth, 1, imageHeight);
-		const int firstBandRows = std::clamp((firstBandPixels + imageWidth - 1) / imageWidth, minBandRows, imageHeight);
+		const int numTileRows = (imageHeight + WG_Y - 1) / WG_Y;
+		const int tileRowPixels = imageWidth * WG_Y;
+		const int minBandTileRows = std::clamp((minBandPixels + tileRowPixels - 1) / tileRowPixels, 1, numTileRows);
+		const int firstBandTileRows = std::clamp((firstBandPixels + tileRowPixels - 1) / tileRowPixels, minBandTileRows, numTileRows);
 		const int minSamples = std::max(job.samplesPerRun, 1);
 		if (job.sampleStart == 0)
 		{
 			core.setDefaultFractalArguments(ls, cf);
 			core.setFractalParameterArgs(ls, cf);
 			// the cost per pixel may have changed completely: measure again
-			ls.launchRows = firstBandRows;
+			ls.launchTileRows = firstBandTileRows;
 			ls.autoSamplesPerRun = minSamples;
 		}
-		if (ls.launchRows <= 0 || ls.launchRows > imageHeight) ls.launchRows = firstBandRows;
+		if (ls.launchTileRows <= 0 || ls.launchTileRows > numTileRows) ls.launchTileRows = firstBandTileRows;
 		if (ls.autoSamplesPerRun < minSamples) ls.autoSamplesPerRun = minSamples;
 		const uint32_t target = cf.image.target_sample_count;
 		const uint32_t jobEnd = std::min(job.sampleEnd, target);
@@ -192,7 +194,7 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 			}
 			if (cancelled()) { result.cancelled = true; break; }
 			const uint32_t remaining = jobEnd - current;
-			const int desiredSamples = (ls.launchRows >= imageHeight)
+			const int desiredSamples = (ls.launchTileRows >= numTileRows)
 				? std::max(ls.autoSamplesPerRun, minSamples)
 				: minSamples;
 			const uint32_t batchSamples = std::min<uint32_t>(static_cast<uint32_t>(desiredSamples), remaining);
@@ -203,12 +205,12 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 			};
 			core.setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::SAMPLING_INFO), sampling_info, "sampling_info", cf.verbosity);
 			const auto sampleStart = clock::now();
-			const int rowStride = (ls.launchRows >= imageHeight) ? 1 : goldenRowStride(imageHeight);
+			const int tileRowStride = (ls.launchTileRows >= numTileRows) ? 1 : goldenRowStride(numTileRows);
 			cl::Event pending[2];
-			int pendingRows[2] = { 0, 0 };
+			int pendingTileRows[2] = { 0, 0 };
 			clock::time_point enqueueTime[2];
 			int band = 0;
-			for (int firstRow = 0; firstRow < imageHeight; band++)
+			for (int firstTileRow = 0; firstTileRow < numTileRows; band++)
 			{
 				if (cancelled()) { result.cancelled = true; break; }
 				// Before reusing a queue, wait for the band it still runs and
@@ -218,15 +220,15 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 				{
 					pending[slot].wait();
 					const double gpuSec = eventGpuSeconds(pending[slot], enqueueTime[slot]);
-					ls.launchRows = adaptBandRows(ls.launchRows, pendingRows[slot], gpuSec, minBandRows, imageHeight);
+					ls.launchTileRows = adaptBandRows(ls.launchTileRows, pendingTileRows[slot], gpuSec, minBandTileRows, numTileRows);
 				}
-				const int rows = std::min(ls.launchRows, imageHeight - firstRow);
+				const int tileRows = std::min(ls.launchTileRows, numTileRows - firstTileRow);
 				const cl::Event* waitEvent = (slot == 1 && ls.setupDone()) ? &ls.setupDone : nullptr;
 				enqueueTime[slot] = clock::now();
-				core.enqueueFractalBand(ls, firstRow, rows, rowStride, imageWidth, slot, pending[slot], waitEvent);
+				core.enqueueFractalBand(ls, firstTileRow, tileRows, tileRowStride, imageWidth, slot, pending[slot], waitEvent);
 				if (waitEvent) ls.setupDone = cl::Event();
-				pendingRows[slot] = rows;
-				firstRow += rows;
+				pendingTileRows[slot] = tileRows;
+				firstTileRow += tileRows;
 			}
 			if (result.cancelled)
 			{
@@ -244,7 +246,7 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 				const double gpuSec = eventGpuSeconds(pending[0], enqueueTime[0]);
 				if (gpuSec > targetSliceSeconds * 1.5 && static_cast<int>(batchSamples) <= minSamples)
 				{
-					ls.launchRows = adaptBandRows(imageHeight, imageHeight, gpuSec, minBandRows, imageHeight);
+					ls.launchTileRows = adaptBandRows(numTileRows, numTileRows, gpuSec, minBandTileRows, numTileRows);
 					ls.autoSamplesPerRun = minSamples;
 				}
 				else
@@ -263,10 +265,10 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 					const int slot = (firstSlot + k) % 2;
 					if (!pending[slot]()) continue;
 					pending[slot].wait();
-					if (pendingRows[slot] >= minBandRows)
+					if (pendingTileRows[slot] >= minBandTileRows)
 					{
 						const double gpuSec = eventGpuSeconds(pending[slot], enqueueTime[slot]);
-						ls.launchRows = adaptBandRows(ls.launchRows, pendingRows[slot], gpuSec, minBandRows, imageHeight);
+						ls.launchTileRows = adaptBandRows(ls.launchTileRows, pendingTileRows[slot], gpuSec, minBandTileRows, numTileRows);
 					}
 				}
 				ls.setupDone = cl::Event();

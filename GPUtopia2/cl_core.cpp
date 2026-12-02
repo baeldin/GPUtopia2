@@ -149,7 +149,8 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::FLAME_POINT_SELECTION), cf.flamePointSelection, "flamePointSelection", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::FLAME_WARMUP), cf.flameWarmup, "flameWarmup", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::FRACTAL_MODE), cf.mode, "fractal mode", cf.verbosity);
-    const cl_int3 defaultBand = { 0, cf.image.size.y, 1 };
+    const int numTileRows = (cf.image.size.y + WG_Y - 1) / WG_Y;
+    const cl_int3 defaultBand = { 0, numTileRows, 1 };
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::BAND_INFO), defaultBand, "band_info", cf.verbosity);
     ls.fractalKernel.argumentCount = 13;
     // the image kernel reads and writes the same buffers
@@ -201,23 +202,23 @@ void clCore::compileFractalKernel(clLayerState& ls, const std::string& fullCLcod
     this->compileNewKernel(ls.fractalKernel, fullCLcode, "computeLoop", useDouble);
 }
 
-void clCore::enqueueFractalBand(clLayerState& ls, const int firstRow, const int rowCount,
-    const int rowStride, const int imageWidth, const int queueIndex, cl::Event& done,
+void clCore::enqueueFractalBand(clLayerState& ls, const int firstTileRow, const int tileRowCount,
+    const int tileRowStride, const int imageWidth, const int queueIndex, cl::Event& done,
     const cl::Event* waitEvent) const
 {
-    const cl_int3 bandInfo = { firstRow, rowCount, rowStride };
+    const cl_int3 bandInfo = { firstTileRow, tileRowCount, tileRowStride };
     cl_int err = ls.fractalKernel.kernel.setArg(static_cast<int>(FractalKernelArg::BAND_INFO), bandInfo);
     if (err != CL_SUCCESS)
         std::cerr << "Failed to set band_info argument. Error code: " << err << std::endl;
-    const int pixelCount = rowCount * imageWidth;
-    const cl_int local_size = WG_SIZE;
-    const cl_int global_size = (pixelCount + local_size - 1) / local_size * local_size;
+    const cl_int globalX = (imageWidth + WG_X - 1) / WG_X * WG_X;
+    const cl_int globalY = tileRowCount * WG_Y;
     const cl::CommandQueue& q = queueIndex == 0 ? this->queue : this->secondQueue;
     std::vector<cl::Event> waitList;
     if (waitEvent && (*waitEvent)())
         waitList.push_back(*waitEvent);
     err = q.enqueueNDRangeKernel(ls.fractalKernel.kernel, cl::NullRange,
-        cl::NDRange(global_size), cl::NDRange(local_size), waitList.empty() ? nullptr : &waitList, &done);
+        cl::NDRange(globalX, globalY), cl::NDRange(WG_X, WG_Y),
+        waitList.empty() ? nullptr : &waitList, &done);
     if (err != CL_SUCCESS)
         std::cerr << "Failed to enqueue kernel. Error code: " << err << std::endl;
     q.flush();
