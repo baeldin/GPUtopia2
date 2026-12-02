@@ -55,6 +55,10 @@ namespace scheduler
 		// the image refreshing at high sample counts, where the preview points
 		// are far apart, and lets a pending tonemap in within about this time.
 		constexpr double maxRenderJobSeconds = 1.0;
+		// After the initial 1-sample preview, keep accumulating for at least
+		// this long before stopping at a doubling checkpoint, so fast fractals
+		// do not stall on VSync round-trips at 2, 4, 8, ... samples.
+		constexpr double minPreviewJobSeconds = 0.05;
 
 		void submitRender(AppState& app, FractalLayer& L)
 		{
@@ -70,7 +74,17 @@ namespace scheduler
 			job.generation = L.generation->load(std::memory_order_relaxed);
 			job.fractal = L.renderSnapshot;
 			job.sampleStart = img.current_sample_count;
-			job.sampleEnd = std::min(img.next_update_sample_count, img.target_sample_count);
+			if (img.current_sample_count == 0)
+			{
+				// Always return the first sample right away for an instant preview.
+				job.sampleEnd = std::min(img.next_update_sample_count, img.target_sample_count);
+			}
+			else
+			{
+				job.sampleEnd = img.target_sample_count;
+				job.nextPreviewSample = std::min(img.next_update_sample_count, img.target_sample_count);
+				job.minPreviewSeconds = minPreviewJobSeconds;
+			}
 			job.samplesPerRun = L.cf.samples_per_kernel_run;
 			job.maxSeconds = maxRenderJobSeconds;
 			job.frs = L.cf.frs;

@@ -50,11 +50,13 @@ struct GpuJob
 
 	// Render / Tonemap: the fractal as it was when this generation started
 	std::shared_ptr<const clFractal> fractal;
-	uint32_t sampleStart = 0; // Render: samples already accumulated; 0 starts from scratch
-	uint32_t sampleEnd = 0;   // Render: stop once this many samples are accumulated
-	double maxSeconds = 0.;   // Render: also stop after the first sample batch that ends past this (0: no limit)
-	int samplesPerRun = 1;    // Render: samples per kernel launch
-	flameRenderSettings frs;  // tonemapping settings to use
+	uint32_t sampleStart = 0;       // Render: samples already accumulated; 0 starts from scratch
+	uint32_t sampleEnd = 0;         // Render: stop once this many samples are accumulated
+	uint32_t nextPreviewSample = 0; // Render: doubling preview target; return early once reached and minPreviewSeconds elapsed
+	double minPreviewSeconds = 0.;  // Render: minimum job time before stopping at nextPreviewSample
+	double maxSeconds = 0.;         // Render: also stop after the first sample batch that ends past this (0: no limit)
+	int samplesPerRun = 1;          // Render: minimum samples per kernel launch (auto-adapted upward when fast)
+	flameRenderSettings frs;        // tonemapping settings to use
 };
 
 // What came of a job. Every submitted job produces exactly one result.

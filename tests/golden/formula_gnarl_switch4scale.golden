@@ -237,6 +237,7 @@ __kernel void computeLoop(
     const int flamePointSelection,     // 9: discard points, used for flame
     const int flameWarmup,             // 10: warmup before splatting flame samples
     const int mode,                    // 11: mode (0 = escape time, 1 = flame)
+    const int3 band_info,              // 12: {firstRow, rowCount, rowStride}
     const int fPar_Type1,
     const real fPar_c1,
     const real fPar_f1,
@@ -253,11 +254,16 @@ __kernel void computeLoop(
     // Get Parallel Index
     unsigned int i = get_global_id(0);
     // the global size is rounded up to a multiple of the work-group size
-    if (i >= (unsigned int)(image_size.x * image_size.y))
+    if (i >= (unsigned int)(band_info.y * image_size.x))
         return;
-    const int pixelIdx = i;
-    const int y = (image_size.y - 1) - pixelIdx / image_size.x;
-    const int x = pixelIdx - image_size.x * (image_size.y - y - 1);
+    const int localRow = i / image_size.x;
+    const int x = i - localRow * image_size.x;
+    const int seqRow = band_info.x + localRow;
+    const int row = (band_info.z == 1)
+        ? seqRow
+        : (int)(((uint)seqRow * (uint)band_info.z) % (uint)image_size.y);
+    const int pixelIdx = row * image_size.x + x;
+    const int y = (image_size.y - 1) - row;
     const int sample_count = sampling.y - sampling.x;
     const int offset_fac = min(1, sampling.z - 1);
     const real2 px_scale = (real2)(complex_subplane.z / (real)image_size.x, complex_subplane.w / (real)image_size.y);
@@ -442,13 +448,13 @@ __kernel void computeLoop(
 		// float c = 0.01f * ((float)iter + il * lp - il * log(0.5f * log(dot(z, z))));
 
 		// c = sqrt(c);
-		int4 outColor = getColor(gradient, ciPar_colorDensity * ciVar_min_distance, nColors);
-		setColor(colorsRGBA, outColor, pixelIdx);
+		outColor += getColor(gradient, ciPar_colorDensity * ciVar_min_distance, nColors);
 
 		        }
             }
         }
-        setColor(colorsRGBA, outColor, pixelIdx);
+        if (any(outColor != 0))
+            setColor(colorsRGBA, outColor, pixelIdx);
     }
 }
 
