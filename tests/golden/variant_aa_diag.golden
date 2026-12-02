@@ -332,8 +332,8 @@ __kernel void computeLoop(
                 }
             }
             //=| factal bailout function
-    // must always define bool bailedout!!!
-bool fVar_bailedout = true;
+    // must always define bailedOut!!!
+bailedOut = true;
 
             iter++;
         }
@@ -482,8 +482,8 @@ complex z = z0;
                     //=========| fractal formula loop
 
                     //=| factal bailout function
-    // must always define bool bailedout!!!
-bool fVar_bailedout = true;
+    // must always define bailedOut!!!
+bailedOut = true;
 
                     iter++;
                 }
@@ -534,8 +534,8 @@ const float coVar_dot_dist = 0.25 * coPar_dot_size * coPar_dot_size;
 
 #endif
                     //=| factal bailout function
-    // must always define bool bailedout!!!
-bool fVar_bailedout = true;
+    // must always define bailedOut!!!
+bailedOut = true;
 
                     iter++;
                 }

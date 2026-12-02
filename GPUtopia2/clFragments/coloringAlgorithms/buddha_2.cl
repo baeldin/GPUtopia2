@@ -2,32 +2,24 @@ __parameters:
 float parameter colorDensity = 1.f;
 __init:
 //=====| coloring init
-        float min_distance = 1.;
-        float d = 1e10;
-        complex z_old = {0., 0.};
-        complex dz = {0., 0.};
+        real d = 1e10;
+        complex z_old = (complex)(0., 0.);
+        complex dz = (complex)(0., 0.);
 __loop:
 //=========| coloring loop
-			// empty for smooth mandelbrot
 			dz = z - z_old;
 			d = atan2(dz.x, dz.y);
-			int2 xy = revert_complex_coordinates(z, image_size, complex_subplane);
-			if (xy.x < image_size.x && xy.x >= 0 && xy.y < image_size.y && xy.y >= 0)
+			if (iter >= flameWarmup)
 			{
-				
-				int4 color = getColor(gradient, @colorDensity * min_distance, nColors);
-				int pixelIndex = xy.y * image_size.x + xy.x;
-				int4 col = getColor(gradient, @colorDensity * d, nColors);
-				// colors[pixelIndex] += (int4)(col.x, col.y, col.z, 256); // color;
-				// atomic_fetch_add_explicit(&hitCounts[hitY * width + hitX], 1, memory_order_relaxed);
-				atomic_fetch_add(&colorsR[pixelIndex], col.x); // , memory_order_relaxed, memory_scope_device);
-				atomic_fetch_add(&colorsG[pixelIndex], col.y); //, memory_order_relaxed);
-				atomic_fetch_add(&colorsB[pixelIndex], col.z); // , memory_order_relaxed);
-				atomic_fetch_add(&colorsA[pixelIndex], col.w); // , memory_order_relaxed);
+				int2 xy = revert_complex_coordinates_fast(z, complex_subplane.xy, rot_conj, inv_cz_scale, half_img_m1);
+				if (xy.x < image_size.x && xy.x >= 0 && xy.y < image_size.y && xy.y >= 0)
+				{
+					int pixelIndex = (image_size.y - 1 - xy.y) * image_size.x + xy.x;
+					int4 col = getColor(gradient, @colorDensity * d, nColors);
+					setColor(colorsRGBA, col, pixelIndex);
+				}
 			}
 			z_old = z;
-			//int xx = 500 * z.x;
-			//int yy = 500 * z.y;
 __final:
 //=====| coloring final
 // 		// this part has to set colors[i], the components have

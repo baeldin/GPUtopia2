@@ -37,7 +37,7 @@ __loop:
         if (@numericalMethod == 0)
         {
             if (@Type1 == 0)
-                z += @c1 * MP_square(@f1 * cmul(z, crot1) + @shift1, @scale * @c1);
+                z += @scale * @c1 * MP_square(@f1 * cmul(z, crot1) + @shift1, @scale * @c1);
             else if (@Type1 == 1)
                 z += @scale * @c1 * MP_tri(@f1 * cmul(z, crot1) + @shift1, @scale * @c1);
             else if (@Type1 == 2)

@@ -40,7 +40,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        5
+        4
       ]
     },
     "complexParameters": {},
@@ -50,17 +50,13 @@
     "integerParameters": {},
     "boolParameters": {},
     "realParameters": {
-      "bailout": [
-        128.0,
-        3
-      ],
       "colorDensity": [
         1.0,
         2
       ],
       "power": [
         2.0,
-        4
+        3
       ]
     },
     "complexParameters": {},
@@ -145,7 +141,6 @@ __kernel void computeLoop(
     const complex fPar_exponent,
     const int fPar_test_arg,
     const real ciPar_colorDensity,
-    const real ciPar_bailout,
     const real ciPar_power,
     const real coPar_colorDensity)
 {
@@ -204,8 +199,8 @@ __kernel void computeLoop(
     real2 z0 = (real2)((real)0, (real)0);
     complex z;
 
-    float ciVar_il;
-    float ciVar_lp;
+    real ciVar_il;
+    real ciVar_lp;
 
 
 
@@ -274,8 +269,8 @@ __kernel void computeLoop(
                 }
                 else
                 {
-    ciVar_il = 1.f / log(ciPar_power);
-    ciVar_lp = log(log(ciPar_bailout));
+    ciVar_il = (real)1. / log(ciPar_power);
+    ciVar_lp = log((real)0.5 * log((real)bailout));
 
 
                     splatting = true;
@@ -330,8 +325,8 @@ __kernel void computeLoop(
                 {
     z = z0;
 
-    ciVar_il = 1.f / log(ciPar_power);
-    ciVar_lp = log(log(ciPar_bailout));
+    ciVar_il = (real)1. / log(ciPar_power);
+    ciVar_lp = log((real)0.5 * log((real)bailout));
 
 
                     iter = 0;
@@ -359,11 +354,8 @@ __kernel void computeLoop(
                 else
                 {
                     //=====| coloring final
-// 		// this part has to set colors[i], the components have
-// 		// to be in [0., 1.)
-//
-		float ciVar_c = 0.01f * ((float)iter + ciVar_il * ciVar_lp - ciVar_il * log(0.5f * log(dot(z, z))));
-		int4 outColor = getColor(gradient, ciPar_colorDensity * 0.01f * ciVar_c, nColors);
+		real ciVar_c = (real)iter + ciVar_il * ciVar_lp - ciVar_il * log((real)0.5 * log(dot(z, z)));
+		outColor += getColor(gradient, ciPar_colorDensity * 0.01f * ciVar_c, nColors);
 
                 }
                 if (any(outColor != 0))
@@ -456,8 +448,8 @@ __kernel void computeLoop(
         complex z = z0;
     
                 //=====| coloring init
-		float ciVar_il = 1.f / log(ciPar_power);  // Inverse log(power).
-		float ciVar_lp = log(log(ciPar_bailout)); // log(log bailout).
+		real ciVar_il = (real)1. / log(ciPar_power);  // Inverse log(power).
+		real ciVar_lp = log((real)0.5 * log((real)bailout)); // log(log escape radius).
 
                 //=====| coloring init 
 
@@ -511,11 +503,8 @@ __kernel void computeLoop(
                 else
                 {
                     //=====| coloring final
-// 		// this part has to set colors[i], the components have
-// 		// to be in [0., 1.)
-//
-		float ciVar_c = 0.01f * ((float)iter + ciVar_il * ciVar_lp - ciVar_il * log(0.5f * log(dot(z, z))));
-		int4 outColor = getColor(gradient, ciPar_colorDensity * 0.01f * ciVar_c, nColors);
+		real ciVar_c = (real)iter + ciVar_il * ciVar_lp - ciVar_il * log((real)0.5 * log(dot(z, z)));
+		outColor += getColor(gradient, ciPar_colorDensity * 0.01f * ciVar_c, nColors);
 
 		        }
             }

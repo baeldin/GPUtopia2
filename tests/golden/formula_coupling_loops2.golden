@@ -11,44 +11,34 @@
     "integerParameters": {},
     "boolParameters": {},
     "realParameters": {
-      "cI": [
-        0.1,
-        6
-      ],
-      "cR": [
-        0.0,
-        5
-      ],
       "coupling_shift": [
         50.0,
-        4
-      ],
-      "exponent1I": [
-        0.0,
-        1
-      ],
-      "exponent1R": [
-        2.0,
-        0
-      ],
-      "exponent2I": [
-        0.0,
-        3
-      ],
-      "exponent2R": [
-        2.0,
         2
-      ],
-      "seedI": [
-        0.0328866621095,
-        8
-      ],
-      "seedR": [
-        -0.750456803963,
-        7
       ]
     },
-    "complexParameters": {},
+    "complexParameters": {
+      "c": [
+        {
+          "x": 0.0,
+          "y": 0.1
+        },
+        3
+      ],
+      "exponent1": [
+        {
+          "x": 2.0,
+          "y": 0.0
+        },
+        0
+      ],
+      "exponent2": [
+        {
+          "x": 2.0,
+          "y": 0.0
+        },
+        1
+      ]
+    },
     "enumParameters": {}
   },
   "outsideColoringParameterMaps": {
@@ -57,7 +47,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        10
+        5
       ]
     },
     "complexParameters": {},
@@ -69,7 +59,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        9
+        4
       ]
     },
     "complexParameters": {},
@@ -147,15 +137,10 @@ __kernel void computeLoop(
     const int flameWarmup,             // 10: warmup before splatting flame samples
     const int mode,                    // 11: mode (0 = escape time, 1 = flame)
     const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
-    const real fPar_exponent1R,
-    const real fPar_exponent1I,
-    const real fPar_exponent2R,
-    const real fPar_exponent2I,
+    const complex fPar_exponent1,
+    const complex fPar_exponent2,
     const real fPar_coupling_shift,
-    const real fPar_cR,
-    const real fPar_cI,
-    const real fPar_seedR,
-    const real fPar_seedI,
+    const complex fPar_c,
     const real ciPar_colorDensity,
     const real coPar_colorDensity)
 {
@@ -208,10 +193,6 @@ __kernel void computeLoop(
     int y = 0;
     real2 z0 = (real2)((real)0, (real)0);
     complex z;
-    complex fVar_exponent1;
-    complex fVar_exponent2;
-    complex fVar_seed;
-    complex fVar_c;
     int fVar_k;
     float fVar_kmax;
 
@@ -278,10 +259,6 @@ __kernel void computeLoop(
                 }
                 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
     z = z0;
-    fVar_exponent1 = (complex)(fPar_exponent1R, fPar_exponent1I);
-    fVar_exponent2 = (complex)(fPar_exponent2R, fPar_exponent2I);
-    fVar_seed = (complex)(fPar_seedR, fPar_seedI);
-    fVar_c = (complex)(fPar_cR, fPar_cI);
     fVar_k = 0;
     fVar_kmax = 0.f;
 
@@ -311,10 +288,10 @@ __kernel void computeLoop(
             //=========| fractal formula loop
             if (fVar_k < fVar_kmax)
             {
-                z = cpow(z, fVar_exponent1) + z0;
+                z = cpow(z, fPar_exponent1) + z0;
                 fVar_k = fVar_k + 1;
             } else {
-                z = cpow(z, fVar_exponent1) + cmul(fVar_c, cpow(z, fVar_exponent2)) + z0;
+                z = cpow(z, fPar_exponent1) + cmul(fPar_c, cpow(z, fPar_exponent2)) + z0;
                 fVar_k = 0;
                 fVar_kmax += fPar_coupling_shift;
             }
@@ -354,10 +331,6 @@ __kernel void computeLoop(
                 if (keep)
                 {
     z = z0;
-    fVar_exponent1 = (complex)(fPar_exponent1R, fPar_exponent1I);
-    fVar_exponent2 = (complex)(fPar_exponent2R, fPar_exponent2I);
-    fVar_seed = (complex)(fPar_seedR, fPar_seedI);
-    fVar_c = (complex)(fPar_cR, fPar_cI);
     fVar_k = 0;
     fVar_kmax = 0.f;
 
@@ -460,10 +433,6 @@ __kernel void computeLoop(
                 int iter = 0;
                 //=====| fractal formula init
         complex z = z0;
-        const complex fVar_exponent1 = (complex)(fPar_exponent1R, fPar_exponent1I);
-        const complex fVar_exponent2 = (complex)(fPar_exponent2R, fPar_exponent2I);
-        const complex fVar_seed = (complex)(fPar_seedR, fPar_seedI);
-        const complex fVar_c = (complex)(fPar_cR, fPar_cI);
         int fVar_k = 0;
         float fVar_kmax = 0.f;
     
@@ -473,10 +442,10 @@ __kernel void computeLoop(
                     //=========| fractal formula loop
             if (fVar_k < fVar_kmax)
             {
-                z = cpow(z, fVar_exponent1) + z0;
+                z = cpow(z, fPar_exponent1) + z0;
                 fVar_k = fVar_k + 1;
             } else {
-                z = cpow(z, fVar_exponent1) + cmul(fVar_c, cpow(z, fVar_exponent2)) + z0;
+                z = cpow(z, fPar_exponent1) + cmul(fPar_c, cpow(z, fPar_exponent2)) + z0;
                 fVar_k = 0;
                 fVar_kmax += fPar_coupling_shift;
             }
@@ -495,10 +464,6 @@ __kernel void computeLoop(
                 int iter = 0;
                 //=====| fractal formula init
         complex z = z0;
-        const complex fVar_exponent1 = (complex)(fPar_exponent1R, fPar_exponent1I);
-        const complex fVar_exponent2 = (complex)(fPar_exponent2R, fPar_exponent2I);
-        const complex fVar_seed = (complex)(fPar_seedR, fPar_seedI);
-        const complex fVar_c = (complex)(fPar_cR, fPar_cI);
         int fVar_k = 0;
         float fVar_kmax = 0.f;
     
@@ -515,10 +480,10 @@ __kernel void computeLoop(
                     //=========| fractal formula loop
             if (fVar_k < fVar_kmax)
             {
-                z = cpow(z, fVar_exponent1) + z0;
+                z = cpow(z, fPar_exponent1) + z0;
                 fVar_k = fVar_k + 1;
             } else {
-                z = cpow(z, fVar_exponent1) + cmul(fVar_c, cpow(z, fVar_exponent2)) + z0;
+                z = cpow(z, fPar_exponent1) + cmul(fPar_c, cpow(z, fPar_exponent2)) + z0;
                 fVar_k = 0;
                 fVar_kmax += fPar_coupling_shift;
             }

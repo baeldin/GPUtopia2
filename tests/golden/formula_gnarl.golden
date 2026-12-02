@@ -34,17 +34,17 @@
       "f3": [
         45.0,
         5
-      ],
-      "offsetImag": [
-        0.001,
-        7
-      ],
-      "offsetReal": [
-        0.0,
+      ]
+    },
+    "complexParameters": {
+      "offset": [
+        {
+          "x": 0.0,
+          "y": 0.001
+        },
         6
       ]
     },
-    "complexParameters": {},
     "enumParameters": {}
   },
   "outsideColoringParameterMaps": {
@@ -53,7 +53,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        9
+        8
       ]
     },
     "complexParameters": {},
@@ -65,7 +65,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        8
+        7
       ]
     },
     "complexParameters": {},
@@ -149,8 +149,7 @@ __kernel void computeLoop(
     const real fPar_f2,
     const real fPar_c3,
     const real fPar_f3,
-    const real fPar_offsetReal,
-    const real fPar_offsetImag,
+    const complex fPar_offset,
     const real ciPar_colorDensity,
     const real coPar_colorDensity)
 {
@@ -293,8 +292,8 @@ __kernel void computeLoop(
         {
             //=========| fractal formula loop
             z += (real2)(
-                fPar_c1 * cos(fPar_f1 * z.y) + fPar_c2 * cos (fPar_f2 * z.y) + fPar_c3 * cos(fPar_f3 * z.y) + fPar_offsetReal,
-                fPar_c1 * cos(fPar_f1 * z.x) + fPar_c2 * cos (fPar_f2 * z.x) + fPar_c3 * cos(fPar_f3 * z.x) + fPar_offsetImag);
+                fPar_c1 * cos(fPar_f1 * z.y) + fPar_c2 * cos (fPar_f2 * z.y) + fPar_c3 * cos(fPar_f3 * z.y),
+                fPar_c1 * cos(fPar_f1 * z.x) + fPar_c2 * cos (fPar_f2 * z.x) + fPar_c3 * cos(fPar_f3 * z.x)) + fPar_offset;
 
             if (splatting)
             {
@@ -437,8 +436,8 @@ __kernel void computeLoop(
                 {
                     //=========| fractal formula loop
             z += (real2)(
-                fPar_c1 * cos(fPar_f1 * z.y) + fPar_c2 * cos (fPar_f2 * z.y) + fPar_c3 * cos(fPar_f3 * z.y) + fPar_offsetReal,
-                fPar_c1 * cos(fPar_f1 * z.x) + fPar_c2 * cos (fPar_f2 * z.x) + fPar_c3 * cos(fPar_f3 * z.x) + fPar_offsetImag);
+                fPar_c1 * cos(fPar_f1 * z.y) + fPar_c2 * cos (fPar_f2 * z.y) + fPar_c3 * cos(fPar_f3 * z.y),
+                fPar_c1 * cos(fPar_f1 * z.x) + fPar_c2 * cos (fPar_f2 * z.x) + fPar_c3 * cos(fPar_f3 * z.x)) + fPar_offset;
 
                     //=| factal bailout function
     // must always define bailedOut!!!
@@ -467,8 +466,8 @@ __kernel void computeLoop(
                 {
                     //=========| fractal formula loop
             z += (real2)(
-                fPar_c1 * cos(fPar_f1 * z.y) + fPar_c2 * cos (fPar_f2 * z.y) + fPar_c3 * cos(fPar_f3 * z.y) + fPar_offsetReal,
-                fPar_c1 * cos(fPar_f1 * z.x) + fPar_c2 * cos (fPar_f2 * z.x) + fPar_c3 * cos(fPar_f3 * z.x) + fPar_offsetImag);
+                fPar_c1 * cos(fPar_f1 * z.y) + fPar_c2 * cos (fPar_f2 * z.y) + fPar_c3 * cos(fPar_f3 * z.y),
+                fPar_c1 * cos(fPar_f1 * z.x) + fPar_c2 * cos (fPar_f2 * z.x) + fPar_c3 * cos(fPar_f3 * z.x)) + fPar_offset;
 
 #ifdef FLAME
                     if (flamePointSelection != 1)

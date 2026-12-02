@@ -1,11 +1,11 @@
 __parameters:
 __init:
 //=====| fractal formula init
-        float2 z = (float2)(0.f, 0.f);
+        complex z = (complex)(0.f, 0.f);
         complex zold = (complex)(0.f, 0.f);
 __loop:
 //=========| fractal formula loop
-            z = cdiv((cmul(z, z) + z0 - (float2)(1.f, 0.f)), (2.f * z + z0 - (float2)(2.f, 0.f)));
+            z = cdiv((cmul(z, z) + z0 - (complex)(1.f, 0.f)), (2.f * z + z0 - (complex)(2.f, 0.f)));
             z = cmul(z, z);
             zold = z;
 __bailout:

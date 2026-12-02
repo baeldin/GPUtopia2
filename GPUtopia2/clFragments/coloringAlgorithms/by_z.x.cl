@@ -10,7 +10,6 @@ __final:
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.)
 //
-		int4 outColor = getColor(gradient, @colorDensity * z.x, nColors);
-		setColor(colorsRGBA, outColor, pixelIdx);
+		outColor += getColor(gradient, @colorDensity * z.x, nColors);
 __functions:
 //=====| functions for use in the init, loop, and final parts

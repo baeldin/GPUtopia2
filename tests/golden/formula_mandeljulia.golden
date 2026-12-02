@@ -10,17 +10,16 @@
   "fractalParameterMaps": {
     "integerParameters": {},
     "boolParameters": {},
-    "realParameters": {
-      "juliaX": [
-        -0.6,
+    "realParameters": {},
+    "complexParameters": {
+      "julia": [
+        {
+          "x": -0.6,
+          "y": 0.4
+        },
         0
-      ],
-      "juliaY": [
-        0.4,
-        1
       ]
     },
-    "complexParameters": {},
     "enumParameters": {}
   },
   "outsideColoringParameterMaps": {
@@ -29,7 +28,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        3
+        2
       ]
     },
     "complexParameters": {},
@@ -41,7 +40,7 @@
     "realParameters": {
       "colorDensity": [
         1.0,
-        2
+        1
       ]
     },
     "complexParameters": {},
@@ -119,8 +118,7 @@ __kernel void computeLoop(
     const int flameWarmup,             // 10: warmup before splatting flame samples
     const int mode,                    // 11: mode (0 = escape time, 1 = flame)
     const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
-    const real fPar_juliaX,
-    const real fPar_juliaY,
+    const complex fPar_julia,
     const real ciPar_colorDensity,
     const real coPar_colorDensity)
 {
@@ -172,7 +170,7 @@ __kernel void computeLoop(
     int x = 0;
     int y = 0;
     real2 z0 = (real2)((real)0, (real)0);
-    float2 z;
+    complex z;
 
     real ciVar_min_distance;
     real ciVar_d;
@@ -236,7 +234,7 @@ __kernel void computeLoop(
                     sample_position = (real2)(x, y);
                 }
                 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
-    z = (float2)(0.f, 0.f);
+    z = (complex)(0.f, 0.f);
 
                 if (flamePointSelection > 0)
                 {
@@ -262,12 +260,12 @@ __kernel void computeLoop(
         if (iter < maxIterations)
         {
             //=========| fractal formula loop
-            z = (float2)(
+            z = (complex)(
                 z.x * z.x - z.y * z.y + z0.x,
                 2.f * z.x * z.y + z0.y);
-            z = (float2)(
-                z.x * z.x - z.y * z.y + fPar_juliaX,
-                2.f * z.x * z.y + fPar_juliaY);
+            z = (complex)(
+                z.x * z.x - z.y * z.y + fPar_julia.x,
+                2.f * z.x * z.y + fPar_julia.y);
 
             if (splatting)
             {
@@ -303,7 +301,7 @@ __kernel void computeLoop(
                 const bool keep = bailedOut ? (flamePointSelection == 1) : (flamePointSelection == 2);
                 if (keep)
                 {
-    z = (float2)(0.f, 0.f);
+    z = (complex)(0.f, 0.f);
 
     ciVar_min_distance = 1e20;
 
@@ -403,18 +401,18 @@ __kernel void computeLoop(
             {
                 int iter = 0;
                 //=====| fractal formula init
-        float2 z = (float2)(0.f, 0.f);
+        complex z = (complex)(0.f, 0.f);
 
                 bool bailedOut = false;
                 while (!bailedOut && iter < maxIterations)
                 {
                     //=========| fractal formula loop
-            z = (float2)(
+            z = (complex)(
                 z.x * z.x - z.y * z.y + z0.x,
                 2.f * z.x * z.y + z0.y);
-            z = (float2)(
-                z.x * z.x - z.y * z.y + fPar_juliaX,
-                2.f * z.x * z.y + fPar_juliaY);
+            z = (complex)(
+                z.x * z.x - z.y * z.y + fPar_julia.x,
+                2.f * z.x * z.y + fPar_julia.y);
 
                     //=| factal bailout function
     // must always define bailedOut!!!
@@ -429,7 +427,7 @@ __kernel void computeLoop(
             {
                 int iter = 0;
                 //=====| fractal formula init
-        float2 z = (float2)(0.f, 0.f);
+        complex z = (complex)(0.f, 0.f);
 
                 //=====| coloring init
         real ciVar_min_distance = 1e20;
@@ -442,12 +440,12 @@ __kernel void computeLoop(
                 while (!bailedOut && iter < maxIterations)
                 {
                     //=========| fractal formula loop
-            z = (float2)(
+            z = (complex)(
                 z.x * z.x - z.y * z.y + z0.x,
                 2.f * z.x * z.y + z0.y);
-            z = (float2)(
-                z.x * z.x - z.y * z.y + fPar_juliaX,
-                2.f * z.x * z.y + fPar_juliaY);
+            z = (complex)(
+                z.x * z.x - z.y * z.y + fPar_julia.x,
+                2.f * z.x * z.y + fPar_julia.y);
 
 #ifdef FLAME
                     if (flamePointSelection != 1)

@@ -298,7 +298,7 @@ __kernel void computeLoop(
                 {
     ciVar_min_distance = 1e20;
 
-    coVar_dz = (0, 0);
+    coVar_dz = (complex)(0., 0.);
 
                     splatting = true;
                 }
@@ -338,8 +338,8 @@ __kernel void computeLoop(
                 }
                 if (flamePointSelection != 2)
                 {
-                    			coVar_dz = cmul(cpow(z, coPar_power-1.), coVar_dz);
-			coVar_dz = cmul(coPar_power, coVar_dz) + (complex)(1., 0.);
+                    			coVar_dz = cmul(cpow(z, coPar_power - (real)1.), coVar_dz);
+			coVar_dz = coPar_power * coVar_dz + (complex)(1., 0.);
 
                 }
             }
@@ -361,7 +361,7 @@ __kernel void computeLoop(
 
     ciVar_min_distance = 1e20;
 
-    coVar_dz = (0, 0);
+    coVar_dz = (complex)(0., 0.);
 
                     iter = 0;
                     bailedOut = false;
@@ -378,7 +378,7 @@ __kernel void computeLoop(
                 if (bailedOut)
                 {
                     		real coVar_c = coPar_power * log(length(z)) * length(z);
-		coVar_c = coVar_c / pow(length(coVar_dz), (real)1. / coPar_power);
+		coVar_c = pow(coVar_c / length(coVar_dz), (real)1. / coPar_power);
 		if (coPar_repeat == 0)
 		    coVar_c = coVar_c > (real)1. ? (real)1. : coVar_c;
 		outColor += getColor(gradient, coPar_colorDensity * coVar_c, nColors);
@@ -489,7 +489,7 @@ __kernel void computeLoop(
         real ciVar_min_distance = 1e20;
 	real ciVar_d;
 
-                		complex coVar_dz = (0, 0);
+                		complex coVar_dz = (complex)(0., 0.);
 
 
                 bool bailedOut = false;
@@ -518,8 +518,8 @@ __kernel void computeLoop(
                     }
                     if (flamePointSelection != 2)
                     {
-                        			coVar_dz = cmul(cpow(z, coPar_power-1.), coVar_dz);
-			coVar_dz = cmul(coPar_power, coVar_dz) + (complex)(1., 0.);
+                        			coVar_dz = cmul(cpow(z, coPar_power - (real)1.), coVar_dz);
+			coVar_dz = coPar_power * coVar_dz + (complex)(1., 0.);
 
                     }
 #else
@@ -532,8 +532,8 @@ __kernel void computeLoop(
 			}
 			
 
-                    			coVar_dz = cmul(cpow(z, coPar_power-1.), coVar_dz);
-			coVar_dz = cmul(coPar_power, coVar_dz) + (complex)(1., 0.);
+                    			coVar_dz = cmul(cpow(z, coPar_power - (real)1.), coVar_dz);
+			coVar_dz = coPar_power * coVar_dz + (complex)(1., 0.);
 
 #endif
                     //=| factal bailout function
@@ -545,7 +545,7 @@ __kernel void computeLoop(
                 if (bailedOut)
                 {
                     		real coVar_c = coPar_power * log(length(z)) * length(z);
-		coVar_c = coVar_c / pow(length(coVar_dz), (real)1. / coPar_power);
+		coVar_c = pow(coVar_c / length(coVar_dz), (real)1. / coPar_power);
 		if (coPar_repeat == 0)
 		    coVar_c = coVar_c > (real)1. ? (real)1. : coVar_c;
 		outColor += getColor(gradient, coPar_colorDensity * coVar_c, nColors);

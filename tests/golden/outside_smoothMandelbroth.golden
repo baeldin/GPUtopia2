@@ -38,17 +38,13 @@
     "integerParameters": {},
     "boolParameters": {},
     "realParameters": {
-      "bailout": [
-        128.0,
-        4
-      ],
       "colorDensity": [
         1.0,
         3
       ],
       "power": [
         2.0,
-        5
+        4
       ]
     },
     "complexParameters": {},
@@ -147,7 +143,6 @@ __kernel void computeLoop(
     const int fPar_test_arg,
     const real ciPar_colorDensity,
     const real coPar_colorDensity,
-    const real coPar_bailout,
     const real coPar_power)
 {
 #ifdef SPEC_fPar_test
@@ -208,8 +203,8 @@ __kernel void computeLoop(
     real ciVar_min_distance;
     real ciVar_d;
 
-    float coVar_il;
-    float coVar_lp;
+    real coVar_il;
+    real coVar_lp;
 
 
     while (true)
@@ -279,8 +274,8 @@ __kernel void computeLoop(
                 {
     ciVar_min_distance = 1e20;
 
-    coVar_il = 1.f / log(coPar_power);
-    coVar_lp = log(log(coPar_bailout));
+    coVar_il = (real)1. / log(coPar_power);
+    coVar_lp = log((real)0.5 * log((real)bailout));
 
                     splatting = true;
                 }
@@ -343,8 +338,8 @@ __kernel void computeLoop(
 
     ciVar_min_distance = 1e20;
 
-    coVar_il = 1.f / log(coPar_power);
-    coVar_lp = log(log(coPar_bailout));
+    coVar_il = (real)1. / log(coPar_power);
+    coVar_lp = log((real)0.5 * log((real)bailout));
 
                     iter = 0;
                     bailedOut = false;
@@ -361,11 +356,8 @@ __kernel void computeLoop(
                 if (bailedOut)
                 {
                     //=====| coloring final
-// 		// this part has to set colors[i], the components have
-// 		// to be in [0., 1.)
-//
-		float coVar_c = 0.01f * ((float)iter + coVar_il * coVar_lp - coVar_il * log(0.5f * log(dot(z, z))));
-		int4 outColor = getColor(gradient, coPar_colorDensity * 0.01f * coVar_c, nColors);
+		real coVar_c = (real)iter + coVar_il * coVar_lp - coVar_il * log((real)0.5 * log(dot(z, z)));
+		outColor += getColor(gradient, coPar_colorDensity * 0.01f * coVar_c, nColors);
 
                 }
                 else
@@ -474,8 +466,8 @@ __kernel void computeLoop(
 	real ciVar_d;
 
                 //=====| coloring init
-		float coVar_il = 1.f / log(coPar_power);  // Inverse log(power).
-		float coVar_lp = log(log(coPar_bailout)); // log(log bailout).
+		real coVar_il = (real)1. / log(coPar_power);  // Inverse log(power).
+		real coVar_lp = log((real)0.5 * log((real)bailout)); // log(log escape radius).
 
 
                 bool bailedOut = false;
@@ -531,11 +523,8 @@ __kernel void computeLoop(
                 if (bailedOut)
                 {
                     //=====| coloring final
-// 		// this part has to set colors[i], the components have
-// 		// to be in [0., 1.)
-//
-		float coVar_c = 0.01f * ((float)iter + coVar_il * coVar_lp - coVar_il * log(0.5f * log(dot(z, z))));
-		int4 outColor = getColor(gradient, coPar_colorDensity * 0.01f * coVar_c, nColors);
+		real coVar_c = (real)iter + coVar_il * coVar_lp - coVar_il * log((real)0.5 * log(dot(z, z)));
+		outColor += getColor(gradient, coPar_colorDensity * 0.01f * coVar_c, nColors);
 
 		        }
                 else

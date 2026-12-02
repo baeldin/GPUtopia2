@@ -1,14 +1,12 @@
 __parameters:
-float parameter expR = 2.;
-float parameter expI = 0.;
+complex parameter exponent = (2., 0.);
 __init:
 //=====| fractal formula init
         complex z = z0;
-        complex exp1 = (complex)(@expR, @expI);   
 __loop:
 //=========| fractal formula loop
             z = fabs(z);
-            z = cpow(z, exp1) + z0;
+            z = cpow(z, @exponent) + z0;
 __bailout:
 //=| factal bailout function
     // must always define bailedOut!!!
