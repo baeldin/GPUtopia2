@@ -50,18 +50,15 @@ int4 toIntColor(const float4 color)
 		(int)(256 * color.w));
 }
 
-// get a color from a gradient via linear interpolation
-// TODO: figure out why the function fails at the rollover point
-int4 getColor(const __global float4* colors, const float idxIn, const int nColors)
+// get a color from a pre-linearized, 256x-scaled gradient via linear interpolation
+int4 getColor(__constant const float4* colors, const float idxIn, const int nColors)
 {
-	const float fidx = idxIn - floor(idxIn);
-	const int colorIndex1 = (int)floor(fidx * nColors) % nColors;
-	const int colorIndex2 = (colorIndex1 + 1) % nColors;
-	float4 outColor = sRGBtoLinear(
-		f4lerp(
-			fidx, 0.f, 1.f, //ceil(fidx), floor(fidx), 
-			colors[colorIndex1], colors[colorIndex2]));
-	return toIntColor(outColor);
+	const float scaled = (idxIn - floor(idxIn)) * (float)nColors;
+	const float f = floor(scaled);
+	const int colorIndex1 = clamp((int)f, 0, nColors - 1);
+	const int colorIndex2 = (colorIndex1 + 1 < nColors) ? colorIndex1 + 1 : 0;
+	const float frac = scaled - f;
+	return convert_int4(mix(colors[colorIndex1], colors[colorIndex2], frac));
 }
 
 #ifdef FLAME
