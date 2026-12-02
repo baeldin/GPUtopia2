@@ -266,10 +266,12 @@ int main()
 	{
 		// buddha.cl only plots orbit points; in flame mode the tonemapping
 		// used to turn every pixel without a hit into NaN, which crashed the
-		// compositor's table lookup.
+		// compositor's table lookup. Use warmup > 0 so corners stay empty even
+		// now that buddha.cl maps row 0 in-bounds.
 		L().cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/buddha.cl";
 		L().markChanged(Change::Fragments);
 		L().cf.mode = 1;
+		L().cf.flameWarmup = 10;
 		L().markChanged(Change::Code);
 		runUntilIdle(app);
 		CHECK(L().fractalKernelReady && L().cf.status.done);
@@ -295,6 +297,7 @@ int main()
 		CHECK(transferLUTIndex(std::nanf("")) == 0);
 		CHECK(transferLUTIndex(-1.f) == 0);
 		CHECK(transferLUTIndex(INFINITY) == transferLUTSize - 1);
+		L().cf.flameWarmup = 0;
 	}
 
 	std::printf("P tonemap change during a long render job\n");

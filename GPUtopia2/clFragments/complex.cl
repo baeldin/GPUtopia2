@@ -33,18 +33,24 @@ inline complex cdiv(const complex z1, const complex z2)
 
 // ANALYTICAL FUNCTIONS
 // complex log
-inline complex clog(const complex z) { return (complex)(log(abs(z)), carg(z)); }
+inline complex clog(const complex z) { return (complex)((real)0.5 * log(dot(z, z)), atan2(z.y, z.x)); }
 inline complex cln(const complex z) { return clog(z); }
-inline complex clog2(const complex z) { return 1.f / log(2.f) * clog(z); }
-inline complex clog10(const complex z) { return 1.f / log(10.f) * clog(z); }
+inline complex clog2(const complex z) { return (real)(1.0 / 0.693147180559945309417232121458176568) * clog(z); }
+inline complex clog10(const complex z) { return (real)(1.0 / 2.302585092994045684017991454684364208) * clog(z); }
 
 // complex exp, sin, cos, tan, pow
-inline complex cexp(const complex z) { return exp(z.x) * (complex)(cos(z.y), sin(z.y)); }
+inline complex cexp(const complex z)
+{
+	real c;
+	const real s = sincos(z.y, &c);
+	return exp(z.x) * (complex)(c, s);
+}
 inline complex csin(const complex z) {
-	return
-		-0.5f * (
-			exp(-z.y) * (complex)(-sin(z.x), cos(z.x)) -
-			exp(z.y) * (complex)(sin(z.x), cos(z.x)));
+	real cx;
+	const real sx = sincos(z.x, &cx);
+	const real ey = exp(z.y);
+	const real inv_ey = (real)1.0 / ey;
+	return (complex)((real)0.5 * sx * (ey + inv_ey), (real)0.5 * cx * (ey - inv_ey));
 }
 inline complex ccos(complex z) {
 	z.x -= half_pi;
@@ -60,7 +66,20 @@ inline complex __attribute__((overloadable)) cpow(const real x, const complex z)
 }
 inline complex __attribute__((overloadable)) cpow(const complex z, const real x)
 {
-	const real powxz = pow(abs(z), x);
-	return (complex)(cos(angle(z) * x) * powxz,	sin(angle(z) * x) * powxz);
+	if (x == (real)2) return cmul(z, z);
+	if (x == (real)3) return cmul(cmul(z, z), z);
+	if (x == (real)4) { const complex z2 = cmul(z, z); return cmul(z2, z2); }
+	if (x == (real)1) return z;
+	if (x == (real)0) return (complex)((real)1, (real)0);
+	const real powxz = pow(dot(z, z), (real)0.5 * x);
+	const real theta = atan2(z.y, z.x) * x;
+	real c;
+	const real s = sincos(theta, &c);
+	return powxz * (complex)(c, s);
 }
-inline complex __attribute__((overloadable)) cpow(complex z1, complex z2) { return cexp(cmul(z2, clog(z1))); }
+inline complex __attribute__((overloadable)) cpow(const complex z1, const complex z2)
+{
+	if (z2.y == (real)0)
+		return cpow(z1, z2.x);
+	return cexp(cmul(z2, clog(z1)));
+}

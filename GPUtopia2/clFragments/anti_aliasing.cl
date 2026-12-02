@@ -2,13 +2,13 @@
 // calculating subpixel coordinates of samples
 
 real fracf(const real x) { return x - floor(x); }
-real absf(const real x) { return x * sign(x); }
-real2 absf2(const real2 x) { return x * sign(x); }
+real absf(const real x) { return fabs(x); }
+real2 absf2(const real2 x) { return fabs(x); }
 
 real __attribute__((overloadable)) tent(real x) {
-    x = 2.f * x - 1.f;
-    if (x == 0) { return 0.f; }
-    return x / sqrt(absf(x)) - sign(x);
+    x = (real)2.f * x - (real)1.f;
+    if (x == (real)0.f) { return (real)0.f; }
+    return copysign((real)1.f - sqrt(fabs(x)), -x);
 }
 
 real2 __attribute__((overloadable)) tent(const real2 v) {
@@ -88,9 +88,22 @@ __constant int bit_offset = 11;
 __constant float R2scale = 1.0f / (1 << 24);
 __constant int bit_offset = 40;
 #endif
+#define R2_STEP_X 13925035116211876495ul
+#define R2_STEP_Y 10511698010929265437ul
+
+inline ulong2 R2_init(const uint idx, const uint s)
+{
+    return (ulong2)(
+        R2_STEP_X * (ulong)s + lowbias64(2 * (ulong)idx),
+        R2_STEP_Y * (ulong)s + lowbias64(2 * (ulong)idx + 1));
+}
+
+inline real2 R2_from_state(const ulong2 state)
+{
+    return (real2)((state.x >> bit_offset) * R2scale, (state.y >> bit_offset) * R2scale);
+}
+
 real2 R2_offset(const uint idx, const uint s)
 {
-    const ulong R2offsetx = 13925035116211876495ul * (ulong)s + (ulong)lowbias64(2 * idx);
-    const ulong R2offsety = 10511698010929265437ul * (ulong)s + (ulong)lowbias64(2 * idx + 1);
-    return (real2)((R2offsetx >> bit_offset) * R2scale, (R2offsety >> bit_offset) * R2scale);
+    return R2_from_state(R2_init(idx, s));
 }
