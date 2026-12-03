@@ -1,180 +1,279 @@
 #include "gradient.h"
 
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+
+namespace
+{
+	inline int clampLocation(int loc, int length)
+	{
+		return std::clamp(loc, 0, std::max(0, length - 1));
+	}
+
+	inline color clampColor(const color& c)
+	{
+		return color(
+			std::clamp(c.r, 0.f, 1.f),
+			std::clamp(c.g, 0.f, 1.f),
+			std::clamp(c.b, 0.f, 1.f),
+			1.f);
+	}
+
+	inline int floorDiv(int a, int b)
+	{
+		return (a >= 0) ? (a / b) : -((-a + b - 1) / b);
+	}
+
+	void syncIdentityIndices(Gradient& g)
+	{
+		g.nodeCount = static_cast<int>(g.nodeLocations.size());
+		g.nodeIndex.resize(g.nodeCount);
+		g.fillOrder.resize(g.nodeCount);
+		for (int i = 0; i < g.nodeCount; ++i)
+		{
+			g.nodeIndex[i] = i;
+			g.fillOrder[i] = i;
+		}
+		g.nodeLocationsOld = g.nodeLocations;
+		if (g.nodeCount == 0)
+			g.nodeHighlight = -1;
+		else
+			g.nodeHighlight = std::clamp(g.nodeHighlight, 0, g.nodeCount - 1);
+	}
+
+	void sortNodesByLocation(Gradient& g)
+	{
+		const size_t n = std::min(g.nodeColors.size(), g.nodeLocations.size());
+		g.nodeColors.resize(n);
+		g.nodeLocations.resize(n);
+		std::vector<size_t> perm(n);
+		std::iota(perm.begin(), perm.end(), 0);
+		std::stable_sort(perm.begin(), perm.end(), [&](size_t a, size_t b) {
+			return g.nodeLocations[a] < g.nodeLocations[b];
+		});
+		std::vector<int> sortedLocs(n);
+		std::vector<color> sortedCols(n);
+		for (size_t i = 0; i < n; ++i)
+		{
+			sortedLocs[i] = clampLocation(g.nodeLocations[perm[i]], g.length);
+			sortedCols[i] = clampColor(g.nodeColors[perm[i]]);
+		}
+		g.nodeLocations = std::move(sortedLocs);
+		g.nodeColors = std::move(sortedCols);
+		syncIdentityIndices(g);
+	}
+}
 
 bool pixelInImage(const int x, const int y, const int sizeX, const int sizeY)
 {
-	return (x >= 0 && x < sizeX && y >= 0 && y < sizeY) ? true : false;
+	return (x >= 0 && x < sizeX && y >= 0 && y < sizeY);
 }
 
 int Gradient::getIndex(const std::vector<int>& v, const int K) const
 {
-	auto it = find(v.begin(), v.end(), K);
-	return it - v.begin();
+	auto it = std::find(v.begin(), v.end(), K);
+	return static_cast<int>(it - v.begin());
 }
 
-
-Gradient::Gradient(int length_, std::vector<color> colors_, std::vector<int> locations_) {
-	length = length_;
-	nodeColors = colors_;
-	nodeLocations = locations_;
-	nodeCount = locations_.size();
-	nodeLocationsOld = nodeLocations;
-	nodeIndex = std::vector<int>(nodeCount);
-	fillOrder = std::vector<int>(nodeCount);
-	for (int ii = 0; ii < nodeCount; ii++)
-	{
-		nodeIndex[ii] = ii;
-	}
-	fillOrder = getFillOrder(nodeLocations);
+Gradient::Gradient(int length_, std::vector<color> colors_, std::vector<int> locations_)
+{
+	length = std::max(1, length_);
+	const size_t n = std::min(colors_.size(), locations_.size());
+	nodeColors.assign(colors_.begin(), colors_.begin() + n);
+	nodeLocations.assign(locations_.begin(), locations_.begin() + n);
+	sortNodesByLocation(*this);
 	fill();
 }
 
 Gradient::Gradient(const gradientContainer& gc)
 {
-	this->name = gc.name;
-	this->length = gc.length;
-	// nodeCount drives the fill order and the interpolation; left at its
-	// default, a loaded gradient (undo, File > Open) used only its first 4 nodes
-	this->nodeCount = static_cast<int>(std::min(gc.colors.size(), gc.indices.size()));
-	this->nodeIndex = std::vector<int>(nodeCount);
-	for (int ii = 0; ii < nodeCount; ii++)
+	name = gc.name;
+	length = std::max(1, gc.length);
+	const size_t n = std::min(gc.colors.size(), gc.indices.size());
+	nodeColors.reserve(n);
+	nodeLocations.reserve(n);
+	for (size_t ii = 0; ii < n; ii++)
 	{
-		this->nodeColors.push_back(color(gc.colors[ii]));
-		this->nodeLocations.push_back(gc.indices[ii]);
-		nodeIndex[ii] = ii;
+		nodeColors.push_back(color(static_cast<uint32_t>(gc.colors[ii])));
+		nodeLocations.push_back(gc.indices[ii]);
 	}
-	this->nodeLocationsOld = this->nodeLocations;
-	fillOrder = getFillOrder(nodeLocations);
-	this->fill();
+	sortNodesByLocation(*this);
+	fill();
 }
 
-std::vector<int> Gradient::getFillOrder(const std::vector<int>& nodeLocations)
+std::vector<int> Gradient::getFillOrder(const std::vector<int>& locs)
 {
-	std::vector<int> fO(nodeCount);
-	int ll = 0;
-	for (int ii = 0; ii <= length; ii++)
-	{
-		for (int jj = 0; jj < nodeCount; jj++)
-		{
-			//cout << nodeLocations[jj] << " " << ii << "\n";
-			if (nodeLocations[jj] == ii)
-			{
-				//cout << "fillOrder[" << ii << "] = " << ll << "\n";
-				fO[jj] = ll;
-				ll++;
-			}
-		}
-	}
-	return fO;
+	const int n = static_cast<int>(locs.size());
+	std::vector<int> order(n);
+	std::iota(order.begin(), order.end(), 0);
+	std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+		return locs[a] < locs[b];
+	});
+	std::vector<int> rank(n);
+	for (int i = 0; i < n; ++i)
+		rank[order[i]] = i;
+	return rank;
 }
 
 void Gradient::fill()
 {
-	// this->print();
-	// fillOrder = this->getFillOrder(nodeLocation);
 	fine_indices.resize(fineLength);
 	fineColors.resize(fineLength);
+	const float invFine = (fineLength > 0) ? (1.f / static_cast<float>(fineLength)) : 0.f;
 	for (int ii = 0; ii < fineLength; ii++)
 	{
 		fine_indices[ii] = ii;
-		fineColors[ii] = get_color_cubic((float)ii / (float)fineLength);
+		fineColors[ii] = get_color_cubic(static_cast<float>(ii) * invFine);
 	}
-	//print();
+}
+
+int Gradient::addNode(int location, const color& col)
+{
+	location = clampLocation(location, length);
+	const color c = clampColor(col);
+	auto it = std::upper_bound(nodeLocations.begin(), nodeLocations.end(), location);
+	const int insertIdx = static_cast<int>(it - nodeLocations.begin());
+	nodeLocations.insert(it, location);
+	nodeColors.insert(nodeColors.begin() + insertIdx, c);
+	if (nodeHighlight >= insertIdx)
+		nodeHighlight++;
+	syncIdentityIndices(*this);
+	fill();
+	return insertIdx;
+}
+
+bool Gradient::removeNode(int index)
+{
+	if (nodeCount <= 1 || index < 0 || index >= nodeCount)
+		return false;
+	nodeLocations.erase(nodeLocations.begin() + index);
+	nodeColors.erase(nodeColors.begin() + index);
+	if (nodeHighlight == index)
+		nodeHighlight = std::min(index, nodeCount - 2);
+	else if (nodeHighlight > index)
+		nodeHighlight--;
+	syncIdentityIndices(*this);
+	fill();
+	return true;
+}
+
+int Gradient::moveNode(int index, int newLocation, const color& newColor)
+{
+	if (index < 0 || index >= nodeCount)
+		return index;
+	nodeLocations[index] = clampLocation(newLocation, length);
+	nodeColors[index] = clampColor(newColor);
+
+	int cur = index;
+	while (cur > 0 && nodeLocations[cur] < nodeLocations[cur - 1])
+	{
+		std::swap(nodeLocations[cur], nodeLocations[cur - 1]);
+		std::swap(nodeColors[cur], nodeColors[cur - 1]);
+		if (nodeHighlight == cur)
+			nodeHighlight = cur - 1;
+		else if (nodeHighlight == cur - 1)
+			nodeHighlight = cur;
+		--cur;
+	}
+	while (cur + 1 < nodeCount && nodeLocations[cur] > nodeLocations[cur + 1])
+	{
+		std::swap(nodeLocations[cur], nodeLocations[cur + 1]);
+		std::swap(nodeColors[cur], nodeColors[cur + 1]);
+		if (nodeHighlight == cur)
+			nodeHighlight = cur + 1;
+		else if (nodeHighlight == cur + 1)
+			nodeHighlight = cur;
+		++cur;
+	}
+	nodeLocationsOld = nodeLocations;
+	fill();
+	return cur;
+}
+
+void Gradient::invert()
+{
+	for (int i = 0; i < nodeCount; ++i)
+	{
+		nodeColors[i] = color(
+			1.f - std::clamp(nodeColors[i].r, 0.f, 1.f),
+			1.f - std::clamp(nodeColors[i].g, 0.f, 1.f),
+			1.f - std::clamp(nodeColors[i].b, 0.f, 1.f),
+			1.f);
+	}
+	fill();
+}
+
+void Gradient::reverse()
+{
+	if (nodeCount <= 0)
+		return;
+	const int maxLoc = std::max(0, length - 1);
+	for (int i = 0; i < nodeCount; ++i)
+		nodeLocations[i] = std::clamp(maxLoc - nodeLocations[i], 0, maxLoc);
+	std::reverse(nodeLocations.begin(), nodeLocations.end());
+	std::reverse(nodeColors.begin(), nodeColors.end());
+	if (nodeHighlight >= 0 && nodeHighlight < nodeCount)
+		nodeHighlight = (nodeCount - 1) - nodeHighlight;
+	syncIdentityIndices(*this);
+	fill();
 }
 
 void Gradient::print() const
 {
 	std::cout << "Printing gradient indices and colors:\n";
-	std::cout << "============== raw ==================\n";
-	std::cout << "Index, Pos in Sequence, Location, (r, g, b)\n";
+	std::cout << "=====================================\n";
+	std::cout << "Index, Location, (r, g, b)\n";
 	for (int ii = 0; ii < nodeCount; ii++)
 	{
-		std::cout << nodeIndex[ii] << ", " << fillOrder[ii] << ", " << nodeLocations[ii] << ", " << nodeColors[ii] << "\n";
-		int idx = idxOfNodeOrd(ii);
-		int loc = locOfNodeOrd(ii);
-		//std::cout << ii << ", " << idx << ", " << loc << ", " << nodeColors[idx] << "\n";
-	}
-	std::cout << "============== ordered ==============\n";
-	for (int ii = 0; ii < nodeCount; ii++)
-	{
-		int idx = idxOfNodeOrd(ii);
-		int loc = locOfNodeOrd(ii);
-		// std::cout << idx << ", " << ii << ", " << loc << ", " << nodeColors[idx] << "\n";
-		std::cout << idx << "(" << fillOrder[ii] << ", " << nodeIndex[ii] << "): (" << nodeColors[ii].r << ", " << nodeColors[ii].g << ", " << nodeColors[ii].b << ")\n";
+		std::cout << ii << ", " << nodeLocations[ii] << ", ("
+			<< nodeColors[ii].r << ", " << nodeColors[ii].g << ", " << nodeColors[ii].b << ")\n";
 	}
 	std::cout << "=====================================\n";
 }
 
-//const char* printUF() const
-//{
-//	std::string outStr = "";
-//	outStr += "Printing UF Gradient Format\n";
-//	outStr += "===========================\n";
-//	outStr += name + " {\n";
-//	outStr += "gradient:\n";
-//	outStr += "title=" + name + " smooth=yes,\n";
-//	for (int ii = 0; ii < nodeLocation.size(); ii++)
-//	{
-//		outStr += "index = " + std::to_string(nodeLocation[ii]) + " color = " + std::to_string(nodeColors[ii].toInt()) + "\n";
-//	}
-//	outStr += "}\n";
-//	const char* outChar = outStr.c_str();
-//	return outChar;
-//}
-
 void Gradient::print_fine() const
 {
-	cout << "Printing gradient indices and colors:\n";
-	cout << "=====================================\n";
-	unsigned int ii = 0;
-	for (int idx : fine_indices)
+	std::cout << "Printing gradient indices and colors:\n";
+	std::cout << "=====================================\n";
+	for (size_t ii = 0; ii < fine_indices.size(); ++ii)
 	{
-		cout << idx << ": (" << fineColors[ii].r << ", " << fineColors[ii].g << ", " << fineColors[ii].b << ")\n";
-		ii++;
+		std::cout << fine_indices[ii] << ": (" << fineColors[ii].r << ", " << fineColors[ii].g << ", " << fineColors[ii].b << ")\n";
 	}
-	cout << "=====================================\n";
+	std::cout << "=====================================\n";
 }
 
-// check the locations of the nodes and update fillOrder if necessary
 void Gradient::checkNodeOrder()
 {
-	bool locationsChanged = false;
-	for (int ii = 0; ii < nodeCount; ii++)
+	bool needsSort = (static_cast<int>(nodeLocations.size()) != nodeCount)
+		|| (nodeLocations.size() != nodeLocationsOld.size());
+	if (!needsSort)
 	{
-		if (!nodeLocations[ii] == nodeLocationsOld[ii])
+		for (int ii = 0; ii < nodeCount; ii++)
 		{
-			locationsChanged = true;
-			break;
-		}
-	}
-	if (locationsChanged)
-	{
-		fillOrder = this->getFillOrder(nodeLocations);
-		for (int ii = 0; ii < nodeCount - 1; ii++)
-		{
-			if (nodeLocations[ii] > nodeLocations[ii + 1])
+			if (nodeLocations[ii] != nodeLocationsOld[ii] ||
+				(ii + 1 < nodeCount && nodeLocations[ii] > nodeLocations[ii + 1]))
 			{
-				std::swap(nodeLocations[ii], nodeLocations[ii + 1]);
-				std::swap(nodeColors[ii], nodeColors[ii + 1]);
+				needsSort = true;
+				break;
 			}
 		}
-		fillOrder = this->getFillOrder(nodeLocations);
-		nodeLocationsOld = nodeLocations;
 	}
+	if (needsSort)
+		sortNodesByLocation(*this);
 }
 
 std::vector<color> Gradient::draw(const int sizeX, const int sizeY) const
 {
-	// fill a small image with the gradient
 	std::vector<color> gradient_picture(sizeX * sizeY);
+	if (sizeX <= 0 || sizeY <= 0)
+		return gradient_picture;
+	std::vector<color> row(sizeX);
+	const float invX = 1.f / static_cast<float>(sizeX);
 	for (int ii = 0; ii < sizeX; ii++)
-	{
-		color current_color = get_color((float)ii / sizeX);
-		for (int jj = 0; jj < sizeY; jj++)
-		{
-			gradient_picture[sizeX * jj + ii] = current_color;
-		}
-	}
+		row[ii] = get_color(static_cast<float>(ii) * invX);
+	for (int jj = 0; jj < sizeY; jj++)
+		std::copy(row.begin(), row.end(), gradient_picture.begin() + static_cast<size_t>(jj) * sizeX);
 	return gradient_picture;
 }
 
@@ -184,15 +283,17 @@ std::vector<std::vector<int>> Gradient::getClickDotCoordinates(const int sizeX, 
 		std::vector<int>(sizeX * sizeY, -1),
 		std::vector<int>(sizeX * sizeY, -1),
 		std::vector<int>(sizeX * sizeY, -1) };
-	float scaleX = (float)sizeX / length;
+	if (sizeX <= 0 || sizeY <= 0 || length <= 0)
+		return gradientPictureClickZones;
+	const float scaleX = static_cast<float>(sizeX) / static_cast<float>(length);
 	for (int jj = 0; jj < nodeCount; jj++)
 	{
-		int dotYValues[3] = {
-			std::max<int>(0, (int)((1.f - nodeColors[jj].r) * (sizeY - 1))),
-			std::max<int>(0, (int)((1.f - nodeColors[jj].g) * (sizeY - 1))),
-			std::max<int>(0, (int)((1.f - nodeColors[jj].b) * (sizeY - 1))) };
-		int dotXValue = nodeLocations[jj] * scaleX;
-		int dotHalfSize = 3;
+		const int dotYValues[3] = {
+			std::clamp(static_cast<int>((1.f - nodeColors[jj].r) * (sizeY - 1)), 0, sizeY - 1),
+			std::clamp(static_cast<int>((1.f - nodeColors[jj].g) * (sizeY - 1)), 0, sizeY - 1),
+			std::clamp(static_cast<int>((1.f - nodeColors[jj].b) * (sizeY - 1)), 0, sizeY - 1) };
+		const int dotXValue = static_cast<int>(nodeLocations[jj] * scaleX);
+		const int dotHalfSize = 3;
 		for (int x = -dotHalfSize; x <= dotHalfSize; x++)
 		{
 			for (int y = -dotHalfSize; y <= dotHalfSize; y++)
@@ -201,9 +302,8 @@ std::vector<std::vector<int>> Gradient::getClickDotCoordinates(const int sizeX, 
 				{
 					if (pixelInImage(dotXValue + x, dotYValues[kk] + y, sizeX, sizeY))
 					{
-						int pixelIndex = sizeX * (dotYValues[kk] + y) + dotXValue + x;
-						// cout << pixelIndex << " gets click zone value " << jj << "\n";
-						gradientPictureClickZones[kk][pixelIndex] = nodeIndex[jj];
+						const int pixelIndex = sizeX * (dotYValues[kk] + y) + dotXValue + x;
+						gradientPictureClickZones[kk][pixelIndex] = jj;
 					}
 				}
 			}
@@ -214,42 +314,51 @@ std::vector<std::vector<int>> Gradient::getClickDotCoordinates(const int sizeX, 
 
 std::vector<std::vector<color>> Gradient::drawWithRGBlines(const int sizeX, const int sizeY) const
 {
-	// fill a small image with the gradient
-	float scaleX = (float)sizeX / length;
-	std::vector<std::vector<color>> gradientPictures = { std::vector<color>(sizeX * sizeY), std::vector<color>(sizeX * sizeY), std::vector<color>(sizeX * sizeY) };
+	std::vector<std::vector<color>> gradientPictures = {
+		std::vector<color>(sizeX * sizeY),
+		std::vector<color>(sizeX * sizeY),
+		std::vector<color>(sizeX * sizeY) };
+	if (sizeX <= 0 || sizeY <= 0 || length <= 0)
+		return gradientPictures;
+	const float scaleX = static_cast<float>(sizeX) / static_cast<float>(length);
+	const float invX = 1.f / static_cast<float>(sizeX);
 	for (int ii = 0; ii < sizeX; ii++)
 	{
-		color current_color = get_color((float)ii / sizeX);
-		int curveValues[3] = {
-			std::max<int>(0, (int)((1.f - current_color.r) * (sizeY - 1))),
-			std::max<int>(0, (int)((1.f - current_color.g) * (sizeY - 1))),
-			std::max<int>(0, (int)((1.f - current_color.b) * (sizeY - 1))) };
+		const color current_color = get_color(static_cast<float>(ii) * invX);
+		const int curveValues[3] = {
+			std::clamp(static_cast<int>((1.f - current_color.r) * (sizeY - 1)), 0, sizeY - 1),
+			std::clamp(static_cast<int>((1.f - current_color.g) * (sizeY - 1)), 0, sizeY - 1),
+			std::clamp(static_cast<int>((1.f - current_color.b) * (sizeY - 1)), 0, sizeY - 1) };
+		const color dashCol = (ii % 4 < 2) ? color(0.f, 1.f) : color(1.f, 1.f);
 		for (int jj = 0; jj < sizeY; jj++)
 		{
-			gradientPictures[0][sizeX * jj + ii] = (jj == curveValues[0]) ? (ii % 4 < 2) ? color(0.f) : color(1.f) : current_color;
-			gradientPictures[1][sizeX * jj + ii] = (jj == curveValues[1]) ? (ii % 4 < 2) ? color(0.f) : color(1.f) : current_color;
-			gradientPictures[2][sizeX * jj + ii] = (jj == curveValues[2]) ? (ii % 4 < 2) ? color(0.f) : color(1.f) : current_color;
+			const int idx = sizeX * jj + ii;
+			gradientPictures[0][idx] = (jj == curveValues[0]) ? dashCol : current_color;
+			gradientPictures[1][idx] = (jj == curveValues[1]) ? dashCol : current_color;
+			gradientPictures[2][idx] = (jj == curveValues[2]) ? dashCol : current_color;
 		}
 	}
-	for (int jj = 0; jj < nodeColors.size(); jj++)
+	for (int jj = 0; jj < nodeCount; jj++)
 	{
-		int dotYValues[3] = {
-			std::max<int>(0, (int)((1.f - nodeColors[jj].r) * (sizeY - 1))),
-			std::max<int>(0, (int)((1.f - nodeColors[jj].g) * (sizeY - 1))),
-			std::max<int>(0, (int)((1.f - nodeColors[jj].b) * (sizeY - 1))) };
-		int dotXValue = (float)nodeLocations[jj] * scaleX;
-		int dotHalfSize = (nodeHighlight == jj) ? 4 : 3;
+		const int dotYValues[3] = {
+			std::clamp(static_cast<int>((1.f - nodeColors[jj].r) * (sizeY - 1)), 0, sizeY - 1),
+			std::clamp(static_cast<int>((1.f - nodeColors[jj].g) * (sizeY - 1)), 0, sizeY - 1),
+			std::clamp(static_cast<int>((1.f - nodeColors[jj].b) * (sizeY - 1)), 0, sizeY - 1) };
+		const int dotXValue = static_cast<int>(static_cast<float>(nodeLocations[jj]) * scaleX);
+		const int dotHalfSize = (nodeHighlight == jj) ? 4 : 3;
 		for (int x = -dotHalfSize; x <= dotHalfSize; x++)
 		{
 			for (int y = -dotHalfSize; y <= dotHalfSize; y++)
 			{
-				color frameColor = (nodeHighlight == jj) ? ((x + y) % 2 == 0) ? color(1.f, 1.f) : color(0.f, 1.f) : color(0.f, 1.f);
-				color dotColor = (std::max<int>(std::abs(x), std::abs(y)) >= 3) ? frameColor : color(0.5f, 1.f);
+				const color frameColor = (nodeHighlight == jj)
+					? (((x + y) % 2 == 0) ? color(1.f, 1.f) : color(0.f, 1.f))
+					: color(0.f, 1.f);
+				const color dotColor = (std::max(std::abs(x), std::abs(y)) >= 3) ? frameColor : color(0.5f, 1.f);
 				for (int kk = 0; kk < 3; kk++)
 				{
 					if (pixelInImage(dotXValue + x, dotYValues[kk] + y, sizeX, sizeY))
 					{
-						int pixelIndex = sizeX * (dotYValues[kk] + y) + dotXValue + x;
+						const int pixelIndex = sizeX * (dotYValues[kk] + y) + dotXValue + x;
 						gradientPictures[kk][pixelIndex] = dotColor;
 					}
 				}
@@ -258,321 +367,95 @@ std::vector<std::vector<color>> Gradient::drawWithRGBlines(const int sizeX, cons
 	}
 	return gradientPictures;
 }
-//std::vector<std::vector<color>> drawWithHSVlines(const int sizeX, const int sizeY) const
-//{
-//	// fill a small image with the gradient
-//	std::vector<std::vector<color>> gradientPictures = { std::vector<color>(sizeX * sizeY), std::vector<color>(sizeX * sizeY), std::vector<color>(sizeX * sizeY) };
-//	for (int ii = 0; ii < sizeX; ii++)
-//	{
-//		color current_color = get_color((float)ii / sizeX);
-//		colorHSV currentHSV = colorHSV(current_color);
-//		int curveValues[3] = {
-//			std::max<float>(0, (int)((1.f - currentHSV.h / 360.f) * (sizeY - 1))),
-//			std::max<float>(0, (int)((1.f - currentHSV.s) * (sizeY - 1))),
-//			std::max<float>(0, (int)((1.f - currentHSV.v) * (sizeY - 1))) };
-//		for (int jj = 0; jj < sizeY; jj++)
-//		{
-//			gradientPictures[0][sizeX * jj + ii] = (jj == curveValues[0]) ? (ii % 4 < 2) ? color(0) : color(1) : current_color;
-//			gradientPictures[1][sizeX * jj + ii] = (jj == curveValues[1]) ? (ii % 4 < 2) ? color(0) : color(1) : current_color;
-//			gradientPictures[2][sizeX * jj + ii] = (jj == curveValues[2]) ? (ii % 4 < 2) ? color(0) : color(1) : current_color;
-//		}
-//	}
-//	return gradientPictures;
-//}
 
 void Gradient::drawRline(const int sizeX, const int sizeY, std::vector<color> gradientImg) const
 {
+	if (sizeX <= 0 || sizeY <= 0)
+		return;
 	for (int ii = 0; ii < sizeX; ii++)
 	{
-		color current_color = get_color((float)ii / sizeX);
-		int curveValue = std::max(0, (int)((1.f - current_color.r) * (sizeY - 1)));
-		color lineColor = (ii % 2 == 0) ? color(0.f) : color(1.f);
+		const color current_color = get_color(static_cast<float>(ii) / static_cast<float>(sizeX));
+		const int curveValue = std::clamp(static_cast<int>((1.f - current_color.r) * (sizeY - 1)), 0, sizeY - 1);
+		const color lineColor = (ii % 2 == 0) ? color(0.f, 1.f) : color(1.f, 1.f);
 		gradientImg[curveValue * sizeX + ii] = lineColor;
 		gradientImg[0] = color(1, 1, 1);
 	}
 }
+
 color Gradient::get_color(float xidx) const
 {
-	//cout << "Getting color\n";
-	unsigned int search_index = 0;
-	int lower_idx = 0;
-	int higher_idx = 0;
-	color lower_col, higher_col;
-	if (xidx > 1 || xidx < 0) {
-		xidx = xidx - floor(xidx);
-	}
-	float xidx_scaled = (float)this->fineLength * xidx;
-	if (xidx_scaled < (float)fine_indices[0])
-	{
-		lower_idx = fine_indices.back() - length;
-		lower_col = fineColors.back();
-		higher_idx = fine_indices[0];
-		higher_col = fineColors[0];
-	}
-	else if (xidx_scaled > (float)fine_indices.back())
-	{
-		lower_idx = fine_indices.back();
-		lower_col = fineColors.back();
-		higher_idx = fine_indices[0] + length;
-		higher_col = fineColors[0];
-	}
-	else
-	{
-		for (int idx : fine_indices)
-		{
-
-			if (xidx_scaled == (float)idx)
-			{
-				//cout << "Perfect hit, xidx_scaled: " << xidx_scaled << ", idx: " << idx << "\n";
-				return this->fineColors[(size_t)search_index];
-			}
-			else if ((float)idx > xidx_scaled)
-			{
-				lower_idx = fine_indices[search_index - 1];
-				lower_col = fineColors[search_index - 1];
-				higher_idx = fine_indices[search_index];
-				higher_col = fineColors[search_index];
-				break;
-			}
-			search_index++;
-		}
-
-	}
-	//cout << "Linear fine indices: " << fine_indices[search_index - 1] << " " << fine_indices[search_index - 1] << "\n";
-	float idx_fac = (xidx_scaled - (float)lower_idx) / ((float)higher_idx - (float)lower_idx);
+	if (fineColors.empty())
+		return color(0.f, 0.f, 0.f);
+	const int n = static_cast<int>(fineColors.size());
+	if (n == 1)
+		return fineColors[0];
+	xidx -= std::floor(xidx);
+	if (xidx >= 1.f || xidx < 0.f)
+		xidx = 0.f;
+	const float scaled = xidx * static_cast<float>(n);
+	const int i0 = static_cast<int>(std::floor(scaled)) % n;
+	const int i1 = (i0 + 1) % n;
+	const float frac = scaled - std::floor(scaled);
+	const color& c0 = fineColors[i0];
+	const color& c1 = fineColors[i1];
 	return color(
-		lower_col.r + idx_fac * (higher_col.r - lower_col.r),
-		lower_col.g + idx_fac * (higher_col.g - lower_col.g),
-		lower_col.b + idx_fac * (higher_col.b - lower_col.b));
+		c0.r + frac * (c1.r - c0.r),
+		c0.g + frac * (c1.g - c0.g),
+		c0.b + frac * (c1.b - c0.b));
 }
 
 color Gradient::get_color(float xidx, const float density, const float offset, const bool repeat) const
 {
 	xidx = xidx * density + offset;
 	if (!repeat)
-		xidx = std::min(xidx, 1.f);
+		xidx = std::clamp(xidx, 0.f, 1.f);
 	return get_color(xidx);
 }
 
-// ONLY USED FOR INTIAL FILL
 color Gradient::get_color_cubic(float xidx) const
 {
-	xidx = (xidx > 1 || xidx < 0) ? xidx - floor(xidx) : xidx;
-	float xidx_scaled = (float)this->length * xidx;
-	float firstNodeLocation = (float)locOfNodeOrd(0); // pos of first node in draw order
-	float lastNodeLocation = (float)locOfNodeOrd(nodeCount - 1); // pos of last node in draw order
-	unsigned int nextIndex = 0;
-	if (xidx_scaled > firstNodeLocation && xidx_scaled < lastNodeLocation)
-	{
-		for (int ii = 0; ii < nodeCount; ii++)
-		{
-			float idx = (float)locOfNodeOrd(ii);
-			if (xidx_scaled == idx)
-			{
-				// skip interpolation if index is hit exactly
-				return nodeColors[this->getIndex(fillOrder, nextIndex)];
-			}
-			else if (idx > xidx_scaled)
-			{
-				break;
-			}
-			nextIndex++;
-		}
+	if (nodeCount <= 0 || nodeLocations.empty() || nodeColors.empty())
+		return color(0.f, 0.f, 0.f);
+	if (nodeCount == 1 || length <= 0)
+		return clampColor(nodeColors[0]);
 
-	}
-	int peviousIndex = (nextIndex < 1) ? nextIndex + nodeCount - 1 : nextIndex - 1;
-	std::vector<float> spline_indices(4, 0.f);
-	std::vector<color> spline_colors(4, 0.f);
-	for (int jj = 0; jj < 4; jj++)
+	xidx -= std::floor(xidx);
+	if (xidx >= 1.f || xidx < 0.f)
+		xidx = 0.f;
+
+	const float x = static_cast<float>(length) * xidx;
+	// nodeLocations is kept sorted ascending in [0, length - 1].
+	// Find the first node strictly to the right of x.
+	auto it = std::upper_bound(nodeLocations.begin(), nodeLocations.end(), static_cast<int>(std::floor(x)));
+	const int nextIdx = static_cast<int>(it - nodeLocations.begin());
+
+	float sx[4];
+	color sc[4];
+	for (int k = 0; k < 4; ++k)
 	{
-		int fetch_index = nextIndex - 2 + jj;
-		fetch_index = (fetch_index < 0) ? fetch_index + nodeCount : (fetch_index >= nodeCount) ? fetch_index - nodeCount : fetch_index;
-		spline_indices[jj] = (float)nodeLocations[this->getIndex(fillOrder, fetch_index % nodeCount)];
-		spline_colors[jj] = nodeColors[this->getIndex(fillOrder, fetch_index % nodeCount)];
-		if (jj > 0) // make sure to cycle if the 4 indices contain the end and beginning
-			spline_indices[jj] = (spline_indices[jj - 1] > spline_indices[jj]) ? spline_indices[jj] + this->length : spline_indices[jj];
+		const int j = nextIdx - 2 + k;
+		const int wrap = floorDiv(j, nodeCount);
+		const int idx = j - wrap * nodeCount;
+		sx[k] = static_cast<float>(nodeLocations[idx]) + static_cast<float>(wrap * length);
+		sc[k] = nodeColors[idx];
 	}
-	if (spline_indices[1] > xidx_scaled)
-		for (auto& element : spline_indices) { element -= this->length; }
-	color ret = splined_color(spline_indices, spline_colors, xidx_scaled);
-	return ret;
+	return splined_color(sx, sc, x);
 }
 
 std::vector<color> Gradient::getGradientImg(const int width, const int height)
 {
-	std::vector<color> img(width * height, 0.f);
-	for (int y = 0; y < height; y++)
-	{
-		for (int x = 0; x < width; x++)
-		{
-			const int pixelIndex = width * y + x;
-			const float colorIndex = float(x) / float(width);
-			img[pixelIndex] = this->get_color_cubic(colorIndex);
-		}
-	}
-	return img;
+	return draw(width, height);
 }
 
 gradientContainer Gradient::toExport() const
 {
 	gradientContainer gc;
-	gc.name = this->name;
-	gc.length = this->length;
-	for (int ii = 0; ii < this->nodeColors.size(); ii++)
+	gc.name = name;
+	gc.length = length;
+	for (int ii = 0; ii < nodeCount; ii++)
 	{
-		gc.colors.push_back(this->nodeColors[ii].toUFint());
-		gc.indices.push_back(this->nodeLocations[ii]);
+		gc.colors.push_back(nodeColors[ii].toUFint());
+		gc.indices.push_back(nodeLocations[ii]);
 	}
 	return gc;
 }
-
-
-// OLD FILE CONTENS !!!! //
-//#include "gradient.h"
-//
-//// node methods
-//
-//// gradient methods
-//
-//float lerp(const float x, const float x0, const float x1,
-//	const float y0, const float y1)
-//{
-//	return ((x - x0) * y1 + (x1 - x) * y0) / (x1 - x0);
-//}
-//
-//color lerp(const float x, const float x0, const float x1,
-//	const color& c0, const color& c1)
-//{
-//	return color(
-//		lerp(x, x0, x1, c0.r, c1.r),
-//		lerp(x, x0, x1, c0.g, c1.g),
-//		lerp(x, x0, x1, c0.b, c1.b),
-//		lerp(x, x0, x1, c0.a, c1.a));
-//}
-//
-//Gradient::Gradient()
-//{
-//	Gradient(4);
-//}
-//
-//
-//// extremely crude random gradient
-//Gradient::Gradient(const int N)
-//{
-//	std::vector<int> nodeLocations(N, 0);
-//	nNodes = N;
-//	nodes.resize(N);
-//	for (int k = 0; k < N; k++)
-//	{
-//		colorNode node;
-//		fineColors.resize(fineLength);
-//		node.index = k;
-//		node.position = length / N * k;
-//		node.color = color((float)rand() / RAND_MAX, (float)rand() / RAND_MAX, (float)rand() / RAND_MAX, 1.f);
-//		//std::cout << "Set color of node " << k << " to (" << node.color.r << ", " << node.color.g << ", " <<
-//		//	node.color.b << ")\n";
-//		nodes[k] = node;
-//	}
-//	fillFine();
-//}
-//
-//void Gradient::fillFine()
-//{
-//	// normalize to float indices first
-//	if (nNodes == 1)
-//	{
-//		for (int idxFine = 0; idxFine < fineLength; idxFine++)
-//			fineColors[idxFine] = nodes[0].color;
-//	}
-//	std::vector<float> floatNodePositions(nNodes);
-//	const float invLength = 1.f / float(length);
-//	const float invFineLen = 1.f / float(fineLength);
-//	for (int nidx = 0; nidx < nNodes; nidx++)
-//		floatNodePositions[nidx] = float(nodes[nidx].position) / float(length);
-//	colorNode nodeBefore = (nodes[0].position > 0) ? nodes.back() : nodes[0]; // last node
-//	colorNode nodeAfter = (nodes[0].position > 0) ? nodes[0] : nodes[1];
-//	float floatIdxBefore = float(nodeBefore.position) * invLength;
-//	float floatIdxAfter = float(nodeAfter.position) * invLength;
-//	bool firstLeg = true;
-//	if (floatIdxBefore > floatIdxAfter && firstLeg)
-//		floatIdxBefore -= 1.f;
-//	if (floatIdxBefore > floatIdxAfter && !firstLeg)
-//		floatIdxAfter += 1.f;
-//	//std::cout << "Node before now at " << floatIdxBefore << " with color (" <<
-//	//	nodeBefore.color.r << ", " << nodeBefore.color.g << ", " << nodeBefore.color.b << ")" << std::endl;
-//	//std::cout << "Node after now at " << floatIdxAfter << " with color (" <<
-//	//	nodeAfter.color.r << ", " << nodeAfter.color.g << ", " << nodeAfter.color.b << ")" << std::endl;	
-//	float fFine = 0.f;
-//	for (int idxFine = 0; idxFine < fineLength; idxFine++)
-//	{
-//		// check if we passed a node
-//		if (fFine > floatIdxAfter)
-//		{
-//			// std::cout << "Swapping nodes at fFine = " << fFine << ".\n";
-//			int nextIdx = (nodeAfter.index == nNodes - 1) ? 0 : nodeAfter.index + 1;
-//			nodeBefore = nodeAfter;
-//			nodeAfter = nodes[nextIdx];
-//			firstLeg = false;
-//			floatIdxBefore = float(nodeBefore.position) * invLength;
-//			floatIdxAfter = float(nodeAfter.position) * invLength;
-//			if (floatIdxBefore > floatIdxAfter && firstLeg)
-//				floatIdxBefore -= 1.f;
-//			if (floatIdxBefore > floatIdxAfter && !firstLeg)
-//				floatIdxAfter += 1.f;
-//			//std::cout << "Node before now at " << floatIdxBefore << " with color (" <<
-//			//	nodeBefore.color.r << ", " << nodeBefore.color.g << ", " << nodeBefore.color.b << ")" << std::endl;
-//			//std::cout << "Node after now at " << floatIdxAfter << " with color (" <<
-//			//	nodeAfter.color.r << ", " << nodeAfter.color.g << ", " << nodeAfter.color.b << ")" << std::endl;
-//		}
-//		fFine = float(idxFine) * invFineLen;
-//		fineColors[idxFine] = lerp(fFine, floatIdxBefore, floatIdxAfter, nodeBefore.color, nodeAfter.color);
-//	}
-//}
-//
-//void Gradient::printNodes()
-//{
-//	std::cout << "Printing gradient nodes\n";
-//	std::cout << "=======================================\n";
-//	for (colorNode node : nodes)
-//	{
-//		std::cout << "Node " << node.index << " has position " << node.position << " and color (" <<
-//			node.color.r << ", " << node.color.g << ", " << node.color.b << ")\n";
-//	}
-//	std::cout << "=======================================\n";
-//}
-//
-//void Gradient::printFine()
-//{
-//	std::cout << "Printing gradient fine colors\n";
-//	std::cout << "=======================================\n";
-//	int ii = 0;
-//	for (color col : fineColors)
-//	{
-//		float fFine = float(ii) / float(fineLength);
-//		std::cout << "Color " << ii << " at fFine " << fFine << ": (" << col.r << ", " << col.g << ", " << col.b << ")\n";
-//		ii++;
-//	}
-//	std::cout << "=======================================\n";
-//}
-//
-//color Gradient::getColor(const float idxIn)
-//{
-//	const float idx = fract(idxIn);
-//	const int idxInt = int(idx * fineLength);
-//	return fineColors[idxInt];
-//}
-//
-//std::vector<color> Gradient::getGradientImg(const int width, const int height)
-//{
-//	std::vector<color> img(width * height, 0);
-//	for (int y = 0; y < height; y++)
-//	{
-//		for (int x = 0; x < width; x++)
-//		{
-//			const int pixelIndex = width * y + x;
-//			const float colorIndex = float(x) / float(width);
-//			img[pixelIndex] = this->getColor(colorIndex);
-//		}
-//	}
-//	return img;
-//}
