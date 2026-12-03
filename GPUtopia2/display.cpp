@@ -11,6 +11,7 @@
 #include "layer_manager.h"
 #include "layer_scheduler.h"
 #include "layer_sync.h"
+#include "param_explorer.h"
 #include "settingsPanels.h"
 #include "viewport_input.h"
 
@@ -31,14 +32,16 @@ namespace
 	void drawPanels(AppState& app, ImFont* font_mono)
 	{
 		FractalLayer& L = app.active();
-		formulaSettingsWindow(L);
-		outsideSettingsWindow(L);
-		insideSettingsWindow(L);
+		paramExplorer::beginPanels(app);
+		formulaSettingsWindow(L, app.paramExplorer);
+		outsideSettingsWindow(L, app.paramExplorer);
+		insideSettingsWindow(L, app.paramExplorer);
 		imageSettingsWindow(L);
 		flameRenderSettingsWindow(L);
 		infoWindow(L, app.nav, font_mono);
 		gradientWindow(L);
 		layers::drawLayerWindow(app);
+		paramExplorer::drawExplorerWindow(app);
 	}
 }
 
@@ -62,6 +65,7 @@ namespace mainView
 		drawPanels(app, font_mono);
 		layerSync::applyChanges(app);
 		scheduler::step(app);
+		paramExplorer::drawPreviewWindow(app);
 		compositor::compositeAndUpload(app);
 		input::handleMouse(app);
 		ImGui::Image((void*)(intptr_t)compositor::viewportTexture(app), ImVec2(

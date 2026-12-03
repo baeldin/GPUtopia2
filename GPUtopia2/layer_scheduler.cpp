@@ -5,6 +5,7 @@
 
 #include "compositor.h"
 #include "log.h"
+#include "param_explorer.h"
 
 namespace scheduler
 {
@@ -121,6 +122,11 @@ namespace scheduler
 
 		void applyResult(AppState& app, GpuResult& r)
 		{
+			if (app.paramExplorer.previewLayerId != 0 && r.layer == app.paramExplorer.previewLayerId)
+			{
+				paramExplorer::applyGpuResult(app, r);
+				return;
+			}
 			FractalLayer* lp = findLayer(app, r.layer);
 			if (!lp) return; // the layer was removed meanwhile
 			FractalLayer& L = *lp;
@@ -195,6 +201,8 @@ namespace scheduler
 	{
 		for (GpuResult& r : app.gpu.takeResults())
 			applyResult(app, r);
+
+		paramExplorer::stepPreview(app);
 
 		for (auto& lp : app.layers) {
 			FractalLayer& li = *lp;

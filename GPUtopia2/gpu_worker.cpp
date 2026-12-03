@@ -95,6 +95,23 @@ void GpuWorker::submit(GpuJob job)
 	jobReady.notify_one();
 }
 
+void GpuWorker::submitPriority(GpuJob job)
+{
+	{
+		std::lock_guard lock(jobMutex);
+		auto it = jobs.begin();
+		while (it != jobs.end() &&
+			(it->kind == GpuJob::Kind::CompileImg ||
+			 it->kind == GpuJob::Kind::CompileFractal ||
+			 it->kind == GpuJob::Kind::Release))
+		{
+			++it;
+		}
+		jobs.insert(it, std::move(job));
+	}
+	jobReady.notify_one();
+}
+
 std::vector<GpuResult> GpuWorker::takeResults()
 {
 	std::lock_guard lock(resultMutex);
@@ -192,6 +209,46 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 		if (cancelled()) { result.cancelled = true; break; }
 		clLayerState& ls = layers[job.layer];
 		const clFractal& cf = *job.fractal;
+		if (job.kernelSourceLayer != 0)
+		{
+			auto srcIt = layers.find(job.kernelSourceLayer);
+			if (srcIt == layers.end() ||
+				!srcIt->second.fractalKernel.program() ||
+				!srcIt->second.imgKernel.program())
+			{
+				result.cancelled = true;
+				break;
+			}
+			clLayerState& src = srcIt->second;
+			if (job.sampleStart == 0)
+				core.ensureSpecializedKernel(src, cf);
+			const bool programChanged =
+				(ls.fractalKernel.program() != src.fractalKernel.program()) ||
+				(ls.imgKernel.program() != src.imgKernel.program());
+			if (programChanged)
+			{
+				// Mid-render continuation cannot switch programs safely because
+				// accumulation buffers and args were set up for the previous one.
+				if (job.sampleStart > 0)
+				{
+					result.cancelled = true;
+					break;
+				}
+				cl_int kerr = CL_SUCCESS;
+				cl::Kernel fk(src.fractalKernel.program, "computeLoop", &kerr);
+				if (kerr != CL_SUCCESS) { result.cancelled = true; break; }
+				cl::Kernel ik(src.imgKernel.program, "imgProcessing", &kerr);
+				if (kerr != CL_SUCCESS) { result.cancelled = true; break; }
+				ls.fractalKernel.program = src.fractalKernel.program;
+				ls.fractalKernel.kernel = fk;
+				ls.useLaneRefill = src.useLaneRefill;
+				ls.fractalCode = src.fractalCode;
+				ls.fractalUseDouble = src.fractalUseDouble;
+				ls.activeSpecFlags = src.activeSpecFlags;
+				ls.imgKernel.program = src.imgKernel.program;
+				ls.imgKernel.kernel = ik;
+			}
+		}
 		const int imageWidth = cf.image.size.x;
 		const int imageHeight = cf.image.size.y;
 		const int numTileRows = (imageHeight + WG_Y - 1) / WG_Y;
@@ -201,7 +258,8 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 		const int minSamples = std::max(job.samplesPerRun, 1);
 		if (job.sampleStart == 0)
 		{
-			core.ensureSpecializedKernel(ls, cf);
+			if (job.kernelSourceLayer == 0)
+				core.ensureSpecializedKernel(ls, cf);
 			core.setDefaultFractalArguments(ls, cf);
 			core.setFractalParameterArgs(ls, cf);
 			// the cost per pixel may have changed completely: measure again

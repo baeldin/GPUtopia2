@@ -55,6 +55,7 @@ set(CORE_SOURCES
     GPUtopia2/stack_file.cpp
     GPUtopia2/imageSettings.cpp
     GPUtopia2/info.cpp
+    GPUtopia2/param_explorer.cpp
     GPUtopia2/sampling.cpp
     GPUtopia2/selectFile.cpp
     GPUtopia2/test_gradients.cpp
@@ -184,6 +185,11 @@ if(GPUTOPIA2_BUILD_TESTS)
     add_executable(gradient_test tests/gradient_test.cpp)
     target_link_libraries(gradient_test PRIVATE GPUtopia2Core)
     add_test(NAME gradient COMMAND gradient_test)
+
+    # Parameter explorer math, parameter read/write, and preview sizing tests (needs no GPU)
+    add_executable(param_explorer_test tests/param_explorer_test.cpp)
+    target_link_libraries(param_explorer_test PRIVATE GPUtopia2Core)
+    add_test(NAME param_explorer COMMAND param_explorer_test)
 
     add_custom_target(update-fragment-goldens
         COMMAND fragment_golden_test ${FRAGMENT_GOLDEN_DIR} --update
