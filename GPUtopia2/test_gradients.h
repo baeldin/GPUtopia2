@@ -8,12 +8,13 @@
 
 inline Gradient randomGradient(const int nNodes)
 {
-	std::vector<color> colors(nNodes);
-	std::vector<int> locations(nNodes);
-	for (int ii = 0; ii < nNodes; ii++)
+	const int count = std::max(1, nNodes);
+	std::vector<color> colors(count);
+	std::vector<int> locations(count);
+	for (int ii = 0; ii < count; ii++)
 	{
 		colors[ii] = color((float)rand() / RAND_MAX, (float)rand() / RAND_MAX, (float)rand() / RAND_MAX);
-		locations[ii] = (int)(400 * (float)rand() / RAND_MAX);
+		locations[ii] = std::min(399, (int)(400.f * (float)rand() / RAND_MAX));
 	}
 	return Gradient(400, colors, locations);
 }

@@ -64,6 +64,11 @@ public:
 	int ordOfNodeLoc(const int N) const { return ordOfNodeIdx(idxOfNodeLoc(N)); }
 	std::vector<int> getFillOrder(const std::vector<int>& nodeLocations);
 	void fill();
+	int addNode(int location, const color& col);
+	bool removeNode(int index);
+	int moveNode(int index, int newLocation, const color& newColor);
+	void invert();
+	void reverse();
 	void print() const;
 	const char* printUF() const
 	{
@@ -120,13 +125,10 @@ public:
 
 inline bool operator==(const Gradient& lhs, const Gradient& rhs)
 {
-	//std::cout << "lhs.nodeColors == rhs.nodeColors " << (lhs.nodeColors == rhs.nodeColors) << "\n";
-	//std::cout << "lhs.nodeLocations == rhs.nodeLocations " << (lhs.nodeLocations == rhs.nodeLocations) << "\n";
-	// std::cout << "lhs.fillOrder == rhs.fillOrder " << (lhs.fillOrder == rhs.fillOrder) << "\n";
 	return (
+		lhs.length == rhs.length &&
 		lhs.nodeColors == rhs.nodeColors &&
-		lhs.nodeLocations == rhs.nodeLocations); //&&
-		//lhs.fillOrder == rhs.fillOrder);
+		lhs.nodeLocations == rhs.nodeLocations);
 }
 
 inline bool operator!=(const Gradient& lhs, const Gradient& rhs)
