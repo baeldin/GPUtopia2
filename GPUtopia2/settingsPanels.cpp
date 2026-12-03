@@ -8,6 +8,7 @@
 
 #include "cl_fractal.h"
 #include "fractal_layer.h"
+#include "param_explorer.h"
 #include "selectFile.h"
 
 namespace
@@ -37,24 +38,48 @@ namespace
 	}
 
 	// One widget per parameter, grouped by type: int, real, complex, enum.
+	// 1D (int, real) and 2D (complex) parameters pop up a small explorer icon
+	// beside them when edited, hovered, or currently explored.
 	// Returns true if any of them was edited.
-	bool drawParameterWidgets(parameterMaps& params)
+	bool drawParameterWidgets(FractalLayer& L, ParamSection section,
+		parameterMaps& params, ParamExplorerState& explorer)
 	{
 		bool changed = false;
 		for (auto& [key, val] : params.integerParameters)
 		{
-			changed |= ImGui::DragInt(key.c_str(), &(val.first), 1, 1, 10000);
+			const bool edited = ImGui::DragInt(key.c_str(), &(val.first), 1, 1, 10000);
+			const bool active = ImGui::IsItemActive() || ImGui::IsItemFocused() || edited;
+			const ImVec2 rMin = ImGui::GetItemRectMin();
+			const ImVec2 rMax = ImGui::GetItemRectMax();
+			changed |= edited;
+			paramExplorer::drawExploreIconButton(explorer, L,
+				ParamRef{ L.id, section, ParamKind::Int, key }, rMin, rMax, active);
 		}
 		for (auto& [key, val] : params.realParameters)
 		{
-			changed |= ImGui::InputDouble(key.c_str(), &(val.first));
+			const bool edited = ImGui::InputDouble(key.c_str(), &(val.first));
+			const bool active = ImGui::IsItemActive() || ImGui::IsItemFocused() || edited;
+			const ImVec2 rMin = ImGui::GetItemRectMin();
+			const ImVec2 rMax = ImGui::GetItemRectMax();
+			changed |= edited;
+			paramExplorer::drawExploreIconButton(explorer, L,
+				ParamRef{ L.id, section, ParamKind::Real, key }, rMin, rMax, active);
 		}
 		for (auto& [key, val] : params.complexParameters)
 		{
-			std::string labelR = key + ".R";
-			std::string labelI = key + ".I";
-			changed |= ImGui::InputDouble(labelR.c_str(), &(val.first.x));
-			changed |= ImGui::InputDouble(labelI.c_str(), &(val.first.y));
+			const std::string labelR = key + ".R";
+			const std::string labelI = key + ".I";
+			ImGui::BeginGroup();
+			const bool editedR = ImGui::InputDouble(labelR.c_str(), &(val.first.x));
+			const bool activeR = ImGui::IsItemActive() || ImGui::IsItemFocused() || editedR;
+			const bool editedI = ImGui::InputDouble(labelI.c_str(), &(val.first.y));
+			const bool activeI = ImGui::IsItemActive() || ImGui::IsItemFocused() || editedI;
+			ImGui::EndGroup();
+			const ImVec2 rMin = ImGui::GetItemRectMin();
+			const ImVec2 rMax = ImGui::GetItemRectMax();
+			changed |= (editedR || editedI);
+			paramExplorer::drawExploreIconButton(explorer, L,
+				ParamRef{ L.id, section, ParamKind::Complex, key }, rMin, rMax, activeR || activeI);
 		}
 		for (auto& [key, val] : params.enumParameters)
 		{
@@ -68,7 +93,7 @@ namespace
 	}
 }
 
-void formulaSettingsWindow(FractalLayer& L)
+void formulaSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
 	clFractal& cf = L.cf;
 	beginFragmentPanel("Formulas", "Load Formula", cf.fractalCLFragmentFile, L);
@@ -85,31 +110,31 @@ void formulaSettingsWindow(FractalLayer& L)
 	if (ImGui::DragFloat("Bailout", &cf.bailout, 4., 20000.))
 		L.markChanged(Change::Render);
 	ImGui::Text("Formula Parameters:");
-	if (drawParameterWidgets(cf.params.fractalParameterMaps))
+	if (drawParameterWidgets(L, ParamSection::Formula, cf.params.fractalParameterMaps, explorer))
 		L.markChanged(Change::Render);
 	if (ImGui::Checkbox("Vomit pixel contents", &cf.vomit))
 		L.markChanged(Change::Render);
 	ImGui::End();
 }
 
-void insideSettingsWindow(FractalLayer& L)
+void insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
 	clFractal& cf = L.cf;
 	beginFragmentPanel("Inside", "Load Coloring Algorithm", cf.insideColoringCLFragmentFile, L);
 	ImGui::SameLine();
 	ImGui::Text("Parameters");
-	if (drawParameterWidgets(cf.params.insideColoringParameterMaps))
+	if (drawParameterWidgets(L, ParamSection::Inside, cf.params.insideColoringParameterMaps, explorer))
 		L.markChanged(Change::Render);
 	ImGui::End();
 }
 
-void outsideSettingsWindow(FractalLayer& L)
+void outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
 	clFractal& cf = L.cf;
 	beginFragmentPanel("Outside", "Load Coloring Algorithm", cf.outsideColoringCLFragmentFile, L);
 	ImGui::SameLine();
 	ImGui::Text("Parameters");
-	if (drawParameterWidgets(cf.params.outsideColoringParameterMaps))
+	if (drawParameterWidgets(L, ParamSection::Outside, cf.params.outsideColoringParameterMaps, explorer))
 		L.markChanged(Change::Render);
 	if (ImGui::Checkbox("Vomit pixel contents", &cf.vomit))
 		L.markChanged(Change::Render);

@@ -599,6 +599,75 @@ int main()
 		CHECK(app.layers.size() == 1 && L().name == "old");
 	}
 
+	std::printf("X parameter explorer preview renders borrowed kernel without disturbing main layer\n");
+	{
+		newCLF(app);
+		runUntilIdle(app);
+		// mandelbrot.cl only uses @exponent when enum "test" == 2 (ExponentArgument).
+		L().cf.params.fractalParameterMaps.enumParameters["test"].first.value = 2;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError());
+		const std::vector<color> mainBefore = L().layerImageToFloat();
+		const Complex<double> origExp = L().cf.params.fractalParameterMaps.complexParameters.at("exponent").first;
+
+		const ParamRef expRef{ L().id, ParamSection::Formula, ParamKind::Complex, "exponent" };
+		paramExplorer::open(app.paramExplorer, L(), expRef);
+		app.paramExplorer.desiredPreviewSize = clSize(128, 72);
+
+		auto runPreviewUntilDone = [&](int maxFrames = 5000) {
+			for (int i = 0; i < maxFrames; ++i)
+			{
+				frame(app);
+				if (app.paramExplorer.jobsInFlight == 0 &&
+					app.paramExplorer.hasRenderedState &&
+					app.paramExplorer.currentSamples >= app.paramExplorer.targetSamples &&
+					!app.paramExplorer.imageHalf.empty())
+					return true;
+			}
+			return false;
+		};
+
+		app.paramExplorer.hoveredValue = Complex<double>(2.0, 0.0);
+		app.paramExplorer.hasHoveredValue = true;
+		CHECK(runPreviewUntilDone());
+		std::vector<color> prev2(app.paramExplorer.imageHalf.size());
+		for (size_t i = 0; i < prev2.size(); ++i) prev2[i] = halfToColor(app.paramExplorer.imageHalf[i]);
+		CHECK(prev2.size() == size_t(128 * 72));
+		CHECK(meanLuma(prev2) > 0.05);
+
+		app.paramExplorer.hoveredValue = Complex<double>(3.5, 0.4);
+		app.paramExplorer.hasHoveredValue = true;
+		CHECK(runPreviewUntilDone());
+		std::vector<color> prev35(app.paramExplorer.imageHalf.size());
+		for (size_t i = 0; i < prev35.size(); ++i) prev35[i] = halfToColor(app.paramExplorer.imageHalf[i]);
+		CHECK(meanAbsDiff(prev2, prev35) > 0.01);
+
+		// Also verify a 1D scalar parameter in Outside coloring.
+		const ParamRef densRef{ L().id, ParamSection::Outside, ParamKind::Real, "colorDensity" };
+		paramExplorer::open(app.paramExplorer, L(), densRef);
+		app.paramExplorer.desiredPreviewSize = clSize(128, 72);
+		app.paramExplorer.hoveredValue = Complex<double>(1.0, 0.0);
+		app.paramExplorer.hasHoveredValue = true;
+		CHECK(runPreviewUntilDone());
+		std::vector<color> prevD1(app.paramExplorer.imageHalf.size());
+		for (size_t i = 0; i < prevD1.size(); ++i) prevD1[i] = halfToColor(app.paramExplorer.imageHalf[i]);
+		app.paramExplorer.hoveredValue = Complex<double>(8.0, 0.0);
+		app.paramExplorer.hasHoveredValue = true;
+		CHECK(runPreviewUntilDone());
+		std::vector<color> prevD8(app.paramExplorer.imageHalf.size());
+		for (size_t i = 0; i < prevD8.size(); ++i) prevD8[i] = halfToColor(app.paramExplorer.imageHalf[i]);
+		CHECK(meanAbsDiff(prevD1, prevD8) > 0.01);
+
+		// Main layer parameter and rendered image must be untouched.
+		CHECK(L().cf.params.fractalParameterMaps.complexParameters.at("exponent").first == origExp);
+		CHECK(meanAbsDiff(L().layerImageToFloat(), mainBefore) < 1e-6);
+
+		paramExplorer::close(app);
+		runUntilIdle(app);
+		CHECK(!app.paramExplorer.open && !app.paramExplorer.previewOpen);
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }

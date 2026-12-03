@@ -11,6 +11,7 @@
 #include "color.h"
 #include "fractal_layer.h"
 #include "fractal_navigation.h"
+#include "param_explorer.h"
 
 // Everything the main viewport needs to survive between frames. One instance
 // lives as a function-local static in mainView::mainViewPort, so the OpenCL
@@ -91,6 +92,7 @@ struct AppState
 	StackRequest stackRequest;
 
 	fractalNavigationParameters nav;
+	ParamExplorerState paramExplorer;
 	bool viewportHovered = false;  // the mouse was over the fractal image last frame
 	bool dragFromViewport = false; // the current left-button press started on it
 	bool showErrorWindow = true;

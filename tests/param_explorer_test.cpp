@@ -1,0 +1,193 @@
+// Headless unit tests for the parameter explorer's math, coordinate transforms,
+// parameter read/write helpers, formatting, and preview size calculations.
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+#include "cl_fractal.h"
+#include "param_explorer.h"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+#define CHECK_NEAR(a, b, eps) CHECK(std::fabs((a) - (b)) <= (eps))
+
+int main()
+{
+	using namespace paramExplorer;
+
+	std::printf("1 niceGridStep and minorSubdivisionsForStep\n");
+	{
+		CHECK_NEAR(niceGridStep(0.08), 0.1, 1e-12);
+		CHECK_NEAR(niceGridStep(0.14), 0.1, 1e-12);
+		CHECK_NEAR(niceGridStep(0.16), 0.2, 1e-12);
+		CHECK_NEAR(niceGridStep(0.34), 0.2, 1e-12);
+		CHECK_NEAR(niceGridStep(0.36), 0.5, 1e-12);
+		CHECK_NEAR(niceGridStep(0.74), 0.5, 1e-12);
+		CHECK_NEAR(niceGridStep(0.76), 1.0, 1e-12);
+		CHECK_NEAR(niceGridStep(12.0), 10.0, 1e-12);
+		CHECK_NEAR(niceGridStep(0.0), 1.0, 1e-12);
+
+		CHECK(minorSubdivisionsForStep(1.0, true) == 10);
+		CHECK(minorSubdivisionsForStep(2.0, true) == 4);
+		CHECK(minorSubdivisionsForStep(5.0, true) == 5);
+		CHECK(minorSubdivisionsForStep(1.0, false) == 5);
+		CHECK(minorSubdivisionsForStep(2.0, false) == 4);
+		CHECK(minorSubdivisionsForStep(5.0, false) == 5);
+	}
+
+	std::printf("2 niceInitialSpan\n");
+	{
+		CHECK_NEAR(niceInitialSpan(0.0, false), 4.0, 1e-12);
+		CHECK_NEAR(niceInitialSpan(2.0, false), 5.0, 1e-12);
+		CHECK_NEAR(niceInitialSpan(0.01, false), 0.02, 1e-12);
+		CHECK_NEAR(niceInitialSpan(1.0, false), 2.0, 1e-12);
+		CHECK_NEAR(niceInitialSpan(5.0, false), 10.0, 1e-12);
+		CHECK(niceInitialSpan(1.0, true) >= 20.0);
+		CHECK(niceInitialSpan(100.0, true) >= 200.0);
+	}
+
+	std::printf("3 2D complex plane screen <-> complex roundtrip and zoom anchor\n");
+	{
+		const ImVec2 center(200.f, 150.f);
+		Complex<double> viewCenter(1.5, -0.75);
+		double upp = 0.01;
+
+		const Complex<double> pt(2.25, 0.35);
+		const ImVec2 scr = complexToScreen(pt, center, viewCenter, upp);
+		// +Re moves right, +Im moves up (smaller screen Y)
+		CHECK(scr.x > center.x);
+		CHECK(scr.y < center.y);
+		const Complex<double> rt = screenToComplex(scr, center, viewCenter, upp);
+		CHECK_NEAR(rt.x, pt.x, 1e-5);
+		CHECK_NEAR(rt.y, pt.y, 1e-5);
+
+		// Cursor-anchored zoom keeps value under anchorScreen fixed.
+		const ImVec2 anchor(260.f, 110.f);
+		const Complex<double> before = screenToComplex(anchor, center, viewCenter, upp);
+		zoomViewAt(viewCenter, upp, anchor, center, 0.5, true, false);
+		const Complex<double> after = screenToComplex(anchor, center, viewCenter, upp);
+		CHECK_NEAR(upp, 0.005, 1e-12);
+		CHECK_NEAR(before.x, after.x, 1e-9);
+		CHECK_NEAR(before.y, after.y, 1e-9);
+	}
+
+	std::printf("4 1D scalar ruler screen <-> scalar roundtrip and zoom anchor\n");
+	{
+		const float cx = 250.f;
+		Complex<double> viewCenter(3.0, 0.0);
+		double upp = 0.02;
+
+		const double x = 4.2;
+		const float sx = scalarToScreen(x, cx, viewCenter.x, upp);
+		CHECK(sx > cx);
+		CHECK_NEAR(screenToScalar(sx, cx, viewCenter.x, upp), x, 1e-5);
+
+		const ImVec2 anchor(310.f, 50.f);
+		const double before = screenToScalar(anchor.x, cx, viewCenter.x, upp);
+		zoomViewAt(viewCenter, upp, anchor, ImVec2(cx, 50.f), 0.5, false, false);
+		const double after = screenToScalar(anchor.x, cx, viewCenter.x, upp);
+		CHECK_NEAR(upp, 0.01, 1e-12);
+		CHECK_NEAR(before, after, 1e-9);
+	}
+
+	std::printf("5 readParamValue and writeParamValue across sections and kinds\n");
+	{
+		clFractal cf;
+		cf.params.fractalParameterMaps.complexParameters["exponent"] = { Complex<double>(2.0, 0.5), 0 };
+		cf.params.outsideColoringParameterMaps.realParameters["colorDensity"] = { 1.5, 1 };
+		cf.params.insideColoringParameterMaps.realParameters["colorDensity"] = { 3.5, 2 };
+		cf.params.fractalParameterMaps.integerParameters["steps"] = { 7, 3 };
+
+		ParamRef refComplex{ 1, ParamSection::Formula, ParamKind::Complex, "exponent" };
+		ParamRef refOutReal{ 1, ParamSection::Outside, ParamKind::Real, "colorDensity" };
+		ParamRef refInReal{ 1, ParamSection::Inside, ParamKind::Real, "colorDensity" };
+		ParamRef refInt{ 1, ParamSection::Formula, ParamKind::Int, "steps" };
+		ParamRef refMissing{ 1, ParamSection::Formula, ParamKind::Real, "nope" };
+
+		Complex<double> v;
+		CHECK(readParamValue(cf, refComplex, v) && v.x == 2.0 && v.y == 0.5);
+		CHECK(readParamValue(cf, refOutReal, v) && v.x == 1.5 && v.y == 0.0);
+		CHECK(readParamValue(cf, refInReal, v) && v.x == 3.5 && v.y == 0.0);
+		CHECK(readParamValue(cf, refInt, v) && v.x == 7.0 && v.y == 0.0);
+		CHECK(!readParamValue(cf, refMissing, v));
+
+		// Writing Outside colorDensity must not touch Inside colorDensity.
+		CHECK(writeParamValue(cf, refOutReal, Complex<double>(9.25, 0.0)));
+		CHECK(readParamValue(cf, refOutReal, v) && v.x == 9.25);
+		CHECK(readParamValue(cf, refInReal, v) && v.x == 3.5);
+
+		// Writing Int rounds cleanly.
+		CHECK(writeParamValue(cf, refInt, Complex<double>(11.6, 0.0)));
+		CHECK(cf.params.fractalParameterMaps.integerParameters["steps"].first == 12);
+
+		// Writing Complex updates both real and imag parts.
+		CHECK(writeParamValue(cf, refComplex, Complex<double>(-0.75, 1.25)));
+		CHECK(cf.params.fractalParameterMaps.complexParameters["exponent"].first == Complex<double>(-0.75, 1.25));
+	}
+
+	std::printf("6 computePreviewSize aspect ratio and bounds\n");
+	{
+		const clSize wide = computePreviewSize(clSize(1280, 720), 600.f, 500.f, 400);
+		CHECK(wide.x <= 400 && wide.y <= 400);
+		CHECK(wide.x % 8 == 0 && wide.y % 8 == 0);
+		const double ratioWide = static_cast<double>(wide.x) / static_cast<double>(wide.y);
+		CHECK_NEAR(ratioWide, 1280.0 / 720.0, 0.1);
+
+		const clSize square = computePreviewSize(clSize(800, 800), 300.f, 500.f, 400);
+		CHECK(square.x == square.y);
+		CHECK(square.x <= 304 && square.x >= 288);
+	}
+
+	std::printf("7 tick and value formatting\n");
+	{
+		CHECK(formatTickLabel(-1e-12, 0.5) == "0.0");
+		CHECK(formatTickLabel(2.0, 1.0) == "2");
+		CHECK(formatTickLabel(0.25, 0.25) == "0.25");
+		CHECK(formatParamValue(Complex<double>(5.4, 0.0), ParamKind::Int, 0.1) == "5");
+		const std::string cStr = formatParamValue(Complex<double>(2.0, -0.5), ParamKind::Complex, 0.01);
+		CHECK(cStr.find("2.000") != std::string::npos);
+		CHECK(cStr.find("- 0.500i") != std::string::npos);
+	}
+
+	std::printf("8 complex axis lock toggling and constraint application\n");
+	{
+		ComplexAxisLock lock = ComplexAxisLock::None;
+
+		// Clicking unchecked Re locks Re.
+		lock = toggleComplexAxisLock(lock, ComplexAxisLock::Real);
+		CHECK(lock == ComplexAxisLock::Real);
+
+		// Clicking checked Re unlocks it.
+		lock = toggleComplexAxisLock(lock, ComplexAxisLock::Real);
+		CHECK(lock == ComplexAxisLock::None);
+
+		// Clicking unchecked Im locks Im.
+		lock = toggleComplexAxisLock(lock, ComplexAxisLock::Imag);
+		CHECK(lock == ComplexAxisLock::Imag);
+
+		// Clicking unchecked Re while Im is locked switches directly to Re.
+		lock = toggleComplexAxisLock(lock, ComplexAxisLock::Real);
+		CHECK(lock == ComplexAxisLock::Real);
+
+		// Clicking unchecked Im while Re is locked switches directly to Im.
+		lock = toggleComplexAxisLock(lock, ComplexAxisLock::Imag);
+		CHECK(lock == ComplexAxisLock::Imag);
+
+		// Clicking checked Im unlocks it.
+		lock = toggleComplexAxisLock(lock, ComplexAxisLock::Imag);
+		CHECK(lock == ComplexAxisLock::None);
+
+		// Constrain candidate coordinates against locked reference.
+		const Complex<double> cand(3.25, -4.5);
+		const Complex<double> ref(1.5, 0.75);
+		const Complex<double> freeVal = applyComplexAxisLock(cand, ref, ComplexAxisLock::None);
+		CHECK(freeVal.x == 3.25 && freeVal.y == -4.5);
+		const Complex<double> lockedRe = applyComplexAxisLock(cand, ref, ComplexAxisLock::Real);
+		CHECK(lockedRe.x == 1.5 && lockedRe.y == -4.5);
+		const Complex<double> lockedIm = applyComplexAxisLock(cand, ref, ComplexAxisLock::Imag);
+		CHECK(lockedIm.x == 3.25 && lockedIm.y == 0.75);
+	}
+
+	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
+	return failures ? 1 : 0;
+}

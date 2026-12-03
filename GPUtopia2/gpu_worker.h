@@ -51,6 +51,10 @@ struct GpuJob
 
 	// Render / Tonemap: the fractal as it was when this generation started
 	std::shared_ptr<const clFractal> fractal;
+	// If non-zero on a Render job, borrow the compiled fractal and image
+	// programs from this layer instead of compiling a separate copy, while
+	// keeping per-pixel buffers isolated under `layer`.
+	uint64_t kernelSourceLayer = 0;
 	uint32_t sampleStart = 0;       // Render: samples already accumulated; 0 starts from scratch
 	uint32_t sampleEnd = 0;         // Render: stop once this many samples are accumulated
 	uint32_t nextPreviewSample = 0; // Render: doubling preview target; return early once reached and minPreviewSeconds elapsed
@@ -86,6 +90,9 @@ public:
 	GpuWorker& operator=(const GpuWorker&) = delete;
 
 	void submit(GpuJob job);
+	// Queue ahead of pending Render/Tonemap jobs (never ahead of Compile/Release)
+	// so interactive previews respond without waiting behind background refinement.
+	void submitPriority(GpuJob job);
 	// Results finished since the last call, oldest first.
 	std::vector<GpuResult> takeResults();
 	// Return a previously delivered image buffer to avoid page-faulting fresh

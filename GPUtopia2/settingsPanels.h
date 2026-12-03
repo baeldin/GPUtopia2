@@ -5,7 +5,8 @@
 // differ only in which fragment file and parameter set they edit.
 
 struct FractalLayer;
+struct ParamExplorerState;
 
-void formulaSettingsWindow(FractalLayer& L);
-void insideSettingsWindow(FractalLayer& L);
-void outsideSettingsWindow(FractalLayer& L);
+void formulaSettingsWindow(FractalLayer& L, ParamExplorerState& explorer);
+void insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer);
+void outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer);
