@@ -21,7 +21,8 @@ enum class ParamSection
 {
 	Formula,
 	Inside,
-	Outside
+	Outside,
+	Mapping
 };
 
 enum class ParamKind
@@ -45,6 +46,7 @@ struct ParamRef
 	ParamSection section = ParamSection::Formula;
 	ParamKind kind = ParamKind::Real;
 	std::string name;
+	int mappingIndex = -1; // index into clFractal::mappings when section == ParamSection::Mapping
 
 	bool valid() const { return layerId != 0 && !name.empty(); }
 	bool operator==(const ParamRef& o) const = default;
@@ -120,8 +122,8 @@ namespace paramExplorer
 {
 	// --- Pure math & parameter-access helpers (unit-tested headlessly) -----
 
-	parameterMaps& sectionParams(clFractal& cf, ParamSection section);
-	const parameterMaps& sectionParams(const clFractal& cf, ParamSection section);
+	parameterMaps* sectionParamsPtr(clFractal& cf, const ParamRef& ref);
+	const parameterMaps* sectionParamsPtr(const clFractal& cf, const ParamRef& ref);
 
 	// Read or write a 1D/2D parameter on `cf`. Scalar parameters use `.x`.
 	// Returns false if the parameter no longer exists in `cf`.

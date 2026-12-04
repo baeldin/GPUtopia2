@@ -191,6 +191,7 @@ typedef float4 real4;
 <<included: clFragments/anti_aliasing.cl>>
 <<included: clFragments/complex.cl>>
 
+
 //=| functions which are usable in the init, loop, and bailout parts
 __constant real fVar_i6f = 1. / 6.;
 // TRIGNARL CONSTANTS
@@ -519,6 +520,7 @@ __kernel void computeLoop(
                     sample_position = (real2)(x, y);
                 }
                 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+                
     z = z0;
     fVar_deg2rad = 0.017453292519943295769236907684886127;
     fVar_rot1rad = fVar_deg2rad * fPar_rot1;
@@ -743,7 +745,8 @@ __kernel void computeLoop(
             {
                 sample_position = (real2)(x, y);
             }
-            const real2 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+            real2 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+            
 #ifdef FLAME
             if (flamePointSelection > 0)
             {

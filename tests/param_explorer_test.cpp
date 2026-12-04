@@ -97,11 +97,25 @@ int main()
 		cf.params.outsideColoringParameterMaps.realParameters["colorDensity"] = { 1.5, 1 };
 		cf.params.insideColoringParameterMaps.realParameters["colorDensity"] = { 3.5, 2 };
 		cf.params.fractalParameterMaps.integerParameters["steps"] = { 7, 3 };
+		MappingSlot m0;
+		m0.fragmentFile = "clFragments/mappings/power.cl";
+		m0.params.complexParameters["pow"] = { Complex<double>(2.0, 0.0), 4 };
+		MappingSlot m1;
+		m1.fragmentFile = "clFragments/mappings/mandeljulia.cl";
+		m1.params.complexParameters["power"] = { Complex<double>(3.0, 0.0), 5 };
+		m1.params.complexParameters["seed"] = { Complex<double>(-0.5, 0.25), 6 };
+		m1.params.integerParameters["iterations"] = { 2, 7 };
+		cf.mappings.push_back(m0);
+		cf.mappings.push_back(m1);
 
 		ParamRef refComplex{ 1, ParamSection::Formula, ParamKind::Complex, "exponent" };
 		ParamRef refOutReal{ 1, ParamSection::Outside, ParamKind::Real, "colorDensity" };
 		ParamRef refInReal{ 1, ParamSection::Inside, ParamKind::Real, "colorDensity" };
 		ParamRef refInt{ 1, ParamSection::Formula, ParamKind::Int, "steps" };
+		ParamRef refMapping0{ 1, ParamSection::Mapping, ParamKind::Complex, "pow", 0 };
+		ParamRef refMapping1Seed{ 1, ParamSection::Mapping, ParamKind::Complex, "seed", 1 };
+		ParamRef refMapping1Iters{ 1, ParamSection::Mapping, ParamKind::Int, "iterations", 1 };
+		ParamRef refMappingOob{ 1, ParamSection::Mapping, ParamKind::Complex, "pow", 5 };
 		ParamRef refMissing{ 1, ParamSection::Formula, ParamKind::Real, "nope" };
 
 		Complex<double> v;
@@ -109,7 +123,21 @@ int main()
 		CHECK(readParamValue(cf, refOutReal, v) && v.x == 1.5 && v.y == 0.0);
 		CHECK(readParamValue(cf, refInReal, v) && v.x == 3.5 && v.y == 0.0);
 		CHECK(readParamValue(cf, refInt, v) && v.x == 7.0 && v.y == 0.0);
+		CHECK(readParamValue(cf, refMapping0, v) && v.x == 2.0 && v.y == 0.0);
+		CHECK(readParamValue(cf, refMapping1Seed, v) && v.x == -0.5 && v.y == 0.25);
+		CHECK(readParamValue(cf, refMapping1Iters, v) && v.x == 2.0 && v.y == 0.0);
+		CHECK(!readParamValue(cf, refMappingOob, v));
 		CHECK(!readParamValue(cf, refMissing, v));
+
+		// Writing Mapping slot 0 and slot 1 updates each independently without touching Formula.
+		CHECK(writeParamValue(cf, refMapping0, Complex<double>(3.0, -0.5)));
+		CHECK(writeParamValue(cf, refMapping1Seed, Complex<double>(0.1, -0.8)));
+		CHECK(writeParamValue(cf, refMapping1Iters, Complex<double>(4.2, 0.0)));
+		CHECK(!writeParamValue(cf, refMappingOob, Complex<double>(1.0, 0.0)));
+		CHECK(cf.mappings[0].params.complexParameters["pow"].first == Complex<double>(3.0, -0.5));
+		CHECK(cf.mappings[1].params.complexParameters["seed"].first == Complex<double>(0.1, -0.8));
+		CHECK(cf.mappings[1].params.integerParameters["iterations"].first == 4);
+		CHECK(cf.params.fractalParameterMaps.complexParameters["exponent"].first == Complex<double>(2.0, 0.5));
 
 		// Writing Outside colorDensity must not touch Inside colorDensity.
 		CHECK(writeParamValue(cf, refOutReal, Complex<double>(9.25, 0.0)));

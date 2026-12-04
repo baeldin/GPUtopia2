@@ -28,6 +28,7 @@ namespace paramExplorer
 			case ParamSection::Formula: return "Formula";
 			case ParamSection::Inside:  return "Inside";
 			case ParamSection::Outside: return "Outside";
+			case ParamSection::Mapping: return "Mapping";
 			}
 			return "";
 		}
@@ -633,57 +634,74 @@ namespace paramExplorer
 			dl->PopClipRect();
 			dl->AddRect(cMin, cMax, IM_COL32(75, 82, 96, 255));
 		}
+		bool mappingTargetEnabled(const clFractal& cf, const ParamRef& ref)
+		{
+			if (ref.section != ParamSection::Mapping)
+				return true;
+			return ref.mappingIndex >= 0 &&
+				ref.mappingIndex < static_cast<int>(cf.mappings.size()) &&
+				cf.mappings[ref.mappingIndex].enabled;
+		}
 	}
 
 	// =======================================================================
 	// Pure math & parameter-access helpers
 	// =======================================================================
 
-	parameterMaps& sectionParams(clFractal& cf, ParamSection section)
+	parameterMaps* sectionParamsPtr(clFractal& cf, const ParamRef& ref)
 	{
-		switch (section)
+		switch (ref.section)
 		{
-		case ParamSection::Formula: return cf.params.fractalParameterMaps;
-		case ParamSection::Inside:  return cf.params.insideColoringParameterMaps;
-		case ParamSection::Outside: return cf.params.outsideColoringParameterMaps;
+		case ParamSection::Formula: return &cf.params.fractalParameterMaps;
+		case ParamSection::Inside:  return &cf.params.insideColoringParameterMaps;
+		case ParamSection::Outside: return &cf.params.outsideColoringParameterMaps;
+		case ParamSection::Mapping:
+			if (ref.mappingIndex < 0 || ref.mappingIndex >= static_cast<int>(cf.mappings.size()))
+				return nullptr;
+			return &cf.mappings[ref.mappingIndex].params;
 		}
-		return cf.params.fractalParameterMaps;
+		return nullptr;
 	}
 
-	const parameterMaps& sectionParams(const clFractal& cf, ParamSection section)
+	const parameterMaps* sectionParamsPtr(const clFractal& cf, const ParamRef& ref)
 	{
-		switch (section)
+		switch (ref.section)
 		{
-		case ParamSection::Formula: return cf.params.fractalParameterMaps;
-		case ParamSection::Inside:  return cf.params.insideColoringParameterMaps;
-		case ParamSection::Outside: return cf.params.outsideColoringParameterMaps;
+		case ParamSection::Formula: return &cf.params.fractalParameterMaps;
+		case ParamSection::Inside:  return &cf.params.insideColoringParameterMaps;
+		case ParamSection::Outside: return &cf.params.outsideColoringParameterMaps;
+		case ParamSection::Mapping:
+			if (ref.mappingIndex < 0 || ref.mappingIndex >= static_cast<int>(cf.mappings.size()))
+				return nullptr;
+			return &cf.mappings[ref.mappingIndex].params;
 		}
-		return cf.params.fractalParameterMaps;
+		return nullptr;
 	}
 
 	bool readParamValue(const clFractal& cf, const ParamRef& ref, Complex<double>& outVal)
 	{
-		const parameterMaps& pm = sectionParams(cf, ref.section);
+		const parameterMaps* pm = sectionParamsPtr(cf, ref);
+		if (!pm) return false;
 		switch (ref.kind)
 		{
 		case ParamKind::Int:
 		{
-			auto it = pm.integerParameters.find(ref.name);
-			if (it == pm.integerParameters.end()) return false;
+			auto it = pm->integerParameters.find(ref.name);
+			if (it == pm->integerParameters.end()) return false;
 			outVal = Complex<double>(static_cast<double>(it->second.first), 0.0);
 			return true;
 		}
 		case ParamKind::Real:
 		{
-			auto it = pm.realParameters.find(ref.name);
-			if (it == pm.realParameters.end()) return false;
+			auto it = pm->realParameters.find(ref.name);
+			if (it == pm->realParameters.end()) return false;
 			outVal = Complex<double>(it->second.first, 0.0);
 			return true;
 		}
 		case ParamKind::Complex:
 		{
-			auto it = pm.complexParameters.find(ref.name);
-			if (it == pm.complexParameters.end()) return false;
+			auto it = pm->complexParameters.find(ref.name);
+			if (it == pm->complexParameters.end()) return false;
 			outVal = it->second.first;
 			return true;
 		}
@@ -693,27 +711,28 @@ namespace paramExplorer
 
 	bool writeParamValue(clFractal& cf, const ParamRef& ref, const Complex<double>& val)
 	{
-		parameterMaps& pm = sectionParams(cf, ref.section);
+		parameterMaps* pm = sectionParamsPtr(cf, ref);
+		if (!pm) return false;
 		switch (ref.kind)
 		{
 		case ParamKind::Int:
 		{
-			auto it = pm.integerParameters.find(ref.name);
-			if (it == pm.integerParameters.end()) return false;
+			auto it = pm->integerParameters.find(ref.name);
+			if (it == pm->integerParameters.end()) return false;
 			it->second.first = static_cast<int>(std::llround(val.x));
 			return true;
 		}
 		case ParamKind::Real:
 		{
-			auto it = pm.realParameters.find(ref.name);
-			if (it == pm.realParameters.end()) return false;
+			auto it = pm->realParameters.find(ref.name);
+			if (it == pm->realParameters.end()) return false;
 			it->second.first = val.x;
 			return true;
 		}
 		case ParamKind::Complex:
 		{
-			auto it = pm.complexParameters.find(ref.name);
-			if (it == pm.complexParameters.end()) return false;
+			auto it = pm->complexParameters.find(ref.name);
+			if (it == pm->complexParameters.end()) return false;
 			it->second.first = val;
 			return true;
 		}
@@ -957,6 +976,7 @@ namespace paramExplorer
 			ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 0.5f * (rowHeight - btnSize));
 
 		ImGui::PushID(static_cast<int>(ref.section));
+		ImGui::PushID(ref.mappingIndex);
 		ImGui::PushID(ref.name.c_str());
 		if (isExplored)
 		{
@@ -984,6 +1004,7 @@ namespace paramExplorer
 				ref.kind == ParamKind::Complex ? "2D complex plane" : "1D scale");
 		}
 
+		ImGui::PopID();
 		ImGui::PopID();
 		ImGui::PopID();
 
@@ -1062,7 +1083,8 @@ namespace paramExplorer
 
 		FractalLayer& L = app.active();
 		Complex<double> curVal;
-		if (ex.target.layerId != L.id || !readParamValue(L.cf, ex.target, curVal))
+		if (ex.target.layerId != L.id || !readParamValue(L.cf, ex.target, curVal) ||
+			!mappingTargetEnabled(L.cf, ex.target))
 		{
 			close(app);
 			return;
@@ -1095,7 +1117,10 @@ namespace paramExplorer
 			ex.focusExplorer = false;
 		}
 
-		const std::string title = "Explore " + ex.target.name + " (" + sectionLabel(ex.target.section) + ")"
+		const std::string secStr = (ex.target.section == ParamSection::Mapping && ex.target.mappingIndex >= 0)
+			? ("Mapping #" + std::to_string(ex.target.mappingIndex + 1))
+			: std::string(sectionLabel(ex.target.section));
+		const std::string title = "Explore " + ex.target.name + " (" + secStr + ")"
 			+ (is2D ? "###Parameter Explorer 2D" : "###Parameter Explorer 1D");
 
 		bool keepOpen = ex.open;
@@ -1196,7 +1221,8 @@ namespace paramExplorer
 
 		FractalLayer& L = app.active();
 		Complex<double> curVal;
-		if (ex.target.layerId != L.id || !readParamValue(L.cf, ex.target, curVal))
+		if (ex.target.layerId != L.id || !readParamValue(L.cf, ex.target, curVal) ||
+			!mappingTargetEnabled(L.cf, ex.target))
 			return;
 
 		const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -1318,7 +1344,8 @@ namespace paramExplorer
 			return;
 
 		Complex<double> curVal;
-		if (!readParamValue(L.cf, ex.target, curVal))
+		if (!readParamValue(L.cf, ex.target, curVal) ||
+			!mappingTargetEnabled(L.cf, ex.target))
 			return;
 
 		const Complex<double> desiredVal = ex.hasHoveredValue ? ex.hoveredValue : curVal;

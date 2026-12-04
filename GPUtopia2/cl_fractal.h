@@ -82,12 +82,30 @@ inline const bool operator==(const parameterMaps& lhs, const parameterMaps& rhs)
 		lhs.enumParameters == rhs.enumParameters);
 }
 
+struct MappingSlot
+{
+	std::string fragmentFile = "clFragments/mappings/power.cl";
+	bool enabled = true;
+	parameterMaps params;
+	// Fragment file `params` was last generated from (not saved).
+	std::string paramsFile;
+	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(MappingSlot, fragmentFile, enabled, params);
+};
+
+inline const bool operator==(const MappingSlot& lhs, const MappingSlot& rhs)
+{
+	return (
+		lhs.fragmentFile == rhs.fragmentFile &&
+		lhs.enabled == rhs.enabled &&
+		lhs.params == rhs.params);
+}
+
 struct paramCollector
 {
 	parameterMaps fractalParameterMaps;
 	parameterMaps insideColoringParameterMaps;
 	parameterMaps outsideColoringParameterMaps;
-	NLOHMANN_DEFINE_TYPE_INTRUSIVE(paramCollector, fractalParameterMaps, 
+	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(paramCollector, fractalParameterMaps,
 		outsideColoringParameterMaps, insideColoringParameterMaps);
 };
 
@@ -193,9 +211,11 @@ struct clFractalStatus
 	int fractalFragmentStatus = 0;
 	int insideColoringFragmentStatus = 0;
 	int outsideColoringFragmentStatus = 0;
+	std::vector<int> mappingFragmentStatuses;
 	std::string fractalFragmentMessage;
 	std::string insideColoringFragmentMessage;
 	std::string outsideColoringFragmentMessage;
+	std::vector<std::string> mappingFragmentMessages;
 };
 
 class clFractal;
@@ -229,19 +249,21 @@ public:
 	std::string fractalCLfragmentFile;
 	std::string outsideColoringCLfragmentFile;
 	std::string insideColoringCLfragmentFile;
-	bool useDouble;
-	int mode;
-	int maxIter;
-	float bailout;
+	std::vector<MappingSlot> mappings;
+	bool useDouble = false;
+	int mode = 0;
+	int maxIter = 100;
+	float bailout = 4.f;
 	flameRenderSettings frs;
-	int flamePointSelection;
-	int flameWarmup;
+	int flamePointSelection = 0;
+	int flameWarmup = 0;
 	gradientContainer gradCont;
 	clFractalContainer() {};
 
-	NLOHMANN_DEFINE_TYPE_INTRUSIVE(clFractalContainer,
+	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(clFractalContainer,
 		params, image, fractalCLfragmentFile, outsideColoringCLfragmentFile,
-		insideColoringCLfragmentFile, useDouble, mode, maxIter, bailout, frs,
+		insideColoringCLfragmentFile, mappings,
+		useDouble, mode, maxIter, bailout, frs,
 		flamePointSelection, flameWarmup, gradCont)
 };
 
@@ -257,6 +279,7 @@ public:
 	std::string fractalCLFragmentFile = "clFragments/fractalFormulas/mandelbrot.cl";
 	std::string outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_iteration.cl";
 	std::string insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/gaussian_integer.cl";
+	std::vector<MappingSlot> mappings;
 	std::string fullCLcode = "";
 	// The fragment files `params` were last generated from (not saved). When
 	// a fragment file changes, only that fragment's parameters start from
@@ -302,15 +325,21 @@ public:
 	}
 	bool parseError() const
 	{
-		return (this->status.fractalFragmentStatus + this->status.insideColoringFragmentStatus + this->status.outsideColoringFragmentStatus > 0);
+		int sum = this->status.fractalFragmentStatus + this->status.insideColoringFragmentStatus +
+			this->status.outsideColoringFragmentStatus;
+		for (const int s : this->status.mappingFragmentStatuses)
+			sum += s;
+		return (sum > 0);
 	}
 	void resetParseStatus() {
 		this->status.fractalFragmentStatus = 0;
 		this->status.outsideColoringFragmentStatus = 0;
 		this->status.insideColoringFragmentStatus = 0;
+		this->status.mappingFragmentStatuses.clear();
 		this->status.fractalFragmentMessage.clear();
 		this->status.outsideColoringFragmentMessage.clear();
 		this->status.insideColoringFragmentMessage.clear();
+		this->status.mappingFragmentMessages.clear();
 	}
 	clFractalContainer toExport()
 	{
@@ -320,6 +349,7 @@ public:
 		cfc.fractalCLfragmentFile = this->fractalCLFragmentFile;
 		cfc.outsideColoringCLfragmentFile = this->outsideColoringCLFragmentFile;
 		cfc.insideColoringCLfragmentFile = this->insideColoringCLFragmentFile;
+		cfc.mappings = this->mappings;
 		cfc.useDouble = this->useDouble;
 		cfc.mode = this->mode;
 		cfc.maxIter = this->maxIter;

@@ -1,5 +1,7 @@
 ﻿#include "cl_error_window.h"
 
+#include <filesystem>
+
 const std::vector<std::string> parseErrorMessages =
 {
 	"Fragment Sanity check OK.",
@@ -12,7 +14,8 @@ const std::vector<std::string> parseErrorMessages =
 	"Unbalanced brackets.",
 	"Invalid parameter line; see clFragments/README.md for the format.",
 	"Section missing, repeated or in the wrong place.",
-	"Invalid code: see the message below."
+	"Invalid code: see the message below.",
+	"Mapping block not found, missing indicator \"__mapping:\"\nConfirm that this is a mapping fragment file!"
 };
 
 namespace
@@ -99,6 +102,17 @@ void showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
 		cf.status.insideColoringFragmentMessage, colorOk, colorErr);
 	fragmentStatus("Outside coloring fragment file parsing:", cf.status.outsideColoringFragmentStatus,
 		cf.status.outsideColoringFragmentMessage, colorOk, colorErr);
+	for (size_t i = 0; i < cf.status.mappingFragmentStatuses.size(); ++i)
+	{
+		std::string label = "Mapping #" + std::to_string(i + 1);
+		if (i < cf.mappings.size() && !cf.mappings[i].fragmentFile.empty())
+			label += " (" + std::filesystem::path(cf.mappings[i].fragmentFile).stem().string() + ")";
+		label += " parsing:";
+		const std::string msg = i < cf.status.mappingFragmentMessages.size()
+			? cf.status.mappingFragmentMessages[i]
+			: std::string();
+		fragmentStatus(label.c_str(), cf.status.mappingFragmentStatuses[i], msg, colorOk, colorErr);
+	}
 	if (fractalBuild.errors.compileError != CL_SUCCESS)
 		ImGui::TextColored(colorErr, "fractalBuild.errors.compileError = %d", fractalBuild.errors.compileError);
 	if (fractalBuild.errors.kernelError != CL_SUCCESS)

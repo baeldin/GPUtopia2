@@ -72,6 +72,7 @@ typedef float4 real4;
 <<included: clFragments/anti_aliasing.cl>>
 <<included: clFragments/complex.cl>>
 
+
 //=| functions which are usable in the init, loop, and bailout parts
 // empty
 
@@ -243,6 +244,7 @@ __kernel void computeLoop(
                     sample_position = (real2)(x, y);
                 }
                 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+                
     z = z0;
     fVar_exp2inv = cdiv((complex)(1., 0.), fPar_exp2);
 
@@ -403,7 +405,8 @@ __kernel void computeLoop(
             {
                 sample_position = (real2)(x, y);
             }
-            const real2 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+            real2 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+            
 #ifdef FLAME
             if (flamePointSelection > 0)
             {

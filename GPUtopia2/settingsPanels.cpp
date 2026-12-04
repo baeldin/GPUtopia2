@@ -1,5 +1,6 @@
 #include "settingsPanels.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -13,14 +14,18 @@
 
 namespace
 {
-	// Window header shared by all three panels: title, "load fragment" dialog,
+	// Window header shared by all fragment panels: title, "load fragment" dialog,
 	// the name of the fragment currently in use, and the reload button.
 	// The caller continues drawing into the window and closes it with End().
-	void beginFragmentPanel(const char* windowTitle, const char* loadButtonLabel,
+	// Returns true when the user picked a new fragment file.
+	bool beginFragmentPanel(const char* windowTitle, const char* loadButtonLabel,
 		std::string& fragmentFile, FractalLayer& L)
 	{
 		ImGui::Begin(windowTitle);
-		std::string fragmentName = std::filesystem::path(fragmentFile).stem().string();
+		std::string fragmentName = fragmentFile.empty()
+			? "(None)"
+			: std::filesystem::path(fragmentFile).stem().string();
+		bool loaded = false;
 		if (ImGui::Button(loadButtonLabel))
 		{
 			bool success = false;
@@ -30,11 +35,13 @@ namespace
 			{
 				fragmentFile = newFragment;
 				L.markChanged(Change::Fragments);
+				loaded = true;
 			}
 		}
 		ImGui::TextUnformatted(fragmentName.c_str());
 		if (ImGui::Button("Reload CL Fragments"))
 			L.markChanged(Change::Code);
+		return loaded;
 	}
 
 	// One widget per parameter, grouped by type: int, real, complex, enum.
@@ -42,7 +49,7 @@ namespace
 	// beside them when edited, hovered, or currently explored.
 	// Returns true if any of them was edited.
 	bool drawParameterWidgets(FractalLayer& L, ParamSection section,
-		parameterMaps& params, ParamExplorerState& explorer)
+		parameterMaps& params, ParamExplorerState& explorer, int mappingIndex = -1)
 	{
 		bool changed = false;
 		for (auto& [key, val] : params.integerParameters)
@@ -53,7 +60,7 @@ namespace
 			const ImVec2 rMax = ImGui::GetItemRectMax();
 			changed |= edited;
 			paramExplorer::drawExploreIconButton(explorer, L,
-				ParamRef{ L.id, section, ParamKind::Int, key }, rMin, rMax, active);
+				ParamRef{ L.id, section, ParamKind::Int, key, mappingIndex }, rMin, rMax, active);
 		}
 		for (auto& [key, val] : params.realParameters)
 		{
@@ -63,7 +70,7 @@ namespace
 			const ImVec2 rMax = ImGui::GetItemRectMax();
 			changed |= edited;
 			paramExplorer::drawExploreIconButton(explorer, L,
-				ParamRef{ L.id, section, ParamKind::Real, key }, rMin, rMax, active);
+				ParamRef{ L.id, section, ParamKind::Real, key, mappingIndex }, rMin, rMax, active);
 		}
 		for (auto& [key, val] : params.complexParameters)
 		{
@@ -79,7 +86,7 @@ namespace
 			const ImVec2 rMax = ImGui::GetItemRectMax();
 			changed |= (editedR || editedI);
 			paramExplorer::drawExploreIconButton(explorer, L,
-				ParamRef{ L.id, section, ParamKind::Complex, key }, rMin, rMax, activeR || activeI);
+				ParamRef{ L.id, section, ParamKind::Complex, key, mappingIndex }, rMin, rMax, activeR || activeI);
 		}
 		for (auto& [key, val] : params.enumParameters)
 		{
@@ -138,5 +145,235 @@ void outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 		L.markChanged(Change::Render);
 	if (ImGui::Checkbox("Vomit pixel contents", &cf.vomit))
 		L.markChanged(Change::Render);
+	ImGui::End();
+}
+
+void mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
+{
+	clFractal& cf = L.cf;
+	auto& mappings = cf.mappings;
+	int& selected = L.selectedMapping;
+	if (mappings.empty())
+		selected = -1;
+	else
+		selected = std::clamp(selected, 0, static_cast<int>(mappings.size()) - 1);
+
+	auto pickMappingFile = [](std::string& outPath) -> bool {
+		bool success = false;
+		std::string defaultDir;
+		if (std::filesystem::exists("clFragments/mappings"))
+			defaultDir = (std::filesystem::current_path() / "clFragments" / "mappings").string() + "/";
+		openFileDialog(outPath, success, "cl", "GPUtopia CL Fragment (*.cl)", defaultDir);
+		return success;
+	};
+
+	enum class MappingOp { None, Replace, Duplicate, Remove, MoveUp, MoveDown };
+	MappingOp op = MappingOp::None;
+	int opIndex = -1;
+
+	ImGui::Begin("Mapping");
+
+	// --- toolbar (mirrors the Layers panel) ---
+	if (ImGui::Button("Add"))
+	{
+		std::string newFragment;
+		if (pickMappingFile(newFragment))
+		{
+			MappingSlot slot;
+			slot.fragmentFile = newFragment;
+			slot.enabled = true;
+			mappings.push_back(std::move(slot));
+			selected = static_cast<int>(mappings.size()) - 1;
+			L.markChanged(Change::Fragments);
+		}
+	}
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Add a mapping to the end of the sequence");
+	ImGui::SameLine();
+	ImGui::BeginDisabled(selected < 0);
+	if (ImGui::Button("Replace")) { op = MappingOp::Replace; opIndex = selected; }
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Load a different mapping fragment into the selected slot");
+	ImGui::SameLine();
+	if (ImGui::Button("Duplicate")) { op = MappingOp::Duplicate; opIndex = selected; }
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Duplicate the selected mapping and its parameters");
+	ImGui::SameLine();
+	if (ImGui::Button("Remove")) { op = MappingOp::Remove; opIndex = selected; }
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove the selected mapping");
+	ImGui::EndDisabled();
+	ImGui::SameLine();
+	ImGui::BeginDisabled(selected <= 0);
+	if (ImGui::ArrowButton("##map_up", ImGuiDir_Up)) { op = MappingOp::MoveUp; opIndex = selected; }
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Apply the selected mapping earlier in the sequence");
+	ImGui::EndDisabled();
+	ImGui::SameLine();
+	ImGui::BeginDisabled(selected < 0 || selected >= static_cast<int>(mappings.size()) - 1);
+	if (ImGui::ArrowButton("##map_down", ImGuiDir_Down)) { op = MappingOp::MoveDown; opIndex = selected; }
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Apply the selected mapping later in the sequence");
+	ImGui::EndDisabled();
+	if (ImGui::Button("Reload CL Fragments"))
+		L.markChanged(Change::Code);
+
+	// --- mapping sequence list ---
+	if (mappings.empty())
+	{
+		ImGui::TextDisabled("No mappings. Click Add to load one.");
+	}
+	else
+	{
+		const ImGuiTableFlags tableFlags = ImGuiTableFlags_RowBg |
+			ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
+		if (ImGui::BeginTable("##mappings", 3, tableFlags))
+		{
+			ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 24.f);
+			ImGui::TableSetupColumn("Mapping", ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed);
+			ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+			ImGui::TableSetColumnIndex(0);
+			ImGui::TableHeader("#");
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Application order (1 is applied first)");
+			ImGui::TableSetColumnIndex(1);
+			ImGui::TableHeader("Mapping");
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click to select and edit parameters.\nRight-click for more.");
+			ImGui::TableSetColumnIndex(2);
+			ImGui::TableHeader("On");
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enable or disable this mapping");
+
+			for (int i = 0; i < static_cast<int>(mappings.size()); ++i)
+			{
+				MappingSlot& slot = mappings[i];
+				ImGui::PushID(i);
+				ImGui::TableNextRow();
+
+				ImGui::TableSetColumnIndex(0);
+				ImGui::Text("%d", i + 1);
+
+				ImGui::TableSetColumnIndex(1);
+				const std::string stem = slot.fragmentFile.empty()
+					? "(None)"
+					: std::filesystem::path(slot.fragmentFile).stem().string();
+				const ImGuiSelectableFlags flags = ImGuiSelectableFlags_SpanAllColumns |
+					ImGuiSelectableFlags_AllowItemOverlap;
+				if (ImGui::Selectable(stem.c_str(), i == selected, flags))
+					selected = i;
+				ImGui::SetItemAllowOverlap();
+				if (ImGui::BeginPopupContextItem("##mappingmenu"))
+				{
+					selected = i;
+					if (ImGui::MenuItem("Replace...")) { op = MappingOp::Replace; opIndex = i; }
+					if (ImGui::MenuItem("Duplicate")) { op = MappingOp::Duplicate; opIndex = i; }
+					if (ImGui::MenuItem("Move up", nullptr, false, i > 0))
+					{
+						op = MappingOp::MoveUp; opIndex = i;
+					}
+					if (ImGui::MenuItem("Move down", nullptr, false, i < static_cast<int>(mappings.size()) - 1))
+					{
+						op = MappingOp::MoveDown; opIndex = i;
+					}
+					ImGui::Separator();
+					if (ImGui::MenuItem("Remove")) { op = MappingOp::Remove; opIndex = i; }
+					ImGui::EndPopup();
+				}
+
+				ImGui::TableSetColumnIndex(2);
+				if (ImGui::Checkbox("##en", &slot.enabled))
+					L.markChanged(Change::Code);
+
+				ImGui::PopID();
+			}
+			ImGui::EndTable();
+		}
+	}
+
+	// Apply deferred list mutation after iterating, keeping ParamExplorer's target aligned.
+	auto keepExplorerIndex = [&](auto fn) {
+		if (explorer.open && explorer.target.layerId == L.id && explorer.target.section == ParamSection::Mapping)
+			fn(explorer.target.mappingIndex);
+		if (explorer.editingParam.layerId == L.id && explorer.editingParam.section == ParamSection::Mapping)
+			fn(explorer.editingParam.mappingIndex);
+	};
+
+	if (opIndex >= 0 && opIndex < static_cast<int>(mappings.size()))
+	{
+		switch (op)
+		{
+		case MappingOp::Replace:
+		{
+			std::string newFragment;
+			if (pickMappingFile(newFragment))
+			{
+				mappings[opIndex].fragmentFile = newFragment;
+				mappings[opIndex].enabled = true;
+				L.markChanged(Change::Fragments);
+			}
+			break;
+		}
+		case MappingOp::Duplicate:
+		{
+			MappingSlot copy = mappings[opIndex];
+			mappings.insert(mappings.begin() + opIndex + 1, std::move(copy));
+			selected = opIndex + 1;
+			keepExplorerIndex([&](int& idx) { if (idx > opIndex) idx++; });
+			L.markChanged(Change::Code);
+			break;
+		}
+		case MappingOp::Remove:
+			mappings.erase(mappings.begin() + opIndex);
+			if (mappings.empty())
+				selected = -1;
+			else if (selected >= static_cast<int>(mappings.size()))
+				selected = static_cast<int>(mappings.size()) - 1;
+			keepExplorerIndex([&](int& idx) {
+				if (idx == opIndex) idx = -1;
+				else if (idx > opIndex) idx--;
+			});
+			L.markChanged(Change::Code);
+			break;
+		case MappingOp::MoveUp:
+			if (opIndex > 0)
+			{
+				std::iter_swap(mappings.begin() + opIndex, mappings.begin() + opIndex - 1);
+				selected = opIndex - 1;
+				keepExplorerIndex([&](int& idx) {
+					if (idx == opIndex) idx = opIndex - 1;
+					else if (idx == opIndex - 1) idx = opIndex;
+				});
+				L.markChanged(Change::Code);
+			}
+			break;
+		case MappingOp::MoveDown:
+			if (opIndex + 1 < static_cast<int>(mappings.size()))
+			{
+				std::iter_swap(mappings.begin() + opIndex, mappings.begin() + opIndex + 1);
+				selected = opIndex + 1;
+				keepExplorerIndex([&](int& idx) {
+					if (idx == opIndex) idx = opIndex + 1;
+					else if (idx == opIndex + 1) idx = opIndex;
+				});
+				L.markChanged(Change::Code);
+			}
+			break;
+		case MappingOp::None:
+			break;
+		}
+	}
+
+	// --- selected mapping parameters ---
+	if (selected >= 0 && selected < static_cast<int>(mappings.size()))
+	{
+		ImGui::Separator();
+		MappingSlot& slot = mappings[selected];
+		const std::string stem = slot.fragmentFile.empty()
+			? "(None)"
+			: std::filesystem::path(slot.fragmentFile).stem().string();
+		ImGui::Text("Mapping #%d Parameters (%s):", selected + 1, stem.c_str());
+		if (!slot.enabled)
+			ImGui::BeginDisabled();
+		ImGui::PushID(selected);
+		if (drawParameterWidgets(L, ParamSection::Mapping, slot.params, explorer, selected))
+			L.markChanged(Change::Render);
+		ImGui::PopID();
+		if (!slot.enabled)
+			ImGui::EndDisabled();
+	}
+
 	ImGui::End();
 }

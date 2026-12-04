@@ -668,6 +668,109 @@ int main()
 		CHECK(!app.paramExplorer.open && !app.paramExplorer.previewOpen);
 	}
 
+	std::printf("Y chained complex plane mappings compose in order, preserve params, undo, and serialize\n");
+	{
+		newCLF(app);
+		runUntilIdle(app);
+		CHECK(L().cf.mappings.empty());
+		const std::vector<color> unmappedImg = L().layerImageToFloat();
+
+		// Add power.cl mapping with default pow = (2, 0): image should distort noticeably.
+		MappingSlot powSlot;
+		powSlot.fragmentFile = "clFragments/mappings/power.cl";
+		powSlot.enabled = true;
+		L().cf.mappings.push_back(powSlot);
+		L().markChanged(Change::Fragments);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+		CHECK(L().cf.mappings[0].params.complexParameters.count("pow") == 1);
+		const std::vector<color> pow2Img = L().layerImageToFloat();
+		CHECK(meanAbsDiff(pow2Img, unmappedImg) > 0.02);
+
+		// Setting pow = (1, 0) is the identity mapping and should match the unmapped image.
+		L().cf.mappings[0].params.complexParameters["pow"].first = Complex<double>(1.0, 0.0);
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(meanAbsDiff(L().layerImageToFloat(), unmappedImg) < 1e-6);
+
+		// Restore pow = (2, 0) and append mandeljulia.cl mapping in sequence.
+		L().cf.mappings[0].params.complexParameters["pow"].first = Complex<double>(2.0, 0.0);
+		MappingSlot mjSlot;
+		mjSlot.fragmentFile = "clFragments/mappings/mandeljulia.cl";
+		mjSlot.enabled = true;
+		L().cf.mappings.push_back(mjSlot);
+		L().markChanged(Change::Fragments);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+		// Slot 0 kept its edited pow while slot 1 got mandeljulia defaults.
+		CHECK(L().cf.mappings[0].params.complexParameters.at("pow").first == Complex<double>(2.0, 0.0));
+		CHECK(L().cf.mappings[1].params.integerParameters.at("iterations").first == 1);
+		CHECK(L().cf.mappings[1].params.complexParameters.at("power").first == Complex<double>(2.0, 0.0));
+		CHECK(L().cf.mappings[1].params.complexParameters.at("seed").first == Complex<double>(0.0, 0.0));
+		const std::vector<color> powThenMandelImg = L().layerImageToFloat();
+		CHECK(meanAbsDiff(powThenMandelImg, pow2Img) > 0.01);
+
+		// Switch mandeljulia to Julia mode with custom power, seed, and iterations.
+		L().cf.mappings[1].params.enumParameters["mode"].first.value = 1; // Julia
+		L().cf.mappings[1].params.integerParameters["iterations"].first = 2;
+		L().cf.mappings[1].params.complexParameters["power"].first = Complex<double>(2.0, 0.2);
+		L().cf.mappings[1].params.complexParameters["seed"].first = Complex<double>(-0.4, 0.3);
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+		const std::vector<color> powThenJuliaImg = L().layerImageToFloat();
+		CHECK(meanAbsDiff(powThenJuliaImg, powThenMandelImg) > 0.01);
+
+		// Reorder: swap [power, mandeljulia] -> [mandeljulia, power]. Order must change the result
+		// and preserve both slots' parameters.
+		std::swap(L().cf.mappings[0], L().cf.mappings[1]);
+		L().markChanged(Change::Code);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+		CHECK(L().cf.mappings[0].params.complexParameters.at("seed").first == Complex<double>(-0.4, 0.3));
+		CHECK(L().cf.mappings[1].params.complexParameters.at("pow").first == Complex<double>(2.0, 0.0));
+		const std::vector<color> juliaThenPowImg = L().layerImageToFloat();
+		CHECK(meanAbsDiff(juliaThenPowImg, powThenJuliaImg) > 0.01);
+
+		// Duplicate power mapping so two copies of the same fragment run in one kernel without clashes.
+		MappingSlot powCopy = L().cf.mappings[1];
+		powCopy.params.complexParameters["pow"].first = Complex<double>(0.75, 0.1);
+		L().cf.mappings.push_back(powCopy);
+		L().markChanged(Change::Code);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+		const std::vector<color> threeMappingsImg = L().layerImageToFloat();
+		CHECK(meanAbsDiff(threeMappingsImg, juliaThenPowImg) > 0.005);
+
+		// Disable all mappings -> renders identically to unmapped while preserving params.
+		for (auto& m : L().cf.mappings) m.enabled = false;
+		L().markChanged(Change::Code);
+		runUntilIdle(app);
+		CHECK(meanAbsDiff(L().layerImageToFloat(), unmappedImg) < 1e-6);
+		CHECK(L().cf.mappings[0].params.complexParameters.at("seed").first == Complex<double>(-0.4, 0.3));
+
+		// Undo re-enables the 3-mapping chain and restores the exact rendered image.
+		undo(app);
+		runUntilIdle(app);
+		CHECK(L().cf.mappings.size() == 3 && L().cf.mappings[0].enabled && L().cf.mappings[2].enabled);
+		CHECK(meanAbsDiff(L().layerImageToFloat(), threeMappingsImg) < 1e-6);
+
+		// JSON roundtrip preserves the mapping chain and parameters; legacy JSON without mappings loads safely.
+		const json saved = stackFile::toJson(app);
+		const StackSnapshot loaded = stackFile::fromJson(saved, "roundtrip");
+		CHECK(loaded.layers.size() == 1);
+		CHECK(loaded.layers[0].fractal->mappings.size() == 3);
+		CHECK(loaded.layers[0].fractal->mappings[0].fragmentFile == "clFragments/mappings/mandeljulia.cl");
+		CHECK(loaded.layers[0].fractal->mappings[0].params.complexParameters.at("seed").first == Complex<double>(-0.4, 0.3));
+		CHECK(loaded.layers[0].fractal->mappings[2].params.complexParameters.at("pow").first == Complex<double>(0.75, 0.1));
+
+		json legacy = saved;
+		legacy["layers"][0]["fractal"].erase("mappings");
+		const StackSnapshot loadedLegacy = stackFile::fromJson(legacy, "legacy");
+		CHECK(loadedLegacy.layers.size() == 1);
+		CHECK(loadedLegacy.layers[0].fractal->mappings.empty());
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }

@@ -81,6 +81,7 @@ typedef float4 real4;
 <<included: clFragments/anti_aliasing.cl>>
 <<included: clFragments/complex.cl>>
 
+
 __constant real fVar_limit = 4.;
 #define SHIFTED(v) \
     (v + (complex)(fVar_limit, 0.))
@@ -267,6 +268,7 @@ __kernel void computeLoop(
                     sample_position = (real2)(x, y);
                 }
                 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+                
     z = z0 + fPar_shift;
     fVar_x = 0.;
     fVar_scale = 2.;
@@ -427,7 +429,8 @@ __kernel void computeLoop(
             {
                 sample_position = (real2)(x, y);
             }
-            const real2 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+            real2 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+            
 #ifdef FLAME
             if (flamePointSelection > 0)
             {

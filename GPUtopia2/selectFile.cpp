@@ -4,14 +4,15 @@
 void openFileDialog(std::string& fileName,
     bool& success,
     const std::string& defaultExt,
-    const std::string& filterDescription)
+    const std::string& filterDescription,
+    const std::string& defaultPath)
 {
     success = false;
     std::string pattern = "*." + defaultExt;
     const char* filterPatterns[] = { pattern.c_str() };
     const char* result = tinyfd_openFileDialog(
         "Open File",
-        "",
+        defaultPath.c_str(),
         1,
         filterPatterns,
         filterDescription.c_str(),

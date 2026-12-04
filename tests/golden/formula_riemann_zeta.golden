@@ -89,6 +89,7 @@ typedef float4 real4;
 <<included: clFragments/anti_aliasing.cl>>
 <<included: clFragments/complex.cl>>
 
+
 // zeta(s) is summed directly (Euler-Maclaurin) for Re(s) >= -1, and taken
 // from the functional equation
 //   zeta(s) = 2^s pi^(s-1) sin(pi s/2) Gamma(1-s) zeta(1-s)
@@ -931,6 +932,7 @@ __kernel void computeLoop(
                     sample_position = (real2)(x, y);
                 }
                 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+                
     z = z0;
     fVar_zold = z0;
 
@@ -1096,7 +1098,8 @@ __kernel void computeLoop(
             {
                 sample_position = (real2)(x, y);
             }
-            const real2 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+            real2 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+            
 #ifdef FLAME
             if (flamePointSelection > 0)
             {

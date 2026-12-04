@@ -29,7 +29,7 @@ namespace fragment
 	// source exactly, including whitespace and comments.
 	std::vector<Token> tokenize(const std::string& source);
 
-	enum class Kind { Formula, Coloring };
+	enum class Kind { Formula, Coloring, Mapping };
 
 	// Prefixes for what a fragment declares, e.g. fPar_, fVar_, fFunc_.
 	struct Prefixes
@@ -67,7 +67,8 @@ namespace fragment
 		UnbalancedBrackets = 7,
 		InvalidParameter = 8,
 		MisplacedSection = 9,
-		InvalidCode = 10
+		InvalidCode = 10,
+		MissingMapping = 11
 	};
 
 	struct Result
@@ -76,8 +77,8 @@ namespace fragment
 		std::string message; // "line N: ..." for the error log, empty when ok
 		std::vector<Parameter> parameters; // in the order they are declared
 		// The code of each section, with names renamed and @ references
-		// replaced: "init", "loop", "bailout" (formulas) or "final"
-		// (colorings), and "functions" (empty if the fragment has none).
+		// replaced: "init", "loop", "bailout" (formulas), "final" (colorings),
+		// "mapping" (mappings), and "functions" (empty if the fragment has none).
 		// When initSplittable is true, "initDecls" and "initAssigns" hold
 		// the __init section split into hoisted variable declarations and
 		// per-sample reset assignments (used by persistent lane-refill loops).

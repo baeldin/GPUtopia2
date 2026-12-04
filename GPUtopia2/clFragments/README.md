@@ -1,10 +1,12 @@
 # CL fragments
 
-A kernel is assembled from three fragments: a **fractal formula** (in
+A kernel is assembled from three core fragments — a **fractal formula** (in
 `fractalFormulas/`), an **inside coloring** and an **outside coloring** (both
-from `coloringAlgorithms/`; the same file can be used for either). They are
-pasted into `full_template.cl`, which runs the iteration loop for every sample
-of every pixel. `dump/` folders hold old experiments that are not maintained.
+from `coloringAlgorithms/`; the same file can be used for either) — plus zero
+or more **mappings** (in `mappings/`), applied in sequence before the formula
+runs. They are pasted into `full_template.cl`, which runs the iteration loop for
+every sample of every pixel. `dump/` folders hold old experiments that are not
+maintained.
 
 A fragment is OpenCL C, split into sections by marker lines.
 
@@ -32,14 +34,15 @@ __functions:
 Each marker (`__parameters:`, `__init:`, …) stands on a line of its own; it
 may be indented. The sections come in this order:
 
-| Section | Formula | Coloring | Runs |
-|---|---|---|---|
-| `__parameters:` | required | required | – (declares the values shown in the UI) |
-| `__init:` | required | required | once per sample, before the loop |
-| `__loop:` | required | required | every iteration |
-| `__bailout:` | required | – | every iteration, after the loop code |
-| `__final:` | – | required | once after the loop: inside coloring if the orbit never bailed out, outside coloring if it did |
-| `__functions:` | optional | optional | – (helper functions and constants) |
+| Section | Formula | Coloring | Mapping | Runs |
+|---|---|---|---|---|
+| `__parameters:` | required | required | required | – (declares the values shown in the UI) |
+| `__mapping:` | – | – | required | once per sample, transforming `z` before the fractal formula sees `z0` |
+| `__init:` | required | required | – | once per sample, before the loop |
+| `__loop:` | required | required | – | every iteration |
+| `__bailout:` | required | – | – | every iteration, after the loop code |
+| `__final:` | – | required | – | once after the loop: inside coloring if the orbit never bailed out, outside coloring if it did |
+| `__functions:` | optional | optional | optional | – (helper functions and constants) |
 
 ## Parameters
 
@@ -74,14 +77,17 @@ const complex c = (complex)(0.5, 0.);
 ```
 
 These names are renamed with a prefix per fragment (`fVar_sum`, `ciVar_sum`,
-…) so that the formula and the two colorings cannot clash. Variables declared
-elsewhere, such as a `for (int i = 0; …)` loop counter, are not renamed; keep
-them local to their block.
+`coVar_sum`, `m0Var_sum`, `m1Var_sum`, …) so that the formula, colorings and
+chained mappings cannot clash. Variables declared elsewhere, such as a
+`for (int i = 0; …)` loop counter, are not renamed; keep them local to their
+block.
 
 A few names belong to the template and are never renamed:
 
-- `z` – the orbit value. The formula declares it in `__init:`
-  (`complex z = z0;`), the colorings read it.
+- `z` – the orbit value (in formulas and colorings) or the sample coordinate
+  being transformed (in mappings). The formula declares it in `__init:`
+  (`complex z = z0;`), the colorings read it; in `__mapping:` it starts as the
+  pixel's complex coordinate and its value at the end becomes `z0`.
 - `bailedOut` – the formula's `__bailout:` section has to set it.
 - `outColor` – see below.
 

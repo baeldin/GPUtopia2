@@ -16,6 +16,12 @@ namespace
 	const fragment::Prefixes insideColoringPrefixes{ "ciPar_", "ciVar_", "ciFunc_" };
 	const fragment::Prefixes outsideColoringPrefixes{ "coPar_", "coVar_", "coFunc_" };
 
+	fragment::Prefixes mappingPrefixes(const size_t index)
+	{
+		const std::string tag = "m" + std::to_string(index);
+		return { tag + "Par_", tag + "Var_", tag + "Func_" };
+	}
+
 	// Give the parameters in `fresh` (just parsed, with their kernel argument
 	// indices) the values they have in `old`, where both have one of that
 	// name and type.
@@ -104,12 +110,39 @@ bool clFractal::makeCLCode(const bool newFiles)
 	if (!this->pathOK(this->outsideColoringCLFragmentFile, std::string("coloringAlgorithms")))
 		return false;
 
+	const size_t mappingCount = this->mappings.size();
+	std::vector<bool> mappingFileOK(mappingCount, false);
+	for (size_t i = 0; i < mappingCount; ++i)
+	{
+		MappingSlot& slot = this->mappings[i];
+		mappingFileOK[i] = !slot.fragmentFile.empty() &&
+			this->pathOK(slot.fragmentFile, std::string("mappings"));
+		if (slot.enabled && !mappingFileOK[i])
+			return false;
+	}
+
 	const fragment::Result formula = fragment::parse(readCLFragmentFromFile(fractalCLFragmentFile),
 		fragment::Kind::Formula, formulaPrefixes);
 	const fragment::Result inside = fragment::parse(readCLFragmentFromFile(insideColoringCLFragmentFile),
 		fragment::Kind::Coloring, insideColoringPrefixes);
 	const fragment::Result outside = fragment::parse(readCLFragmentFromFile(outsideColoringCLFragmentFile),
 		fragment::Kind::Coloring, outsideColoringPrefixes);
+
+	std::vector<fragment::Result> mappingResults(mappingCount);
+	this->status.mappingFragmentStatuses.assign(mappingCount, 0);
+	this->status.mappingFragmentMessages.assign(mappingCount, "");
+	for (size_t i = 0; i < mappingCount; ++i)
+	{
+		if (mappingFileOK[i])
+			mappingResults[i] = fragment::parse(readCLFragmentFromFile(this->mappings[i].fragmentFile),
+				fragment::Kind::Mapping, mappingPrefixes(i));
+		if (this->mappings[i].enabled)
+		{
+			this->status.mappingFragmentStatuses[i] = mappingResults[i].status;
+			this->status.mappingFragmentMessages[i] = mappingResults[i].message;
+		}
+	}
+
 	this->status.fractalFragmentStatus = formula.status;
 	this->status.fractalFragmentMessage = formula.message;
 	this->status.insideColoringFragmentStatus = inside.status;
@@ -119,7 +152,7 @@ bool clFractal::makeCLCode(const bool newFiles)
 	if (this->parseError())
 		return false;
 
-	// Kernel arguments in the order formula, inside coloring, outside coloring.
+	// Kernel arguments in the order formula, inside coloring, outside coloring, then enabled mappings.
 	paramCollector pc;
 	std::string kernelArguments;
 	std::string enumSpecializations;
@@ -127,6 +160,22 @@ bool clFractal::makeCLCode(const bool newFiles)
 	addParameters(formula.parameters, pc.fractalParameterMaps, index, kernelArguments, enumSpecializations);
 	addParameters(inside.parameters, pc.insideColoringParameterMaps, index, kernelArguments, enumSpecializations);
 	addParameters(outside.parameters, pc.outsideColoringParameterMaps, index, kernelArguments, enumSpecializations);
+
+	std::vector<parameterMaps> freshMappingParams(mappingCount);
+	for (size_t i = 0; i < mappingCount; ++i)
+	{
+		if (this->mappings[i].enabled)
+		{
+			addParameters(mappingResults[i].parameters, freshMappingParams[i], index, kernelArguments, enumSpecializations);
+		}
+		else if (mappingFileOK[i] && mappingResults[i].status == fragment::Ok)
+		{
+			// Populate mapping parameter defaults for the UI without adding unused kernel arguments.
+			int unusedIndex = 0;
+			std::string unusedArgs, unusedSpecs;
+			addParameters(mappingResults[i].parameters, freshMappingParams[i], unusedIndex, unusedArgs, unusedSpecs);
+		}
+	}
 
 	std::string code = readCLFragmentFromFile("clFragments/full_template.cl");
 	if (this->useDouble)
@@ -139,6 +188,35 @@ bool clFractal::makeCLCode(const bool newFiles)
 	replaceAll(code, "//@__AA", readCLFragmentFromFile("clFragments/anti_aliasing.cl"));
 	replaceAll(code, "//@__COLORING", readCLFragmentFromFile("clFragments/colors.cl"));
 	replaceAll(code, "//@__COMPLEX", readCLFragmentFromFile("clFragments/complex.cl"));
+
+	std::string allMappingFunctions;
+	std::string allMappingCode;
+	for (size_t i = 0; i < mappingCount; ++i)
+	{
+		if (!this->mappings[i].enabled)
+			continue;
+		const std::string& funcs = mappingResults[i].sections.at("functions");
+		if (!funcs.empty())
+		{
+			if (!allMappingFunctions.empty() && allMappingFunctions.back() != '\n')
+				allMappingFunctions += '\n';
+			allMappingFunctions += funcs;
+		}
+		std::string mappingBody = mappingResults[i].sections.at("mapping");
+		if (!mappingBody.empty() && mappingBody.back() != '\n')
+			mappingBody += '\n';
+		if (!allMappingCode.empty())
+			allMappingCode += '\n';
+		allMappingCode +=
+			"{\n"
+			"    complex z = z0;\n" +
+			mappingBody +
+			"    z0 = z;\n"
+			"}";
+	}
+	replaceAll(code, "//@__mappingFunctions", allMappingFunctions);
+	replaceAll(code, "//@__mappingCode", allMappingCode);
+
 	replaceAll(code, "//@__formulaInitDecls", formula.initSplittable ? formula.sections.at("initDecls") : "");
 	replaceAll(code, "//@__formulaInitAssigns", formula.initSplittable ? formula.sections.at("initAssigns") : "");
 	replaceAll(code, "//@__coloringInsideInitDecls", inside.initSplittable ? inside.sections.at("initDecls") : "");
@@ -175,5 +253,14 @@ bool clFractal::makeCLCode(const bool newFiles)
 	paramsFractalFile = fractalCLFragmentFile;
 	paramsInsideFile = insideColoringCLFragmentFile;
 	paramsOutsideFile = outsideColoringCLFragmentFile;
+
+	for (size_t i = 0; i < mappingCount; ++i)
+	{
+		MappingSlot& slot = this->mappings[i];
+		if (!newFiles || slot.fragmentFile == slot.paramsFile)
+			keepValues(freshMappingParams[i], slot.params);
+		slot.params = std::move(freshMappingParams[i]);
+		slot.paramsFile = slot.fragmentFile;
+	}
 	return true;
 }

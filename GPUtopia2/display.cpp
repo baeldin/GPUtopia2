@@ -36,6 +36,7 @@ namespace
 		formulaSettingsWindow(L, app.paramExplorer);
 		outsideSettingsWindow(L, app.paramExplorer);
 		insideSettingsWindow(L, app.paramExplorer);
+		mappingSettingsWindow(L, app.paramExplorer);
 		imageSettingsWindow(L);
 		flameRenderSettingsWindow(L);
 		infoWindow(L, app.nav, font_mono);

@@ -39,6 +39,7 @@ namespace
 		std::string outside;
 		bool useDouble = false;
 		int mode = 0;
+		std::vector<std::string> mappings;
 	};
 
 	// Fragment files in a folder, sorted, without subfolders such as dump/.
@@ -67,8 +68,9 @@ namespace
 		const clFractal defaults;
 		std::vector<Case> cases;
 		auto add = [&](const std::string& name, const std::string& fractal,
-			const std::string& inside, const std::string& outside, bool useDouble = false, int mode = 0) {
-			cases.push_back({ name, fractal, inside, outside, useDouble, mode });
+			const std::string& inside, const std::string& outside, bool useDouble = false, int mode = 0,
+			std::vector<std::string> mappings = {}) {
+			cases.push_back({ name, fractal, inside, outside, useDouble, mode, std::move(mappings) });
 		};
 		for (const auto& f : fragmentsIn("clFragments/fractalFormulas"))
 			add(caseName("formula", f), f, defaults.insideColoringCLFragmentFile, defaults.outsideColoringCLFragmentFile);
@@ -81,22 +83,36 @@ namespace
 		}
 		const std::string f = defaults.fractalCLFragmentFile, i = defaults.insideColoringCLFragmentFile,
 			o = defaults.outsideColoringCLFragmentFile;
+		if (fs::exists("clFragments/mappings"))
+			for (const auto& m : fragmentsIn("clFragments/mappings"))
+				add(caseName("mapping", m), f, i, o, false, 0, { m });
 		add("variant_double", f, i, o, true, 0);
 		add("variant_flame", f, i, o, false, 1);
 		add("variant_double_flame", f, i, o, true, 2);
+		add("variant_mapping_double", f, i, o, true, 0, { "clFragments/mappings/power.cl" });
+		add("variant_mapping_flame", f, i, o, false, 1, { "clFragments/mappings/power.cl" });
+		add("variant_mapping_chain", f, i, o, false, 0, {
+			"clFragments/mappings/power.cl",
+			"clFragments/mappings/mandeljulia.cl",
+			"clFragments/mappings/power.cl"
+		});
 		add("variant_aa_diag", "clFragments/diag_AA.cl", "clFragments/diag_AA_col.cl", "clFragments/diag_AA_col.cl");
 		// fragment paths from a .clf saved elsewhere: found by file name
 		add("variant_moved_paths", "/no/such/folder/fractalFormulas/julia.cl",
 			"C:\\GPUtopia2\\clFragments\\coloringAlgorithms\\gaussian_integer.cl", "../elsewhere/by_iteration.cl");
 		// Hand-written fragments in tests/fragments/: malformed ones that must
 		// give a clear error, and valid ones for cases the real fragments
-		// don't cover. coloring_* files are used as the outside coloring.
+		// don't cover. coloring_* files are used as the outside coloring,
+		// mapping_* files as an enabled mapping.
 		const std::string testFragments = "../tests/fragments";
 		if (fs::exists(testFragments))
 			for (const auto& t : fragmentsIn(testFragments))
 			{
-				if (fs::path(t).stem().string().rfind("coloring_", 0) == 0)
+				const std::string stem = fs::path(t).stem().string();
+				if (stem.rfind("coloring_", 0) == 0)
 					add(caseName("test", t), f, i, t);
+				else if (stem.rfind("mapping_", 0) == 0)
+					add(caseName("test", t), f, i, o, false, 0, { t });
 				else
 					add(caseName("test", t), t, i, o);
 			}
@@ -135,6 +151,13 @@ namespace
 		cf.fractalCLFragmentFile = c.fractal;
 		cf.insideColoringCLFragmentFile = c.inside;
 		cf.outsideColoringCLFragmentFile = c.outside;
+		for (const std::string& m : c.mappings)
+		{
+			MappingSlot slot;
+			slot.fragmentFile = m;
+			slot.enabled = true;
+			cf.mappings.push_back(std::move(slot));
+		}
 		cf.useDouble = c.useDouble;
 		cf.mode = c.mode;
 		std::string outcome;
@@ -155,21 +178,30 @@ namespace
 		out << "# case: " << c.name << "\n"
 			<< "# fractal: " << c.fractal << "\n"
 			<< "# inside: " << c.inside << "\n"
-			<< "# outside: " << c.outside << "\n"
-			<< "# useDouble: " << c.useDouble << ", mode: " << c.mode << "\n"
+			<< "# outside: " << c.outside << "\n";
+		for (size_t i = 0; i < c.mappings.size(); ++i)
+			out << "# mapping[" << i << "]: " << c.mappings[i] << "\n";
+		out << "# useDouble: " << c.useDouble << ", mode: " << c.mode << "\n"
 			<< "# makeCLCode: " << outcome << "\n"
 			<< "# fragment status: fractal=" << cf.status.fractalFragmentStatus
 			<< " inside=" << cf.status.insideColoringFragmentStatus
-			<< " outside=" << cf.status.outsideColoringFragmentStatus << "\n";
+			<< " outside=" << cf.status.outsideColoringFragmentStatus;
+		for (size_t i = 0; i < cf.status.mappingFragmentStatuses.size(); ++i)
+			out << " mapping[" << i << "]=" << cf.status.mappingFragmentStatuses[i];
+		out << "\n";
 		if (!cf.status.fractalFragmentMessage.empty())
 			out << "# fractal message: " << cf.status.fractalFragmentMessage << "\n";
 		if (!cf.status.insideColoringFragmentMessage.empty())
 			out << "# inside message: " << cf.status.insideColoringFragmentMessage << "\n";
 		if (!cf.status.outsideColoringFragmentMessage.empty())
 			out << "# outside message: " << cf.status.outsideColoringFragmentMessage << "\n";
-		out
-			<< "## parameters\n" << json(cf.params).dump(2) << "\n"
-			<< "## kernel\n" << collapseIncludes(cf.fullCLcode);
+		for (size_t i = 0; i < cf.status.mappingFragmentMessages.size(); ++i)
+			if (!cf.status.mappingFragmentMessages[i].empty())
+				out << "# mapping[" << i << "] message: " << cf.status.mappingFragmentMessages[i] << "\n";
+		out << "## parameters\n" << json(cf.params).dump(2) << "\n";
+		if (!cf.mappings.empty())
+			out << "## mappings\n" << json(cf.mappings).dump(2) << "\n";
+		out << "## kernel\n" << collapseIncludes(cf.fullCLcode);
 		return out.str();
 	}
 

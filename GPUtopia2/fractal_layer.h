@@ -135,4 +135,5 @@ struct FractalLayer {
     bool startFromDefaults = true;
     bool pendingRemoval = false;
     bool linkedNavigation = true; // pan/zoom/rotate together with active layer
+    int selectedMapping = 0;      // UI selection index into cf.mappings
 };

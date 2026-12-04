@@ -122,7 +122,7 @@ namespace fragment
 		// Names the template owns; fragments use them as they are.
 		const std::set<std::string> templateNames = { "z", "bailedOut", "outColor" };
 
-		const std::vector<std::string> sectionOrder = { "parameters", "init", "loop", "bailout", "final", "functions" };
+		const std::vector<std::string> sectionOrder = { "parameters", "mapping", "init", "loop", "bailout", "final", "functions" };
 
 		bool isTypeName(const std::string& t)
 		{
@@ -281,17 +281,33 @@ namespace fragment
 
 			bool checkSections()
 			{
-				const std::string endName = kind == Kind::Formula ? "bailout" : "final";
-				const std::string wrongEnd = kind == Kind::Formula ? "final" : "bailout";
 				if (!section("parameters")) return fail(MissingParameters, 0, "there is no __parameters: section");
-				if (!section("init")) return fail(MissingInit, 0, "there is no __init: section");
-				if (!section("loop")) return fail(MissingLoop, 0, "there is no __loop: section");
-				if (!section(endName))
-					return fail(kind == Kind::Formula ? MissingBailout : MissingFinal, 0, "there is no __" + endName + ": section");
-				if (const Section* s = section(wrongEnd))
-					return fail(MisplacedSection, s->line, kind == Kind::Formula
-						? "__final: belongs in a coloring algorithm; a fractal formula has __bailout:"
-						: "__bailout: belongs in a fractal formula; a coloring algorithm has __final:");
+				std::string expectedOrder;
+				if (kind == Kind::Mapping)
+				{
+					expectedOrder = "__parameters:, __mapping:, __functions:";
+					if (!section("mapping")) return fail(MissingMapping, 0, "there is no __mapping: section");
+					for (const char* forbidden : { "init", "loop", "bailout", "final" })
+						if (const Section* s = section(forbidden))
+							return fail(MisplacedSection, s->line, "__" + std::string(forbidden) +
+								": does not belong in a mapping; a mapping has __parameters:, __mapping:, and optional __functions:");
+				}
+				else
+				{
+					const std::string endName = kind == Kind::Formula ? "bailout" : "final";
+					const std::string wrongEnd = kind == Kind::Formula ? "final" : "bailout";
+					expectedOrder = "__parameters:, __init:, __loop:, __" + endName + ":, __functions:";
+					if (!section("init")) return fail(MissingInit, 0, "there is no __init: section");
+					if (!section("loop")) return fail(MissingLoop, 0, "there is no __loop: section");
+					if (!section(endName))
+						return fail(kind == Kind::Formula ? MissingBailout : MissingFinal, 0, "there is no __" + endName + ": section");
+					if (const Section* s = section(wrongEnd))
+						return fail(MisplacedSection, s->line, kind == Kind::Formula
+							? "__final: belongs in a coloring algorithm; a fractal formula has __bailout:"
+							: "__bailout: belongs in a fractal formula; a coloring algorithm has __final:");
+					if (const Section* s = section("mapping"))
+						return fail(MisplacedSection, s->line, "__mapping: belongs in a mapping fragment");
+				}
 				for (size_t i = 0; i < sections.size(); i++)
 					for (size_t j = 0; j < i; j++)
 						if (sections[i].name == sections[j].name)
@@ -303,8 +319,7 @@ namespace fragment
 				for (size_t i = 1; i < sections.size(); i++)
 					if (rank(sections[i].name) < rank(sections[i - 1].name))
 						return fail(MisplacedSection, sections[i].line, "__" + sections[i].name + ": has to come before __" +
-							sections[i - 1].name + ":; the order is __parameters:, __init:, __loop:, __" + endName +
-							":, __functions:");
+							sections[i - 1].name + ":; the order is " + expectedOrder);
 				const size_t first = nextSignificant(0, sections.front().marker, true);
 				if (first < sections.front().marker)
 					return fail(MisplacedSection, tokens[first].line, "everything has to be in a section; this comes before __" +

@@ -15,6 +15,7 @@ typedef float4 real4;
 //@__AA
 //@__COMPLEX
 
+//@__mappingFunctions
 //@__formulaFunctions
 //@__coloringInsideFunctions
 //@__coloringOutsideFunctions
@@ -178,6 +179,7 @@ __kernel void computeLoop(
                     sample_position = (real2)(x, y);
                 }
                 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+                //@__mappingCode
 //@__formulaInitAssigns
                 if (flamePointSelection > 0)
                 {
@@ -302,7 +304,8 @@ __kernel void computeLoop(
             {
                 sample_position = (real2)(x, y);
             }
-            const real2 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+            real2 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+            //@__mappingCode
 #ifdef FLAME
             if (flamePointSelection > 0)
             {

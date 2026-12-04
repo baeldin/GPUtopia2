@@ -18,14 +18,26 @@ namespace
 		cf.name = previous.name;
 		unsigned changes = Change::Render | Change::Tonemap | Change::NoHistory;
 		// The kernel only needs rebuilding if the code it is built from differs.
+		bool sameMappingsCode = (cf.mappings.size() == previous.mappings.size());
+		for (size_t i = 0; sameMappingsCode && i < cf.mappings.size(); ++i)
+			sameMappingsCode = (cf.mappings[i].fragmentFile == previous.mappings[i].fragmentFile &&
+				cf.mappings[i].enabled == previous.mappings[i].enabled);
 		const bool sameCode =
 			cf.fractalCLFragmentFile == previous.fractalCLFragmentFile &&
 			cf.outsideColoringCLFragmentFile == previous.outsideColoringCLFragmentFile &&
 			cf.insideColoringCLFragmentFile == previous.insideColoringCLFragmentFile &&
+			sameMappingsCode &&
 			cf.useDouble == previous.useDouble &&
 			(cf.mode >= 1) == (previous.mode >= 1);
 		if (sameCode)
+		{
 			cf.fullCLcode = previous.fullCLcode;
+			cf.paramsFractalFile = previous.paramsFractalFile;
+			cf.paramsInsideFile = previous.paramsInsideFile;
+			cf.paramsOutsideFile = previous.paramsOutsideFile;
+			for (size_t i = 0; i < cf.mappings.size(); ++i)
+				cf.mappings[i].paramsFile = previous.mappings[i].paramsFile;
+		}
 		else
 			changes |= Change::Code; // keeps the parameters restored from history
 		if (cf.image.size != previous.image.size)
