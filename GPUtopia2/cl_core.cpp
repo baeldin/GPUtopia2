@@ -368,7 +368,7 @@ void clCore::setImgKernelArguments(clLayerState& ls, const clFractal& cf, const 
     ls.imgKernel.argumentCount = 9;
 }
 
-void clCore::runImgKernel(clLayerState& ls, const bool vomit) const
+void clCore::runImgKernel(clLayerState& ls) const
 {
     cl_int local_size = WG_SIZE;
     cl_int global_size = static_cast<cl_int>(std::ceil(ls.currentRenderSize / static_cast<float>(local_size)) * local_size);
@@ -378,23 +378,6 @@ void clCore::runImgKernel(clLayerState& ls, const bool vomit) const
     err = this->queue.enqueueNDRangeKernel(ls.imgKernel.kernel, cl::NullRange, global_range, local_range);
     if (err != CL_SUCCESS) {
         std::cerr << "Failed to enqueue image kernel. Error code: " << err << std::endl;
-    }
-    if (vomit)
-    {
-        std::vector<uint32_t> imgInt(4 * ls.currentRenderSize, 0);
-        queue.enqueueReadBuffer(ls.imgIntRGBABuffer, CL_TRUE, 0, sizeof(cl_int4) * ls.currentRenderSize, imgInt.data());
-        for (int ii = 0; ii < ls.currentRenderSize * 4; ii++)
-            std::cout << imgInt[ii] << " ";
-        std::cout << std::endl;
-        std::cout << " ============================================== " << std::endl;
-        std::vector<HalfColor> imgHalf(ls.currentRenderSize);
-        queue.enqueueReadBuffer(ls.imgHalfBuffer, CL_TRUE, 0, sizeof(HalfColor) * ls.currentRenderSize, imgHalf.data());
-        for (int ii = 0; ii < ls.currentRenderSize; ii++)
-        {
-            const color c = halfToColor(imgHalf[ii]);
-            std::cout << c.r << " " << c.g << " " << c.b << " " << c.a << " ";
-        }
-        std::cout << std::endl;
     }
 }
 

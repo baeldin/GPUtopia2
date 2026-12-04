@@ -287,7 +287,6 @@ public:
 	std::string paramsFractalFile, paramsInsideFile, paramsOutsideFile;
 	std::vector<float> timings;
 	bool useDouble = false;
-	bool vomit = false;
 	int mode = 0;
 	int maxIter = 100;
 	float bailout = 4.f;

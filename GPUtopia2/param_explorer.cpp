@@ -1392,7 +1392,6 @@ namespace paramExplorer
 			const uint32_t mainTarget = std::max<uint32_t>(1u, previewCf.image.target_sample_count);
 			previewCf.image.resetStatus();
 			previewCf.image.target_sample_count = std::min(mainTarget, maxSamples);
-			previewCf.vomit = false;
 			if (!writeParamValue(previewCf, ex.target, desiredVal))
 				return;
 

@@ -120,8 +120,6 @@ bool formulaSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 	ImGui::Text("Formula Parameters:");
 	if (drawParameterWidgets(L, ParamSection::Formula, cf.params.fractalParameterMaps, explorer))
 		L.markChanged(Change::Render);
-	if (ImGui::Checkbox("Vomit pixel contents", &cf.vomit))
-		L.markChanged(Change::Render);
 	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	ImGui::End();
 	return focused;
@@ -147,8 +145,6 @@ bool outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 	ImGui::SameLine();
 	ImGui::Text("Parameters");
 	if (drawParameterWidgets(L, ParamSection::Outside, cf.params.outsideColoringParameterMaps, explorer))
-		L.markChanged(Change::Render);
-	if (ImGui::Checkbox("Vomit pixel contents", &cf.vomit))
 		L.markChanged(Change::Render);
 	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	ImGui::End();

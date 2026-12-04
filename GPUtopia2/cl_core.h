@@ -286,7 +286,7 @@ public:
         const cl::Event* waitEvent = nullptr) const;
     // Wait until both queues are idle.
     void finishQueues() const;
-    void runImgKernel(clLayerState& ls, bool vomit) const;
+    void runImgKernel(clLayerState& ls) const;
 
     // Unmap and release per-layer pinned readback buffers cleanly.
     void releaseLayerBuffers(clLayerState& ls) const;

@@ -402,6 +402,6 @@ void GpuWorker::tonemap(clLayerState& ls, const clFractal& cf, const flameRender
 {
 	image = acquireImageBuffer(static_cast<size_t>(ls.currentRenderSize));
 	core.setImgKernelArguments(ls, cf, frs, samples);
-	core.runImgKernel(ls, cf.vomit);
+	core.runImgKernel(ls);
 	core.getImg(ls, image);
 }
