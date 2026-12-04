@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <string>
+
+#include "imgui_internal.h"
 
 #include "app_state.h"
 #include "fractal_layer.h"
@@ -15,11 +18,49 @@ namespace paramExplorer
 	namespace
 	{
 		constexpr int kMaxPreviewSide = 400;
+		constexpr int kMaxMainViewPreviewSide = 640;
 		constexpr uint32_t kMaxEscapePreviewSamples = 13;
 		constexpr uint32_t kMaxFlamePreviewSamples = 144;
 		constexpr double kMinUnitsPerPixelDouble = 1e-13;
 		constexpr double kMaxUnitsPerPixel = 1e12;
 		constexpr double kMinUnitsPerPixelInt = 0.02;
+
+		bool g_useMainViewPref = false;
+
+		void* settingsReadOpen(ImGuiContext*, ImGuiSettingsHandler*, const char* name)
+		{
+			if (std::strcmp(name, "Settings") == 0)
+				return reinterpret_cast<void*>(1);
+			return nullptr;
+		}
+
+		void settingsReadLine(ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line)
+		{
+			if (!entry) return;
+			int val = 0;
+			if (std::sscanf(line, "UseMainView=%d", &val) == 1)
+				g_useMainViewPref = (val != 0);
+		}
+
+		void settingsWriteAll(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* buf)
+		{
+			buf->appendf("[%s][Settings]\n", handler->TypeName);
+			buf->appendf("UseMainView=%d\n\n", g_useMainViewPref ? 1 : 0);
+		}
+
+		bool previewActive(const ParamExplorerState& ex)
+		{
+			return ex.open && (ex.useMainView || ex.previewOpen);
+		}
+
+		bool valuesDiffer(const Complex<double>& a, const Complex<double>& b, ParamKind kind)
+		{
+			if (kind == ParamKind::Int)
+				return std::llround(a.x) != std::llround(b.x);
+			if (kind == ParamKind::Real)
+				return a.x != b.x;
+			return a.x != b.x || a.y != b.y;
+		}
 
 		const char* sectionLabel(ParamSection sec)
 		{
@@ -1037,13 +1078,24 @@ namespace paramExplorer
 			explorer.axisLock = ComplexAxisLock::None;
 			explorer.panning = false;
 			explorer.desiredPreviewSize = computePreviewSize(L.cf.image.size, 360.f, 250.f, kMaxPreviewSide);
+			explorer.imageHalf.clear();
+			explorer.textureDirty = false;
+			explorer.hasPreviewTexParam = false;
 			cancelPreviewRender(explorer);
 		}
 
 		explorer.open = true;
-		explorer.previewOpen = true;
 		explorer.focusExplorer = true;
-		explorer.focusPreview = true;
+		if (explorer.useMainView)
+		{
+			explorer.previewOpen = false;
+			explorer.focusPreview = false;
+		}
+		else
+		{
+			explorer.previewOpen = true;
+			explorer.focusPreview = true;
+		}
 	}
 
 	void close(AppState& app)
@@ -1054,6 +1106,9 @@ namespace paramExplorer
 		ex.panning = false;
 		ex.hasHoveredValue = false;
 		ex.axisLock = ComplexAxisLock::None;
+		ex.imageHalf.clear();
+		ex.textureDirty = false;
+		ex.hasPreviewTexParam = false;
 		cancelPreviewRender(ex);
 
 		if (!ex.hasReleasedGpu && ex.previewLayerId != 0)
@@ -1172,7 +1227,33 @@ namespace paramExplorer
 					ex.hoveredValue = applyComplexAxisLock(ex.hoveredValue, curVal, ex.axisLock);
 			}
 
-			if (!ex.previewOpen)
+			{
+				const float cbW = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
+					ImGui::CalcTextSize("Use main view").x;
+				const float nextX = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + cbW;
+				const float maxX = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+				if (nextX <= maxX)
+					ImGui::SameLine();
+				if (ImGui::Checkbox("Use main view", &ex.useMainView))
+				{
+					setUseMainViewPreference(ex.useMainView);
+					if (ex.useMainView)
+					{
+						ex.previewOpen = false;
+						ex.focusPreview = false;
+					}
+					else
+					{
+						ex.previewOpen = true;
+						ex.focusPreview = true;
+					}
+					cancelPreviewRender(ex);
+				}
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("Hide the small preview window and preview in the Main View instead");
+			}
+
+			if (!ex.useMainView && !ex.previewOpen)
 			{
 				const float btnW = ImGui::CalcTextSize("Show Preview").x + ImGui::GetStyle().FramePadding.x * 2.f;
 				const float nextX = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + btnW;
@@ -1218,7 +1299,7 @@ namespace paramExplorer
 	bool drawPreviewWindow(AppState& app)
 	{
 		ParamExplorerState& ex = app.paramExplorer;
-		if (!ex.open || !ex.previewOpen)
+		if (!ex.open || ex.useMainView || !ex.previewOpen)
 			return false;
 
 		FractalLayer& L = app.active();
@@ -1295,6 +1376,107 @@ namespace paramExplorer
 		return focused;
 	}
 
+	GLuint mainViewPreviewTexture(AppState& app)
+	{
+		ParamExplorerState& ex = app.paramExplorer;
+		if (!ex.open || !ex.useMainView)
+			return 0;
+		if (app.nav.draggingCenter || app.nav.draggingZoom || app.nav.draggingRotate)
+			return 0;
+		if (!app.frameLayer)
+			return 0;
+
+		const FractalLayer& L = *app.frameLayer;
+		if (ex.target.layerId != L.id || L.hasError())
+			return 0;
+
+		Complex<double> curVal;
+		if (!readParamValue(L.cf, ex.target, curVal) ||
+			!mappingTargetEnabled(L.cf, ex.target))
+			return 0;
+
+		if (ex.textureDirty)
+			uploadPreviewTexture(ex);
+
+		if (ex.previewTex == 0 || ex.previewTexW <= 0 || ex.previewTexH <= 0 || !ex.hasPreviewTexParam)
+			return 0;
+
+		const bool previewingDifferent = ex.hasHoveredValue && valuesDiffer(ex.hoveredValue, curVal, ex.target.kind);
+		// Right after left-clicking to apply, hold the already-rendered preview of the
+		// newly applied value until the main render delivers sample 1 so the viewport
+		// does not flash back to the pre-click image.
+		const bool holdingJustApplied = (L.cf.image.current_sample_count == 0) &&
+			!valuesDiffer(ex.previewTexParamValue, curVal, ex.target.kind);
+
+		if (!previewingDifferent && !holdingJustApplied)
+			return 0;
+		return ex.previewTex;
+	}
+
+	void drawMainViewPreviewOverlay(const AppState& app, const ImVec2& imgOrigin, const ImVec2& imgSize)
+	{
+		const ParamExplorerState& ex = app.paramExplorer;
+		if (!ex.open || !ex.useMainView || !app.frameLayer)
+			return;
+		const FractalLayer& L = *app.frameLayer;
+		Complex<double> curVal;
+		if (!readParamValue(L.cf, ex.target, curVal))
+			return;
+
+		const Complex<double> shownVal = ex.hasHoveredValue ? ex.hoveredValue : curVal;
+		const std::string valStr = formatParamValue(shownVal, ex.target.kind, ex.unitsPerPixel);
+		char statusBuf[256];
+		if (L.compiling())
+			std::snprintf(statusBuf, sizeof(statusBuf), "Preview: %s = %s (compiling...)", ex.target.name.c_str(), valStr.c_str());
+		else if (ex.currentSamples > 0)
+			std::snprintf(statusBuf, sizeof(statusBuf), "Preview: %s = %s (%u/%u)",
+				ex.target.name.c_str(), valStr.c_str(), ex.currentSamples, ex.targetSamples);
+		else
+			std::snprintf(statusBuf, sizeof(statusBuf), "Preview: %s = %s", ex.target.name.c_str(), valStr.c_str());
+
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		const ImVec2 winMin = ImGui::GetWindowContentRegionMin();
+		const ImVec2 winPos = ImGui::GetWindowPos();
+		const ImVec2 visibleOrigin(
+			std::max(imgOrigin.x, winPos.x + winMin.x),
+			std::max(imgOrigin.y, winPos.y + winMin.y));
+		const ImVec2 pad(8.f, 4.f);
+		const ImVec2 textSize = ImGui::CalcTextSize(statusBuf);
+		const ImVec2 boxMin(visibleOrigin.x + 8.f, visibleOrigin.y + 8.f);
+		const ImVec2 boxMax(boxMin.x + textSize.x + pad.x * 2.f, boxMin.y + textSize.y + pad.y * 2.f);
+
+		dl->PushClipRect(imgOrigin, ImVec2(imgOrigin.x + imgSize.x, imgOrigin.y + imgSize.y), true);
+		dl->AddRectFilled(boxMin, boxMax, IM_COL32(14, 18, 24, 200), 4.f);
+		dl->AddRect(boxMin, boxMax, IM_COL32(100, 215, 255, 160), 4.f);
+		dl->AddText(ImVec2(boxMin.x + pad.x, boxMin.y + pad.y), IM_COL32(230, 245, 255, 255), statusBuf);
+		dl->PopClipRect();
+	}
+
+	void registerSettingsHandler()
+	{
+		ImGuiSettingsHandler handler;
+		handler.TypeName = "ParamExplorer";
+		handler.TypeHash = ImHashStr("ParamExplorer");
+		handler.ReadOpenFn = settingsReadOpen;
+		handler.ReadLineFn = settingsReadLine;
+		handler.WriteAllFn = settingsWriteAll;
+		ImGui::AddSettingsHandler(&handler);
+	}
+
+	bool useMainViewPreference()
+	{
+		return g_useMainViewPref;
+	}
+
+	void setUseMainViewPreference(bool enabled)
+	{
+		if (g_useMainViewPref == enabled)
+			return;
+		g_useMainViewPref = enabled;
+		if (ImGui::GetCurrentContext() != nullptr)
+			ImGui::MarkIniSettingsDirty();
+	}
+
 	void applyGpuResult(AppState& app, GpuResult& r)
 	{
 		ParamExplorerState& ex = app.paramExplorer;
@@ -1302,7 +1484,7 @@ namespace paramExplorer
 			return;
 		if (ex.jobsInFlight > 0)
 			ex.jobsInFlight--;
-		if (r.cancelled || !ex.open || !ex.previewOpen ||
+		if (r.cancelled || !previewActive(ex) ||
 			r.generation != ex.generation->load(std::memory_order_relaxed))
 		{
 			app.gpu.recycleImage(std::move(r.image));
@@ -1324,6 +1506,16 @@ namespace paramExplorer
 			if (ex.nextUpdateSample > ex.targetSamples)
 				ex.nextUpdateSample = ex.targetSamples;
 
+			if (ex.renderSnapshot)
+			{
+				Complex<double> snapVal;
+				if (readParamValue(*ex.renderSnapshot, ex.target, snapVal))
+				{
+					ex.previewTexParamValue = snapVal;
+					ex.hasPreviewTexParam = true;
+				}
+			}
+
 			std::vector<HalfColor> old = std::move(ex.imageHalf);
 			ex.imageHalf = std::move(r.image);
 			ex.imageHalfSize = snapSize;
@@ -1336,7 +1528,7 @@ namespace paramExplorer
 	void stepPreview(AppState& app)
 	{
 		ParamExplorerState& ex = app.paramExplorer;
-		if (!ex.open || !ex.previewOpen)
+		if (!previewActive(ex))
 			return;
 		if (!app.frameLayer)
 			return;
@@ -1352,9 +1544,23 @@ namespace paramExplorer
 			!mappingTargetEnabled(L.cf, ex.target))
 			return;
 
+		if (ex.useMainView && (!ex.hasHoveredValue || !valuesDiffer(ex.hoveredValue, curVal, ex.target.kind)))
+		{
+			// In main-view mode the viewport already shows (or is rendering) curVal at
+			// full resolution, so do not compete for GPU time with a redundant preview.
+			if (ex.hasRenderedState || ex.jobsInFlight > 0)
+				cancelPreviewRender(ex);
+			return;
+		}
+
 		const Complex<double> desiredVal = ex.hasHoveredValue ? ex.hoveredValue : curVal;
 		const uint64_t srcGen = L.generation->load(std::memory_order_relaxed);
-		const clSize wantSize = ex.desiredPreviewSize;
+		const clSize wantSize = ex.useMainView
+			? computePreviewSize(L.cf.image.size,
+				static_cast<float>(L.cf.image.size.x),
+				static_cast<float>(L.cf.image.size.y),
+				kMaxMainViewPreviewSide)
+			: ex.desiredPreviewSize;
 
 		const bool stateChanged =
 			!ex.hasRenderedState ||

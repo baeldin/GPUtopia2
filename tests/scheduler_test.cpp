@@ -666,9 +666,30 @@ int main()
 		CHECK(L().cf.params.fractalParameterMaps.complexParameters.at("exponent").first == origExp);
 		CHECK(meanAbsDiff(L().layerImageToFloat(), mainBefore) < 1e-6);
 
+		// Verify "Use main view" mode: hides small preview, skips redundant render when
+		// hovered == current, and renders at main-view-derived size when hovered differs.
+		app.paramExplorer.useMainView = true;
+		paramExplorer::open(app.paramExplorer, L(), expRef);
+		CHECK(app.paramExplorer.open && !app.paramExplorer.previewOpen);
+		// No hover yet -> should not schedule preview work.
+		for (int i = 0; i < 10; ++i) frame(app);
+		CHECK(!app.paramExplorer.hasRenderedState && app.paramExplorer.jobsInFlight == 0);
+		// Hovering a different value renders a preview without disturbing the main layer.
+		app.paramExplorer.hoveredValue = Complex<double>(3.2, 0.25);
+		app.paramExplorer.hasHoveredValue = true;
+		CHECK(runPreviewUntilDone());
+		CHECK(app.paramExplorer.hasPreviewTexParam);
+		CHECK(app.paramExplorer.previewTexParamValue == Complex<double>(3.2, 0.25));
+		CHECK(app.paramExplorer.imageHalfSize.x > 0 && app.paramExplorer.imageHalfSize.y > 0);
+		CHECK(L().cf.params.fractalParameterMaps.complexParameters.at("exponent").first == origExp);
+		CHECK(meanAbsDiff(L().layerImageToFloat(), mainBefore) < 1e-6);
+
 		paramExplorer::close(app);
 		runUntilIdle(app);
 		CHECK(!app.paramExplorer.open && !app.paramExplorer.previewOpen);
+		// Closing preserves the global Use main view toggle across fractals/sessions.
+		CHECK(app.paramExplorer.useMainView);
+		app.paramExplorer.useMainView = false;
 	}
 
 	std::printf("Y chained complex plane mappings compose in order, preserve params, undo, and serialize\n");

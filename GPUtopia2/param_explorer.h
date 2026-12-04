@@ -17,6 +17,19 @@
 struct AppState;
 struct FractalLayer;
 
+namespace paramExplorer
+{
+	// Register the ImGui settings handler that persists global explorer
+	// preferences (such as "Use main view") in imgui.ini across sessions.
+	// Call once right after ImGui::CreateContext().
+	void registerSettingsHandler();
+
+	// Global persisted preference for previewing in the Main View instead of
+	// the separate small Preview window.
+	bool useMainViewPreference();
+	void setUseMainViewPreference(bool enabled);
+}
+
 enum class ParamSection
 {
 	Formula,
@@ -58,6 +71,7 @@ struct ParamExplorerState
 {
 	bool open = false;
 	bool previewOpen = false;
+	bool useMainView = paramExplorer::useMainViewPreference();
 	bool focusExplorer = false;
 	bool focusPreview = false;
 
@@ -111,6 +125,8 @@ struct ParamExplorerState
 	// Latest preview image from the GPU worker and its display texture.
 	std::vector<HalfColor> imageHalf;
 	clSize imageHalfSize = { 0, 0 };
+	Complex<double> previewTexParamValue = { 0., 0. };
+	bool hasPreviewTexParam = false;
 	std::vector<uint8_t> uploadRgba8;
 	bool textureDirty = false;
 	GLuint previewTex = 0;
@@ -198,6 +214,15 @@ namespace paramExplorer
 	// Call after scheduler::step so freshly arrived preview images show immediately.
 	// Returns true when the window (or a child) currently has focus.
 	bool drawPreviewWindow(AppState& app);
+
+	// When "Use main view" is active and a preview texture should be displayed
+	// in the Main View, uploads any pending image and returns its GL texture ID;
+	// returns 0 when the Main View should show the normal composited viewport.
+	GLuint mainViewPreviewTexture(AppState& app);
+
+	// Draw a compact translucent status pill over the Main View corner while
+	// it is displaying an explorer preview.
+	void drawMainViewPreviewOverlay(const AppState& app, const ImVec2& imgOrigin, const ImVec2& imgSize);
 
 	// Handle a GPU result belonging to `app.paramExplorer.previewLayerId`.
 	void applyGpuResult(AppState& app, GpuResult& r);

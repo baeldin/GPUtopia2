@@ -86,8 +86,13 @@ namespace mainView
 		focus.note(paramExplorer::drawPreviewWindow(app), FocusPanel::None);
 		compositor::compositeAndUpload(app);
 		input::handleMouse(app);
-		ImGui::Image((void*)(intptr_t)compositor::viewportTexture(app), ImVec2(
-			cf.image.size.x, cf.image.size.y));
+		const GLuint mainPreviewTex = paramExplorer::mainViewPreviewTexture(app);
+		const GLuint displayTex = (mainPreviewTex != 0) ? mainPreviewTex : compositor::viewportTexture(app);
+		const ImVec2 imgOrigin = ImGui::GetCursorScreenPos();
+		const ImVec2 imgSize(static_cast<float>(cf.image.size.x), static_cast<float>(cf.image.size.y));
+		ImGui::Image((void*)(intptr_t)displayTex, imgSize);
+		if (mainPreviewTex != 0)
+			paramExplorer::drawMainViewPreviewOverlay(app, imgOrigin, imgSize);
 		app.viewportHovered = ImGui::IsItemHovered();
 		focus.note(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows), FocusPanel::MainView);
 		ImGui::End();

@@ -5,6 +5,7 @@
 #include <string>
 
 #include "cl_fractal.h"
+#include "fractal_layer.h"
 #include "param_explorer.h"
 
 static int failures = 0;
@@ -214,6 +215,63 @@ int main()
 		CHECK(lockedRe.x == 1.5 && lockedRe.y == -4.5);
 		const Complex<double> lockedIm = applyComplexAxisLock(cand, ref, ComplexAxisLock::Imag);
 		CHECK(lockedIm.x == 3.25 && lockedIm.y == 0.75);
+	}
+
+	std::printf("9 Use main view global persistence via ImGui ini settings and open() behavior\n");
+	{
+		// Clean starting preference.
+		setUseMainViewPreference(false);
+		CHECK(!useMainViewPreference());
+
+		ImGuiContext* ctx = ImGui::CreateContext();
+		ImGui::SetCurrentContext(ctx);
+		ImGui::GetIO().IniFilename = nullptr; // do not read/write disk in unit test
+		registerSettingsHandler();
+
+		// Loading ini with UseMainView=1 updates the global preference and new states inherit it.
+		ImGui::LoadIniSettingsFromMemory("[ParamExplorer][Settings]\nUseMainView=1\n");
+		CHECK(useMainViewPreference());
+		{
+			ParamExplorerState ex;
+			CHECK(ex.useMainView);
+
+			FractalLayer layer;
+			layer.cf.params.fractalParameterMaps.complexParameters["exponent"] = { Complex<double>(2.0, 0.0), 0 };
+			const ParamRef ref{ layer.id, ParamSection::Formula, ParamKind::Complex, "exponent" };
+			open(ex, layer, ref);
+			CHECK(ex.open);
+			// Small preview window stays hidden when Use main view is enabled.
+			CHECK(!ex.previewOpen);
+			CHECK(!ex.focusPreview);
+		}
+
+		// Saving ini writes UseMainView=1.
+		size_t outLen = 0;
+		const char* savedOn = ImGui::SaveIniSettingsToMemory(&outLen);
+		CHECK(savedOn != nullptr && std::string(savedOn, outLen).find("[ParamExplorer][Settings]\nUseMainView=1") != std::string::npos);
+
+		// Toggling off updates preference and serializes UseMainView=0.
+		setUseMainViewPreference(false);
+		CHECK(!useMainViewPreference());
+		const char* savedOff = ImGui::SaveIniSettingsToMemory(&outLen);
+		CHECK(savedOff != nullptr && std::string(savedOff, outLen).find("[ParamExplorer][Settings]\nUseMainView=0") != std::string::npos);
+
+		// Reloading UseMainView=0 keeps it disabled and open() opens the small preview window.
+		ImGui::LoadIniSettingsFromMemory("[ParamExplorer][Settings]\nUseMainView=0\n");
+		CHECK(!useMainViewPreference());
+		{
+			ParamExplorerState ex;
+			CHECK(!ex.useMainView);
+			FractalLayer layer;
+			layer.cf.params.fractalParameterMaps.complexParameters["exponent"] = { Complex<double>(2.0, 0.0), 0 };
+			const ParamRef ref{ layer.id, ParamSection::Formula, ParamKind::Complex, "exponent" };
+			open(ex, layer, ref);
+			CHECK(ex.open);
+			CHECK(ex.previewOpen);
+		}
+
+		ImGui::DestroyContext(ctx);
+		setUseMainViewPreference(false);
 	}
 
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
