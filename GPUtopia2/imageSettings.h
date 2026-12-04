@@ -14,4 +14,4 @@
 struct FractalLayer;
 
 // Edits go to L.cf and are marked on L as Change:: flags.
-void imageSettingsWindow(FractalLayer& L);
+bool imageSettingsWindow(FractalLayer& L);

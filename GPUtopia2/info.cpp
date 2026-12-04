@@ -68,7 +68,7 @@ std::vector<float> CreateBinnedHistogram(const std::vector<float> timings, int n
 	return bins;
 }
 
-void infoWindow(FractalLayer& L, fractalNavigationParameters& nav, ImFont* font_mono)
+bool infoWindow(FractalLayer& L, fractalNavigationParameters& nav, ImFont* font_mono)
 {
 	clFractal& cf = L.cf;
 	//static ImGuiIO& io = ImGui::GetIO();
@@ -344,5 +344,7 @@ void infoWindow(FractalLayer& L, fractalNavigationParameters& nav, ImFont* font_
 		}
 		ImGui::TreePop();
 	}
+	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	ImGui::End();
+	return focused;
 }

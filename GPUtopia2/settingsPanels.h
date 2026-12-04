@@ -7,7 +7,8 @@
 struct FractalLayer;
 struct ParamExplorerState;
 
-void formulaSettingsWindow(FractalLayer& L, ParamExplorerState& explorer);
-void insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer);
-void outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer);
-void mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer);
+// Each returns true when its window (or a child) currently has focus.
+bool formulaSettingsWindow(FractalLayer& L, ParamExplorerState& explorer);
+bool insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer);
+bool outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer);
+bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer);

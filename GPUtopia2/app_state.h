@@ -78,6 +78,21 @@ struct StackRequest
 	StackSnapshot stack;
 };
 
+// Which UI window currently owns Copy / Paste. Updated as panels draw each
+// frame and preserved while menus/popups are open so Edit -> Copy / Paste acts
+// on the panel the user was just working in.
+enum class FocusPanel
+{
+	None,
+	MainView,
+	Layers,
+	Formula,
+	OutsideColoring,
+	InsideColoring,
+	Mapping,
+	Gradient
+};
+
 struct AppState
 {
 	// The one thread that talks to OpenCL, for all layers. The UI thread only
@@ -116,6 +131,7 @@ struct AppState
 	bool viewportHovered = false;  // the mouse was over the fractal image last frame
 	bool dragFromViewport = false; // the current left-button press started on it
 	bool showErrorWindow = true;
+	FocusPanel focusedPanel = FocusPanel::None;
 
 	// Valid from layers::beginFrame() onwards.
 	FractalLayer& active() { return *frameLayer; }

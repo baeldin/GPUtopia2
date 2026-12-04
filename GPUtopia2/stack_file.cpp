@@ -27,31 +27,83 @@ namespace stackFile
 				return BlendMode::PassThrough;
 			return blendFromName(name);
 		}
+	}
 
-		json layerToJson(FractalLayer& L)
+	json layerToJson(FractalLayer& L)
+	{
+		json layer;
+		layer["name"] = L.name;
+		layer["visible"] = L.visible;
+		layer["opacity"] = L.opacity;
+		layer["blend"] = blendModeName(L.blend);
+		layer["linkedNavigation"] = L.linkedNavigation;
+		layer["fractal"] = L.cf.toExport();
+		return layer;
+	}
+
+	LayerSnapshot layerFromJson(const json& l, const std::string& fallbackName, const uint64_t groupId)
+	{
+		LayerSnapshot layer;
+		layer.key = newLayerId();
+		layer.fractal = std::make_shared<const clFractalContainer>(l.at("fractal").get<clFractalContainer>());
+		layer.name = l.value("name", fallbackName);
+		layer.visible = l.value("visible", true);
+		layer.opacity = std::clamp(l.value("opacity", 1.f), 0.f, 1.f);
+		layer.blend = blendFromName(l.value("blend", std::string("Normal")));
+		layer.linkedNavigation = l.value("linkedNavigation", true);
+		layer.groupId = groupId;
+		return layer;
+	}
+
+	json groupToJson(AppState& app, const uint64_t groupId)
+	{
+		const std::vector<layers::TopLevelItem> topLevel = layers::buildTopLevel(app);
+		for (const layers::TopLevelItem& item : topLevel)
 		{
-			json layer;
-			layer["name"] = L.name;
-			layer["visible"] = L.visible;
-			layer["opacity"] = L.opacity;
-			layer["blend"] = blendModeName(L.blend);
-			layer["linkedNavigation"] = L.linkedNavigation;
-			layer["fractal"] = L.cf.toExport();
-			return layer;
+			if (!item.isGroup)
+				continue;
+			const LayerGroup& G = app.groups[item.groupIndex];
+			if (G.id != groupId || G.pendingRemoval)
+				continue;
+			json group;
+			group["type"] = "group";
+			group["name"] = G.name;
+			group["visible"] = G.visible;
+			group["opacity"] = G.opacity;
+			group["blend"] = blendModeName(G.blend);
+			group["expanded"] = G.expanded;
+			json children = json::array();
+			for (const int childIdx : item.childLayers)
+			{
+				FractalLayer& L = *app.layers[childIdx];
+				if (L.pendingRemoval)
+					continue;
+				children.push_back(layerToJson(L));
+			}
+			group["layers"] = std::move(children);
+			return group;
 		}
+		throw std::runtime_error("layer group not found");
+	}
 
-		LayerSnapshot layerFromJson(const json& l, const std::string& fallbackName, const uint64_t groupId)
+	void groupFromJson(const json& entry, GroupSnapshot& outGroup, std::vector<LayerSnapshot>& outChildren)
+	{
+		if (!entry.is_object() || entry.value("type", std::string()) != "group")
+			throw std::runtime_error("JSON does not describe a layer group");
+		outGroup = GroupSnapshot{};
+		outGroup.id = newLayerId();
+		outGroup.name = entry.value("name", std::string("Group"));
+		outGroup.visible = entry.value("visible", true);
+		outGroup.opacity = std::clamp(entry.value("opacity", 1.f), 0.f, 1.f);
+		outGroup.blend = groupBlendFromName(entry.value("blend", std::string("Pass Through")));
+		outGroup.expanded = entry.value("expanded", true);
+		outChildren.clear();
+		if (entry.contains("layers"))
 		{
-			LayerSnapshot layer;
-			layer.key = newLayerId();
-			layer.fractal = std::make_shared<const clFractalContainer>(l.at("fractal").get<clFractalContainer>());
-			layer.name = l.value("name", fallbackName);
-			layer.visible = l.value("visible", true);
-			layer.opacity = std::clamp(l.value("opacity", 1.f), 0.f, 1.f);
-			layer.blend = blendFromName(l.value("blend", std::string("Normal")));
-			layer.linkedNavigation = l.value("linkedNavigation", true);
-			layer.groupId = groupId;
-			return layer;
+			if (!entry.at("layers").is_array())
+				throw std::runtime_error("group \"layers\" must be an array");
+			for (const json& child : entry.at("layers"))
+				outChildren.push_back(layerFromJson(child, "Layer", outGroup.id));
 		}
 	}
 

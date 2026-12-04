@@ -41,6 +41,7 @@ set(CORE_SOURCES
     GPUtopia2/cl_handler.cpp
     GPUtopia2/cl_error_window.cpp
     GPUtopia2/clipboard.cpp
+    GPUtopia2/clipboard_ops.cpp
     GPUtopia2/color.cpp
     GPUtopia2/cubic_spline.cpp
     GPUtopia2/fileOperations.cpp
@@ -79,6 +80,16 @@ target_link_libraries(GPUtopia2Core PUBLIC
     GLEW::GLEW
     tinyfiledialogs::tinyfiledialogs
 )
+
+if(WIN32)
+    target_link_libraries(GPUtopia2Core PUBLIC user32)
+elseif(UNIX AND NOT APPLE)
+    find_package(X11)
+    if(X11_FOUND)
+        target_link_libraries(GPUtopia2Core PUBLIC X11::X11)
+        target_compile_definitions(GPUtopia2Core PRIVATE GPUTOPIA_HAS_X11)
+    endif()
+endif()
 
 # The app icon is compiled into the executable and set as the window icon.
 # On Windows the resource script also gives the .exe file the icon; on Linux
@@ -196,6 +207,12 @@ if(GPUTOPIA2_BUILD_TESTS)
     target_link_libraries(layer_groups_test PRIVATE GPUtopia2Core)
     add_test(NAME layer_groups COMMAND layer_groups_test)
     set_tests_properties(layer_groups PROPERTIES SKIP_RETURN_CODE 77)
+
+    # Focus-aware copy/paste serialization, compatibility rules, and image encoding tests
+    add_executable(clipboard_test tests/clipboard_test.cpp)
+    target_link_libraries(clipboard_test PRIVATE GPUtopia2Core)
+    add_test(NAME clipboard COMMAND clipboard_test
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2)
 
     add_custom_target(update-fragment-goldens
         COMMAND fragment_golden_test ${FRAGMENT_GOLDEN_DIR} --update

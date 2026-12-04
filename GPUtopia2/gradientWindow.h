@@ -15,4 +15,5 @@
 struct FractalLayer;
 
 // Edits go to L.cf and are marked on L as Change:: flags.
-void gradientWindow(FractalLayer& L);
+// Returns true when the window (or a child) currently has focus.
+bool gradientWindow(FractalLayer& L);

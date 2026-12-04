@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "clipboard_ops.h"
 #include "fractal_layer.h"
 #include "selectFile.h"
 #include "test_gradients.h" // built-in gradients offered in the preset combo
@@ -375,11 +376,10 @@ namespace
 	}
 }
 
-void gradientWindow(FractalLayer& L)
+bool gradientWindow(FractalLayer& L)
 {
 	clFractal& cf = L.cf;
 	ImGui::Begin("Gradient", nullptr);
-	ImGuiIO& io = ImGui::GetIO();
 
 	static GradientEditorState state;
 
@@ -397,38 +397,8 @@ void gradientWindow(FractalLayer& L)
 	}
 	else if (state.layerId != L.id || cf.gradient != state.workGradient)
 	{
-		// Replaced underneath us (layer switch, file load, undo/redo).
+		// Replaced underneath us (layer switch, file load, undo/redo, paste).
 		adoptGradient(state, cf.gradient, L.id);
-	}
-
-	if (io.KeyCtrl && !io.WantTextInput && ImGui::IsWindowFocused())
-	{
-		if (ImGui::IsKeyPressed(ImGuiKey_V, false))
-		{
-			try
-			{
-				Gradient pasted(json::parse(ReadStringFromClipboard()).get<gradientContainer>());
-				if (pasted.nodeCount > 0)
-				{
-					adoptGradient(state, pasted, L.id);
-					commitGradient(state, L, true);
-				}
-				else
-				{
-					showErrorMessage("Paste gradient", "The clipboard gradient has no nodes.");
-				}
-			}
-			catch (const json::exception& e)
-			{
-				showErrorMessage("Paste gradient", std::string("The clipboard does not hold a gradient:\n") + e.what());
-			}
-		}
-		if (ImGui::IsKeyPressed(ImGuiKey_C, false))
-		{
-			json exported = state.workGradient.toExport();
-			std::cout << "Copying gradient to clipboard:\n" << exported.dump(4) << "\n";
-			CopyStringToClipboard(exported.dump());
-		}
 	}
 
 	bool openContextMenu = false;
@@ -574,6 +544,19 @@ void gradientWindow(FractalLayer& L)
 
 	if (ImGui::BeginPopup("GradientContextMenu"))
 	{
+		static clipboardOps::ContentKind cachedClipKind = clipboardOps::ContentKind::None;
+		if (ImGui::IsWindowAppearing())
+			cachedClipKind = clipboardOps::inspectClipboard();
+
+		if (ImGui::MenuItem("Copy Gradient", "Ctrl+C"))
+			clipboardOps::copyGradient(state.workGradient);
+		const bool canPaste = (cachedClipKind == clipboardOps::ContentKind::Gradient);
+		if (ImGui::MenuItem("Paste Gradient", "Ctrl+V", false, canPaste))
+		{
+			if (clipboardOps::pasteGradient(L, true))
+				adoptGradient(state, L.cf.gradient, L.id);
+		}
+		ImGui::Separator();
 		if (ImGui::MenuItem("Invert"))
 		{
 			state.workGradient.invert();
@@ -589,5 +572,7 @@ void gradientWindow(FractalLayer& L)
 		ImGui::EndPopup();
 	}
 
+	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	ImGui::End(); // Gradient
+	return focused;
 }

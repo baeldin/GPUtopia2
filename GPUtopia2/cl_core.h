@@ -9,7 +9,29 @@
 #include <unordered_map>
 #include <typeinfo>
 #include <chrono>
+#ifdef __MINGW32__
+// OpenCL 2.2's CL/cl2.hpp defines CL_HPP_DEFINE_STATIC_MEMBER_ as
+// __attribute__((weak)) whenever !_MSC_VER, which causes multiple-definition
+// linker errors on MinGW-w64 PE/COFF. Pre-include cl2.hpp's own headers so
+// only its static-member attribute uses selectany (matching upstream CLHPP).
+#include <CL/opencl.h>
+#include <array>
+#include <cstring>
+#include <exception>
+#include <functional>
+#include <iterator>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+#define weak selectany
 #include <CL/cl2.hpp>
+#undef weak
+#else
+#include <CL/cl2.hpp>
+#endif
 #include <cmath>
 #include <stdexcept>
 

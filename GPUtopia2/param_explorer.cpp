@@ -1066,7 +1066,7 @@ namespace paramExplorer
 		}
 	}
 
-	void drawExplorerWindow(AppState& app)
+	bool drawExplorerWindow(AppState& app)
 	{
 		ParamExplorerState& ex = app.paramExplorer;
 
@@ -1079,7 +1079,7 @@ namespace paramExplorer
 		}
 
 		if (!ex.open)
-			return;
+			return false;
 
 		FractalLayer& L = app.active();
 		Complex<double> curVal;
@@ -1087,7 +1087,7 @@ namespace paramExplorer
 			!mappingTargetEnabled(L.cf, ex.target))
 		{
 			close(app);
-			return;
+			return false;
 		}
 
 		// If the parameter was edited outside the explorer (e.g. typed in the
@@ -1207,23 +1207,25 @@ namespace paramExplorer
 				? "Hover: preview | Click: apply | Right-drag: pan | Wheel: zoom"
 				: "Hover: preview | Click: apply | Right-drag: pan | Wheel: zoom | Ctrl: snap");
 		}
+		const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 		ImGui::End();
 
 		if (!keepOpen)
 			close(app);
+		return focused;
 	}
 
-	void drawPreviewWindow(AppState& app)
+	bool drawPreviewWindow(AppState& app)
 	{
 		ParamExplorerState& ex = app.paramExplorer;
 		if (!ex.open || !ex.previewOpen)
-			return;
+			return false;
 
 		FractalLayer& L = app.active();
 		Complex<double> curVal;
 		if (ex.target.layerId != L.id || !readParamValue(L.cf, ex.target, curVal) ||
 			!mappingTargetEnabled(L.cf, ex.target))
-			return;
+			return false;
 
 		const ImGuiViewport* vp = ImGui::GetMainViewport();
 		ImGui::SetNextWindowSize(ImVec2(380.f, 290.f), ImGuiCond_FirstUseEver);
@@ -1282,6 +1284,7 @@ namespace paramExplorer
 				}
 			}
 		}
+		const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 		ImGui::End();
 
 		if (!keepPreviewOpen)
@@ -1289,6 +1292,7 @@ namespace paramExplorer
 			ex.previewOpen = false;
 			cancelPreviewRender(ex);
 		}
+		return focused;
 	}
 
 	void applyGpuResult(AppState& app, GpuResult& r)

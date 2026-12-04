@@ -6,5 +6,5 @@
 #include "cl_fractal.h"
 #include "gpu_worker.h"
 
-void showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
+bool showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
 	const KernelBuildStatus& imgBuild, ImFont* font_mono, bool hasError);

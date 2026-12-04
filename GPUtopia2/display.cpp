@@ -17,32 +17,47 @@
 
 namespace
 {
+	struct FrameFocus
+	{
+		bool anyFocused = false;
+		FocusPanel panel = FocusPanel::None;
+
+		void note(const bool focused, const FocusPanel p)
+		{
+			if (focused)
+			{
+				anyFocused = true;
+				panel = p;
+			}
+		}
+	};
+
 	// Stop rendering and raise the error log when anything failed to build or parse.
-	void drawErrorLog(AppState& app, ImFont* font_mono)
+	bool drawErrorLog(AppState& app, ImFont* font_mono)
 	{
 		FractalLayer& L = app.active();
 		// The scheduler does not render a layer with errors.
 		const bool hasError = L.hasError();
 		if (hasError)
 			app.showErrorWindow = true;
-		showErrorLogWindow(L.cf, L.fractalBuild, L.imgBuild, font_mono, hasError);
+		return showErrorLogWindow(L.cf, L.fractalBuild, L.imgBuild, font_mono, hasError);
 	}
 
 	// The dockable tool windows, drawn in a fixed order.
-	void drawPanels(AppState& app, ImFont* font_mono)
+	void drawPanels(AppState& app, ImFont* font_mono, FrameFocus& focus)
 	{
 		FractalLayer& L = app.active();
 		paramExplorer::beginPanels(app);
-		formulaSettingsWindow(L, app.paramExplorer);
-		outsideSettingsWindow(L, app.paramExplorer);
-		insideSettingsWindow(L, app.paramExplorer);
-		mappingSettingsWindow(L, app.paramExplorer);
-		imageSettingsWindow(L);
-		flameRenderSettingsWindow(L);
-		infoWindow(L, app.nav, font_mono);
-		gradientWindow(L);
-		layers::drawLayerWindow(app);
-		paramExplorer::drawExplorerWindow(app);
+		focus.note(formulaSettingsWindow(L, app.paramExplorer), FocusPanel::Formula);
+		focus.note(outsideSettingsWindow(L, app.paramExplorer), FocusPanel::OutsideColoring);
+		focus.note(insideSettingsWindow(L, app.paramExplorer), FocusPanel::InsideColoring);
+		focus.note(mappingSettingsWindow(L, app.paramExplorer), FocusPanel::Mapping);
+		focus.note(imageSettingsWindow(L), FocusPanel::None);
+		focus.note(flameRenderSettingsWindow(L), FocusPanel::None);
+		focus.note(infoWindow(L, app.nav, font_mono), FocusPanel::None);
+		focus.note(gradientWindow(L), FocusPanel::Gradient);
+		focus.note(layers::drawLayerWindow(app), FocusPanel::Layers);
+		focus.note(paramExplorer::drawExplorerWindow(app), FocusPanel::None);
 	}
 }
 
@@ -54,7 +69,9 @@ namespace mainView
 
 		layers::beginFrame(app);
 		scheduler::showCompileModal(app);
-		drawErrorLog(app, font_mono);
+
+		FrameFocus focus;
+		focus.note(drawErrorLog(app, font_mono), FocusPanel::None);
 		menu::drawMainMenuBar(app);
 		input::handleShortcuts(app);
 
@@ -63,15 +80,22 @@ namespace mainView
 		// window: input::handleMouse() measures drags against its cursor
 		// origin, which is where the image is drawn right after it.
 		ImGui::Begin((cf.name + "###Main View").c_str(), nullptr, ImGuiWindowFlags_HorizontalScrollbar);
-		drawPanels(app, font_mono);
+		drawPanels(app, font_mono, focus);
 		layerSync::applyChanges(app);
 		scheduler::step(app);
-		paramExplorer::drawPreviewWindow(app);
+		focus.note(paramExplorer::drawPreviewWindow(app), FocusPanel::None);
 		compositor::compositeAndUpload(app);
 		input::handleMouse(app);
 		ImGui::Image((void*)(intptr_t)compositor::viewportTexture(app), ImVec2(
 			cf.image.size.x, cf.image.size.y));
 		app.viewportHovered = ImGui::IsItemHovered();
+		focus.note(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows), FocusPanel::MainView);
 		ImGui::End();
+
+		// Update focusedPanel whenever a regular window holds focus. While a
+		// menu bar or context popup is open, no regular window is focused, so
+		// the previously focused panel stays active for Edit -> Copy / Paste.
+		if (focus.anyFocused)
+			app.focusedPanel = focus.panel;
 	}
 };

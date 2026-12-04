@@ -7,6 +7,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "clipboard_ops.h"
 #include "history.h"
 #include "layer_scheduler.h"
 #include "layer_sync.h"
@@ -852,6 +853,145 @@ namespace layers
 		app.history.recordRequested = true;
 	}
 
+	int insertLayerSnapshot(AppState& app, const LayerSnapshot& snapshot)
+	{
+		const clSize size = app.layers.empty()
+			? (snapshot.fractal ? snapshot.fractal->image.size : clSize(1280, 720))
+			: app.layers[0]->cf.image.size;
+
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+
+		auto nl = std::make_unique<FractalLayer>();
+		if (snapshot.fractal)
+			nl->cf = clFractal(*snapshot.fractal);
+		nl->cf.image.size = size;
+		nl->cf.image.updateComplexSubplane();
+		nl->cf.status = clFractalStatus{};
+		nl->cf.image.resetStatus();
+		nl->cf.timings.clear();
+		nl->visible = snapshot.visible;
+		nl->opacity = snapshot.opacity;
+		nl->blend = snapshot.blend;
+		nl->linkedNavigation = snapshot.linkedNavigation;
+		nl->name = uniqueLayerName(app, snapshot.name);
+		nl->needsStartup = true;
+		nl->startFromDefaults = false;
+		nl->historyDirty = true;
+
+		const uint64_t newKey = nl->historyKey;
+		const int appendedIdx = (int)app.layers.size();
+		app.layers.push_back(std::move(nl));
+
+		if (app.selectedGroupId != 0)
+		{
+			const int gTopIdx = locateGroup(app, top, app.selectedGroupId);
+			if (gTopIdx >= 0)
+			{
+				top[gTopIdx].childLayers.push_back(appendedIdx);
+				app.groups[top[gTopIdx].groupIndex].expanded = true;
+			}
+			else
+			{
+				top.push_back({ false, -1, appendedIdx, {} });
+			}
+		}
+		else if (app.activeLayer >= 0 && app.activeLayer < appendedIdx)
+		{
+			int topIdx = -1, childIdx = -1;
+			if (locateLayer(top, app.activeLayer, topIdx, childIdx))
+			{
+				if (childIdx >= 0)
+					top[topIdx].childLayers.insert(top[topIdx].childLayers.begin() + childIdx + 1, appendedIdx);
+				else
+					top.insert(top.begin() + topIdx + 1, { false, -1, appendedIdx, {} });
+			}
+			else
+			{
+				top.push_back({ false, -1, appendedIdx, {} });
+			}
+		}
+		else
+		{
+			top.push_back({ false, -1, appendedIdx, {} });
+		}
+
+		applyTopLevel(app, top);
+
+		int newIndex = (int)app.layers.size() - 1;
+		for (int i = 0; i < (int)app.layers.size(); ++i)
+			if (app.layers[i]->historyKey == newKey) { newIndex = i; break; }
+		app.activeLayer = newIndex;
+		app.selectedGroupId = 0;
+		app.compositeDirty = true;
+		app.history.recordRequested = true;
+		logErr(LogLevel::Trace) << "[LAYERS] pasted layer " << app.layers[newIndex]->name << "\n";
+		return newIndex;
+	}
+
+	uint64_t insertGroupSnapshot(AppState& app, const GroupSnapshot& groupSnap,
+		const std::vector<LayerSnapshot>& childSnaps)
+	{
+		const clSize size = app.layers.empty() ? clSize(1280, 720) : app.layers[0]->cf.image.size;
+
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+		int insertPos = (int)top.size();
+		if (app.selectedGroupId != 0)
+		{
+			const int gTop = locateGroup(app, top, app.selectedGroupId);
+			if (gTop >= 0) insertPos = gTop + 1;
+		}
+		else if (app.activeLayer >= 0 && app.activeLayer < (int)app.layers.size())
+		{
+			int topIdx = -1, childIdx = -1;
+			if (locateLayer(top, app.activeLayer, topIdx, childIdx))
+				insertPos = topIdx + 1;
+		}
+
+		LayerGroup newG;
+		newG.name = uniqueGroupName(app, groupSnap.name);
+		newG.visible = groupSnap.visible;
+		newG.opacity = groupSnap.opacity;
+		newG.blend = groupSnap.blend;
+		newG.expanded = groupSnap.expanded;
+		const uint64_t newId = newG.id;
+		const int newGroupIdx = (int)app.groups.size();
+		app.groups.push_back(std::move(newG));
+
+		std::vector<int> newChildren;
+		newChildren.reserve(childSnaps.size());
+		for (const LayerSnapshot& cs : childSnaps)
+		{
+			auto nl = std::make_unique<FractalLayer>();
+			if (cs.fractal)
+				nl->cf = clFractal(*cs.fractal);
+			nl->cf.image.size = size;
+			nl->cf.image.updateComplexSubplane();
+			nl->cf.status = clFractalStatus{};
+			nl->cf.image.resetStatus();
+			nl->cf.timings.clear();
+			nl->visible = cs.visible;
+			nl->opacity = cs.opacity;
+			nl->blend = cs.blend;
+			nl->linkedNavigation = cs.linkedNavigation;
+			nl->name = uniqueLayerName(app, cs.name);
+			nl->needsStartup = true;
+			nl->startFromDefaults = false;
+			nl->historyDirty = true;
+			const int appendedIdx = (int)app.layers.size();
+			app.layers.push_back(std::move(nl));
+			newChildren.push_back(appendedIdx);
+		}
+
+		top.insert(top.begin() + insertPos, { true, newGroupIdx, -1, std::move(newChildren) });
+		applyTopLevel(app, top);
+		app.selectedGroupId = newId;
+		app.compositeDirty = true;
+		app.history.recordRequested = true;
+		logErr(LogLevel::Trace) << "[LAYERS] pasted group " << findGroup(app, newId)->name
+			<< " with " << childSnaps.size() << " layer(s)\n";
+		return newId;
+	}
+
 	namespace
 	{
 		enum class RowOp
@@ -871,7 +1011,8 @@ namespace layers
 			MoveGroupUp,
 			MoveGroupDown,
 			DropLayer,
-			DropGroup
+			DropGroup,
+			Paste
 		};
 
 		struct PendingOp
@@ -901,7 +1042,7 @@ namespace layers
 		}
 	}
 
-	void drawLayerWindow(AppState& app)
+	bool drawLayerWindow(AppState& app)
 	{
 		auto& layerVec = app.layers;
 		int& activeLayer = app.activeLayer;
@@ -911,6 +1052,7 @@ namespace layers
 		static uint64_t renamingId = 0;
 		static char renameBuffer[64] = {};
 		static bool renameFocus = false;
+		static clipboardOps::ContentKind cachedClipKind = clipboardOps::ContentKind::None;
 
 		PendingOp op;
 
@@ -1196,11 +1338,19 @@ namespace layers
 
 				if (ImGui::BeginPopupContextItem("##layermenu"))
 				{
+					if (ImGui::IsWindowAppearing())
+						cachedClipKind = clipboardOps::inspectClipboard();
 					activeLayer = layerIdx;
 					app.selectedGroupId = 0;
 					const bool rowCanUp = inGroup ? (childIdx < (int)drawTop[topIdx].childLayers.size() - 1)
 						: (topIdx < (int)drawTop.size() - 1);
 					const bool rowCanDown = inGroup ? (childIdx > 0) : (topIdx > 0);
+					if (ImGui::MenuItem("Copy Layer", "Ctrl+C"))
+						clipboardOps::copyLayer(li);
+					const bool canPaste = clipboardOps::canPasteKindIntoPanel(cachedClipKind, FocusPanel::Layers);
+					if (ImGui::MenuItem(clipboardOps::pasteLabel(cachedClipKind), "Ctrl+V", false, canPaste))
+						op.kind = RowOp::Paste;
+					ImGui::Separator();
 					if (ImGui::MenuItem("Duplicate"))
 					{
 						op.kind = RowOp::DuplicateLayer;
@@ -1491,8 +1641,16 @@ namespace layers
 
 					if (ImGui::BeginPopupContextItem("##groupmenu"))
 					{
+						if (ImGui::IsWindowAppearing())
+							cachedClipKind = clipboardOps::inspectClipboard();
 						app.selectedGroupId = G.id;
 						const bool groupCanRemove = (layerVec.size() - item.childLayers.size() >= 1);
+						if (ImGui::MenuItem("Copy Layer Group", "Ctrl+C"))
+							clipboardOps::copyGroup(app, G.id);
+						const bool canPaste = clipboardOps::canPasteKindIntoPanel(cachedClipKind, FocusPanel::Layers);
+						if (ImGui::MenuItem(clipboardOps::pasteLabel(cachedClipKind), "Ctrl+V", false, canPaste))
+							op.kind = RowOp::Paste;
+						ImGui::Separator();
 						if (ImGui::MenuItem("Add layer"))
 						{
 							op.kind = RowOp::AddLayerToGroup;
@@ -1644,6 +1802,17 @@ namespace layers
 			}
 		}
 
+		if (ImGui::BeginPopupContextWindow("##layersbgmenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
+		{
+			if (ImGui::IsWindowAppearing())
+				cachedClipKind = clipboardOps::inspectClipboard();
+			const bool canPaste = clipboardOps::canPasteKindIntoPanel(cachedClipKind, FocusPanel::Layers);
+			if (ImGui::MenuItem(clipboardOps::pasteLabel(cachedClipKind), "Ctrl+V", false, canPaste))
+				op.kind = RowOp::Paste;
+			ImGui::EndPopup();
+		}
+
+		const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 		ImGui::End();
 
 		// Applied after the loop: mutations would invalidate the table iteration.
@@ -1664,7 +1833,9 @@ namespace layers
 		case RowOp::MoveGroupDown:   moveGroup(app, op.groupId, -1); break;
 		case RowOp::DropLayer:       dropLayer(app, op.layerKey, op.groupId, op.insertPos); renamingId = 0; break;
 		case RowOp::DropGroup:       dropGroup(app, op.groupId, op.insertPos); renamingId = 0; break;
+		case RowOp::Paste:           clipboardOps::pasteIntoPanel(app, FocusPanel::Layers, true); renamingId = 0; break;
 		case RowOp::None:            break;
 		}
+		return focused;
 	}
 }

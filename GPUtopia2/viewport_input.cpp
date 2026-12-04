@@ -4,6 +4,7 @@
 
 #include "log.h"
 
+#include "clipboard_ops.h"
 #include "compositor.h"
 #include "fileOperations.h"
 #include "history.h"
@@ -35,6 +36,19 @@ namespace input
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false))
 		{
 			redo(app);
+		}
+		// Copy / Paste: Shift+Ctrl+C always copies the merged viewport image;
+		// Ctrl+C / Ctrl+V act on whichever UI panel currently has focus.
+		if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_C, false))
+		{
+			clipboardOps::copyMergedImage(app);
+		}
+		else if (io.KeyCtrl && !io.KeyShift && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
+		{
+			if (ImGui::IsKeyPressed(ImGuiKey_C, false))
+				clipboardOps::copyFromPanel(app, app.focusedPanel);
+			if (ImGui::IsKeyPressed(ImGuiKey_V, false))
+				clipboardOps::pasteIntoPanel(app, app.focusedPanel, true);
 		}
 	}
 

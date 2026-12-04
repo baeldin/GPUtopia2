@@ -5,7 +5,7 @@
 
 #include "fractal_layer.h"
 
-void imageSettingsWindow(FractalLayer& L)
+bool imageSettingsWindow(FractalLayer& L)
 {
 	clFractal& cf = L.cf;
 	ImGui::Begin("Image");
@@ -59,5 +59,7 @@ void imageSettingsWindow(FractalLayer& L)
 	}
 	static char outName[256] = "out.png";
 	ImGui::InputText("File Name:", outName, sizeof(outName));
+	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	ImGui::End();
+	return focused;
 }

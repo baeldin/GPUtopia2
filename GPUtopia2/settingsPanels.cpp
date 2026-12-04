@@ -8,6 +8,7 @@
 #include "imgui.h"
 
 #include "cl_fractal.h"
+#include "clipboard_ops.h"
 #include "fractal_layer.h"
 #include "param_explorer.h"
 #include "selectFile.h"
@@ -100,7 +101,7 @@ namespace
 	}
 }
 
-void formulaSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
+bool formulaSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
 	clFractal& cf = L.cf;
 	beginFragmentPanel("Formulas", "Load Formula", cf.fractalCLFragmentFile, L);
@@ -121,10 +122,12 @@ void formulaSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 		L.markChanged(Change::Render);
 	if (ImGui::Checkbox("Vomit pixel contents", &cf.vomit))
 		L.markChanged(Change::Render);
+	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	ImGui::End();
+	return focused;
 }
 
-void insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
+bool insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
 	clFractal& cf = L.cf;
 	beginFragmentPanel("Inside", "Load Coloring Algorithm", cf.insideColoringCLFragmentFile, L);
@@ -132,10 +135,12 @@ void insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 	ImGui::Text("Parameters");
 	if (drawParameterWidgets(L, ParamSection::Inside, cf.params.insideColoringParameterMaps, explorer))
 		L.markChanged(Change::Render);
+	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	ImGui::End();
+	return focused;
 }
 
-void outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
+bool outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
 	clFractal& cf = L.cf;
 	beginFragmentPanel("Outside", "Load Coloring Algorithm", cf.outsideColoringCLFragmentFile, L);
@@ -145,10 +150,12 @@ void outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 		L.markChanged(Change::Render);
 	if (ImGui::Checkbox("Vomit pixel contents", &cf.vomit))
 		L.markChanged(Change::Render);
+	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	ImGui::End();
+	return focused;
 }
 
-void mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
+bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
 	clFractal& cf = L.cf;
 	auto& mappings = cf.mappings;
@@ -167,9 +174,10 @@ void mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 		return success;
 	};
 
-	enum class MappingOp { None, Replace, Duplicate, Remove, MoveUp, MoveDown };
+	enum class MappingOp { None, Replace, Duplicate, Remove, MoveUp, MoveDown, Paste };
 	MappingOp op = MappingOp::None;
 	int opIndex = -1;
+	static clipboardOps::ContentKind cachedClipKind = clipboardOps::ContentKind::None;
 
 	ImGui::Begin("Mapping");
 
@@ -257,7 +265,15 @@ void mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 				ImGui::SetItemAllowOverlap();
 				if (ImGui::BeginPopupContextItem("##mappingmenu"))
 				{
+					if (ImGui::IsWindowAppearing())
+						cachedClipKind = clipboardOps::inspectClipboard();
 					selected = i;
+					if (ImGui::MenuItem("Copy", "Ctrl+C"))
+						clipboardOps::copyMapping(slot);
+					const bool canPaste = (cachedClipKind == clipboardOps::ContentKind::Mapping);
+					if (ImGui::MenuItem("Paste", "Ctrl+V", false, canPaste))
+						op = MappingOp::Paste;
+					ImGui::Separator();
 					if (ImGui::MenuItem("Replace...")) { op = MappingOp::Replace; opIndex = i; }
 					if (ImGui::MenuItem("Duplicate")) { op = MappingOp::Duplicate; opIndex = i; }
 					if (ImGui::MenuItem("Move up", nullptr, false, i > 0))
@@ -291,7 +307,11 @@ void mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 			fn(explorer.editingParam.mappingIndex);
 	};
 
-	if (opIndex >= 0 && opIndex < static_cast<int>(mappings.size()))
+	if (op == MappingOp::Paste)
+	{
+		clipboardOps::pasteMapping(L, &explorer, true);
+	}
+	else if (opIndex >= 0 && opIndex < static_cast<int>(mappings.size()))
 	{
 		switch (op)
 		{
@@ -351,6 +371,7 @@ void mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 				L.markChanged(Change::Code);
 			}
 			break;
+		case MappingOp::Paste:
 		case MappingOp::None:
 			break;
 		}
@@ -375,5 +396,17 @@ void mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 			ImGui::EndDisabled();
 	}
 
+	if (ImGui::BeginPopupContextWindow("##mappingbgmenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
+	{
+		if (ImGui::IsWindowAppearing())
+			cachedClipKind = clipboardOps::inspectClipboard();
+		const bool canPaste = (cachedClipKind == clipboardOps::ContentKind::Mapping);
+		if (ImGui::MenuItem("Paste Mapping", "Ctrl+V", false, canPaste))
+			clipboardOps::pasteMapping(L, &explorer, true);
+		ImGui::EndPopup();
+	}
+
+	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	ImGui::End();
+	return focused;
 }

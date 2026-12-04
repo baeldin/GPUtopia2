@@ -191,11 +191,13 @@ namespace paramExplorer
 
 	// Draw the Explorer window (complex plane or 1D ruler). Call inside drawPanels
 	// before layerSync::applyChanges so click-to-apply takes effect immediately.
-	void drawExplorerWindow(AppState& app);
+	// Returns true when the window (or a child) currently has focus.
+	bool drawExplorerWindow(AppState& app);
 
 	// Draw the Preview window showing the fractal at the hovered parameter value.
 	// Call after scheduler::step so freshly arrived preview images show immediately.
-	void drawPreviewWindow(AppState& app);
+	// Returns true when the window (or a child) currently has focus.
+	bool drawPreviewWindow(AppState& app);
 
 	// Handle a GPU result belonging to `app.paramExplorer.previewLayerId`.
 	void applyGpuResult(AppState& app, GpuResult& r);

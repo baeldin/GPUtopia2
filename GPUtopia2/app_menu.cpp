@@ -1,11 +1,9 @@
 #include "app_menu.h"
 
-#include "clipboard.h"
+#include "clipboard_ops.h"
 #include "compositor.h"
 #include "fileOperations.h"
 #include "history.h"
-#include "selectFile.h"
-#include "stack_file.h"
 
 namespace menu
 {
@@ -33,41 +31,37 @@ namespace menu
 			if (ImGui::BeginMenu("Edit"))
 			{
 				if (ImGui::MenuItem("Undo", "Ctrl+Z"))
-				{
 					undo(app);
-				}
 				if (ImGui::MenuItem("Redo", "Ctrl+Y"))
-				{
 					redo(app);
-				}
-				if (ImGui::MenuItem("Copy layer"))
-					CopyStringToClipboard(json(cf.toExport()).dump(4));
-				if (ImGui::MenuItem("Copy all layers"))
-					CopyStringToClipboard(stackFile::toJson(app).dump(4));
-				// A single fractal replaces the selected layer's; copied layers
-				// are added on top of the stack.
-				if (ImGui::MenuItem("Paste"))
+				ImGui::Separator();
+
+				const FocusPanel panel = app.focusedPanel;
+				const bool canCopy = clipboardOps::canCopyFromPanel(app, panel);
+				if (ImGui::MenuItem(clipboardOps::copyLabel(app, panel), "Ctrl+C", false, canCopy))
+					clipboardOps::copyFromPanel(app, panel);
+
+				// Inspect the OS clipboard once when the menu opens so we avoid
+				// per-frame X11 selection round-trips while the menu stays open.
+				static clipboardOps::ContentKind cachedClipKind = clipboardOps::ContentKind::None;
+				if (ImGui::IsWindowAppearing())
+					cachedClipKind = clipboardOps::inspectClipboard();
+
+				const bool canPaste = clipboardOps::canPasteKindIntoPanel(cachedClipKind, panel);
+				if (ImGui::MenuItem(clipboardOps::pasteLabel(cachedClipKind), "Ctrl+V", false, canPaste))
+					clipboardOps::pasteIntoPanel(app, panel, true);
+				if (!canPaste && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
 				{
-					try {
-						const json pasted = json::parse(ReadStringFromClipboard());
-						if (pasted.is_object() && pasted.contains("layers"))
-							stackFile::requestImport(app, stackFile::fromJson(pasted, L.name));
-						else
-						{
-							clFractal fractal(pasted.get<clFractalContainer>());
-							fractal.name = cf.name;
-							cf = fractal;
-							L.markChanged(Change::Replaced);
-						}
-					}
-					catch (const std::exception& e) {
-						showErrorMessage("Paste", std::string("The clipboard does not hold a fractal or layers:\n") + e.what());
-					}
+					const std::string reason = clipboardOps::pasteDisabledReason(cachedClipKind, panel);
+					if (!reason.empty())
+						ImGui::SetTooltip("%s", reason.c_str());
 				}
-				if (ImGui::MenuItem("TODO: Copy Image"))
-				{
-					// redo
-				}
+
+				ImGui::Separator();
+				const bool hasImage = (compositor::viewportTexture(app) != 0);
+				if (ImGui::MenuItem("Copy Image", "Ctrl+Shift+C", false, hasImage))
+					clipboardOps::copyMergedImage(app);
+
 				ImGui::EndMenu();
 			}
 			if (ImGui::BeginMenu("Fractal"))
@@ -82,7 +76,7 @@ namespace menu
 				}
 				ImGui::EndMenu();
 			}
-				ImGui::EndMainMenuBar();
+			ImGui::EndMainMenuBar();
 		}
 	}
 }

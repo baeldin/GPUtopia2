@@ -46,7 +46,7 @@ ImVec4 operator*(const float lhs, const ImVec4 rhs)
 	return ImVec4(lhs * rhs.x, lhs * rhs.y, lhs * rhs.z, lhs * rhs.w);
 }
 
-void showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
+bool showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
 	const KernelBuildStatus& imgBuild, ImFont* font_mono, bool hasError)
 {
 	static bool undoStyleChange = false;
@@ -135,6 +135,8 @@ void showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
 		ImGui::TextUnformatted(line.c_str());
 	}
 	ImGui::PopFont();
+	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	ImGui::End();
 	ImGui::PopStyleColor(4);
+	return focused;
 }

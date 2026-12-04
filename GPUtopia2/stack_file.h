@@ -22,6 +22,13 @@ using json = nlohmann::ordered_json;
 // still read cleanly.
 namespace stackFile
 {
+	// Serialize / deserialize individual layers and layer groups in the same
+	// schema used inside .clf stack files (shared with clipboard copy/paste).
+	json layerToJson(FractalLayer& L);
+	LayerSnapshot layerFromJson(const json& l, const std::string& fallbackName, uint64_t groupId = 0);
+	json groupToJson(AppState& app, uint64_t groupId);
+	void groupFromJson(const json& g, GroupSnapshot& outGroup, std::vector<LayerSnapshot>& outChildren);
+
 	json toJson(AppState& app);
 
 	// Read either format. The layers get new history keys; `name` names the

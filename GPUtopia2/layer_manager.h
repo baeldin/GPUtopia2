@@ -117,7 +117,19 @@ namespace layers
 	void dropLayer(AppState& app, uint64_t layerKey, uint64_t targetGroupId, int insertPos);
 	void dropGroup(AppState& app, uint64_t groupId, int topInsertPos);
 
+	// Insert a layer from a snapshot (e.g. clipboard paste) directly above the
+	// selected layer, or at the top of the selected group if a group is selected.
+	// Matches the stack's image size, selects the inserted layer, and returns its index.
+	int insertLayerSnapshot(AppState& app, const LayerSnapshot& snapshot);
+
+	// Insert a layer group and its child layers from snapshots directly above
+	// the current selection (or above the parent group when a grouped layer is
+	// selected). Selects the inserted group and returns its id.
+	uint64_t insertGroupSnapshot(AppState& app, const GroupSnapshot& groupSnap,
+		const std::vector<LayerSnapshot>& childSnaps);
+
 	// The "Layers" window: add/group/duplicate/remove/reorder/rename, select,
 	// visibility, navigation link, blend mode, opacity, context menu, drag & drop.
-	void drawLayerWindow(AppState& app);
+	// Returns true when the window (or a child) is focused.
+	bool drawLayerWindow(AppState& app);
 }

@@ -13,7 +13,17 @@
 #include <stdio.h>
 #include <cstddef>
 #include <filesystem>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif defined(__linux__)
 #include <unistd.h>
+#endif
 #if defined(IMGUI_IMPL_OPENGL_ES2)
 #include <GLES2/gl2.h>
 #endif
@@ -73,12 +83,20 @@ static void glfw_error_callback(int error, const char* description)
 int main(int, char**)
 {
     // Change working directory to the executable's directory so relative asset paths work.
+#if defined(_WIN32)
+    wchar_t exePath[32768];
+    DWORD len = GetModuleFileNameW(nullptr, exePath, static_cast<DWORD>(sizeof(exePath) / sizeof(exePath[0])));
+    if (len > 0 && len < sizeof(exePath) / sizeof(exePath[0])) {
+        std::filesystem::current_path(std::filesystem::path(exePath).parent_path());
+    }
+#elif defined(__linux__)
     char exePath[4096];
     ssize_t len = readlink("/proc/self/exe", exePath, sizeof(exePath) - 1);
     if (len > 0) {
         exePath[len] = '\0';
         std::filesystem::current_path(std::filesystem::path(exePath).parent_path());
     }
+#endif
 
     // Setup window
     glfwSetErrorCallback(glfw_error_callback);

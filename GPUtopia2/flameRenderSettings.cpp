@@ -2,7 +2,7 @@
 
 #include "fractal_layer.h"
 
-void flameRenderSettingsWindow(FractalLayer& L)
+bool flameRenderSettingsWindow(FractalLayer& L)
 {
 	clFractal& cf = L.cf;
 	ImGui::Begin("Render Settings");
@@ -20,5 +20,7 @@ void flameRenderSettingsWindow(FractalLayer& L)
 		L.markChanged(Change::Render);
 	// read when the next batch is submitted, no restart needed
 	ImGui::DragInt("Samples per kernel call", &cf.samples_per_kernel_run, 1, 1, cf.image.target_sample_count);
+	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	ImGui::End();
+	return focused;
 }
