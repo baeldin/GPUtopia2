@@ -40,13 +40,16 @@ inline uint64_t newLayerId()
 
 // How a layer is combined with everything already composited beneath it.
 // Normal is plain source-over; the rest are the usual separable blend
-// functions, evaluated per channel.
+// functions, evaluated per channel. PassThrough is group-only: the group's
+// children blend directly onto the outer stack instead of into an isolated
+// buffer first.
 enum class BlendMode : int
 {
     Normal = 0, Multiply, Screen, Overlay, Darken, Lighten,
     ColorDodge, ColorBurn, HardLight, SoftLight,
     Difference, Exclusion, Add, Subtract,
-    Count
+    Count,
+    PassThrough = Count
 };
 
 inline const char* const blendModeNames[] = {
@@ -56,6 +59,53 @@ inline const char* const blendModeNames[] = {
 };
 static_assert(sizeof(blendModeNames) / sizeof(blendModeNames[0]) == (size_t)BlendMode::Count,
     "blendModeNames must stay in step with BlendMode");
+
+// Blend mode dropdown names for layer groups: Pass Through first, then the
+// regular layer modes in BlendMode order.
+inline const char* const groupBlendModeNames[] = {
+    "Pass Through",
+    "Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten",
+    "Color Dodge", "Color Burn", "Hard Light", "Soft Light",
+    "Difference", "Exclusion", "Add", "Subtract"
+};
+inline constexpr int groupBlendModeCount = (int)BlendMode::Count + 1;
+static_assert(sizeof(groupBlendModeNames) / sizeof(groupBlendModeNames[0]) == (size_t)groupBlendModeCount,
+    "groupBlendModeNames must stay in step with BlendMode");
+
+inline const char* blendModeName(const BlendMode mode)
+{
+    if (mode == BlendMode::PassThrough) return "Pass Through";
+    const int idx = (int)mode;
+    if (idx >= 0 && idx < (int)BlendMode::Count) return blendModeNames[idx];
+    return "Normal";
+}
+
+inline int groupBlendToComboIndex(const BlendMode mode)
+{
+    return (mode == BlendMode::PassThrough) ? 0 : ((int)mode + 1);
+}
+
+inline BlendMode comboIndexToGroupBlend(const int index)
+{
+    if (index <= 0) return BlendMode::PassThrough;
+    if (index - 1 < (int)BlendMode::Count) return (BlendMode)(index - 1);
+    return BlendMode::Normal;
+}
+
+// A single-level container of FractalLayers. Its children live contiguously
+// in AppState::layers with matching FractalLayer::groupId. Empty groups keep
+// their stack position via insertPos (index into AppState::layers where the
+// group sits, with ties broken by order in AppState::groups).
+struct LayerGroup {
+    uint64_t id = newLayerId();
+    std::string name = "Group 0";
+    bool visible = true;
+    float opacity = 1.0f;
+    BlendMode blend = BlendMode::PassThrough;
+    bool expanded = true;
+    int insertPos = 0;
+    bool pendingRemoval = false;
+};
 
 struct FractalLayer {
     clFractal cf;
@@ -136,4 +186,5 @@ struct FractalLayer {
     bool pendingRemoval = false;
     bool linkedNavigation = true; // pan/zoom/rotate together with active layer
     int selectedMapping = 0;      // UI selection index into cf.mappings
+    uint64_t groupId = 0;         // 0 = ungrouped; otherwise LayerGroup::id
 };

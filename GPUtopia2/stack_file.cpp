@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <unordered_map>
 
 #include "history.h"
 #include "layer_manager.h"
@@ -19,33 +20,91 @@ namespace stackFile
 					return (BlendMode)m;
 			return BlendMode::Normal;
 		}
-	}
 
-	json toJson(AppState& app)
-	{
-		json layers = json::array();
-		int active = 0;
-		for (int i = 0; i < (int)app.layers.size(); i++)
+		BlendMode groupBlendFromName(const std::string& name)
 		{
-			FractalLayer& L = *app.layers[i];
-			if (L.pendingRemoval)
-				continue;
-			if (i == app.activeLayer)
-				active = (int)layers.size();
+			if (name == "Pass Through")
+				return BlendMode::PassThrough;
+			return blendFromName(name);
+		}
+
+		json layerToJson(FractalLayer& L)
+		{
 			json layer;
 			layer["name"] = L.name;
 			layer["visible"] = L.visible;
 			layer["opacity"] = L.opacity;
-			layer["blend"] = blendModeNames[(int)L.blend];
+			layer["blend"] = blendModeName(L.blend);
 			layer["linkedNavigation"] = L.linkedNavigation;
 			layer["fractal"] = L.cf.toExport();
-			layers.push_back(std::move(layer));
+			return layer;
+		}
+
+		LayerSnapshot layerFromJson(const json& l, const std::string& fallbackName, const uint64_t groupId)
+		{
+			LayerSnapshot layer;
+			layer.key = newLayerId();
+			layer.fractal = std::make_shared<const clFractalContainer>(l.at("fractal").get<clFractalContainer>());
+			layer.name = l.value("name", fallbackName);
+			layer.visible = l.value("visible", true);
+			layer.opacity = std::clamp(l.value("opacity", 1.f), 0.f, 1.f);
+			layer.blend = blendFromName(l.value("blend", std::string("Normal")));
+			layer.linkedNavigation = l.value("linkedNavigation", true);
+			layer.groupId = groupId;
+			return layer;
+		}
+	}
+
+	json toJson(AppState& app)
+	{
+		json entries = json::array();
+		int active = 0;
+		int flatIndex = 0;
+		const std::vector<layers::TopLevelItem> topLevel = layers::buildTopLevel(app);
+		for (const layers::TopLevelItem& item : topLevel)
+		{
+			if (!item.isGroup)
+			{
+				FractalLayer& L = *app.layers[item.layerIndex];
+				if (L.pendingRemoval)
+					continue;
+				if (item.layerIndex == app.activeLayer)
+					active = flatIndex;
+				entries.push_back(layerToJson(L));
+				flatIndex++;
+			}
+			else
+			{
+				const LayerGroup& G = app.groups[item.groupIndex];
+				if (G.pendingRemoval)
+					continue;
+				json group;
+				group["type"] = "group";
+				group["name"] = G.name;
+				group["visible"] = G.visible;
+				group["opacity"] = G.opacity;
+				group["blend"] = blendModeName(G.blend);
+				group["expanded"] = G.expanded;
+				json children = json::array();
+				for (const int childIdx : item.childLayers)
+				{
+					FractalLayer& L = *app.layers[childIdx];
+					if (L.pendingRemoval)
+						continue;
+					if (childIdx == app.activeLayer)
+						active = flatIndex;
+					children.push_back(layerToJson(L));
+					flatIndex++;
+				}
+				group["layers"] = std::move(children);
+				entries.push_back(std::move(group));
+			}
 		}
 		json j;
 		j["format"] = "GPUtopia2 layer stack";
-		j["version"] = 2;
+		j["version"] = 3;
 		j["activeLayer"] = active;
-		j["layers"] = std::move(layers);
+		j["layers"] = std::move(entries);
 		return j;
 	}
 
@@ -63,17 +122,29 @@ namespace stackFile
 			stack.activeKey = stack.layers[0].key;
 			return stack;
 		}
-		for (const json& l : j.at("layers"))
+		for (const json& entry : j.at("layers"))
 		{
-			LayerSnapshot layer;
-			layer.key = newLayerId();
-			layer.fractal = std::make_shared<const clFractalContainer>(l.at("fractal").get<clFractalContainer>());
-			layer.name = l.value("name", name);
-			layer.visible = l.value("visible", true);
-			layer.opacity = std::clamp(l.value("opacity", 1.f), 0.f, 1.f);
-			layer.blend = blendFromName(l.value("blend", std::string("Normal")));
-			layer.linkedNavigation = l.value("linkedNavigation", true);
-			stack.layers.push_back(std::move(layer));
+			if (entry.is_object() && entry.value("type", std::string("layer")) == "group")
+			{
+				GroupSnapshot gs;
+				gs.id = newLayerId();
+				gs.name = entry.value("name", std::string("Group"));
+				gs.visible = entry.value("visible", true);
+				gs.opacity = std::clamp(entry.value("opacity", 1.f), 0.f, 1.f);
+				gs.blend = groupBlendFromName(entry.value("blend", std::string("Pass Through")));
+				gs.expanded = entry.value("expanded", true);
+				gs.insertPos = (int)stack.layers.size();
+				if (entry.contains("layers") && entry.at("layers").is_array())
+				{
+					for (const json& child : entry.at("layers"))
+						stack.layers.push_back(layerFromJson(child, name, gs.id));
+				}
+				stack.groups.push_back(std::move(gs));
+			}
+			else
+			{
+				stack.layers.push_back(layerFromJson(entry, name, 0));
+			}
 		}
 		if (stack.layers.empty())
 			throw std::runtime_error("the file holds no layers");
@@ -117,6 +188,21 @@ namespace stackFile
 		{
 			// Added on top, at the size of the stack they join.
 			const clSize size = app.layers.empty() ? clSize(1280, 720) : app.layers[0]->cf.image.size;
+			const int baseLayerCount = (int)app.layers.size();
+			std::unordered_map<uint64_t, uint64_t> remappedGroups;
+			for (const GroupSnapshot& gs : request.stack.groups)
+			{
+				LayerGroup G;
+				G.id = newLayerId();
+				remappedGroups[gs.id] = G.id;
+				G.name = layers::uniqueGroupName(app, gs.name);
+				G.visible = gs.visible;
+				G.opacity = gs.opacity;
+				G.blend = gs.blend;
+				G.expanded = gs.expanded;
+				G.insertPos = baseLayerCount + gs.insertPos;
+				app.groups.push_back(std::move(G));
+			}
 			for (const LayerSnapshot& snapshot : request.stack.layers)
 			{
 				auto L = std::make_unique<FractalLayer>();
@@ -130,9 +216,16 @@ namespace stackFile
 				L->opacity = snapshot.opacity;
 				L->blend = snapshot.blend;
 				L->linkedNavigation = snapshot.linkedNavigation;
+				if (snapshot.groupId != 0)
+				{
+					auto it = remappedGroups.find(snapshot.groupId);
+					if (it != remappedGroups.end())
+						L->groupId = it->second;
+				}
 				app.layers.push_back(std::move(L));
 			}
 			app.activeLayer = (int)app.layers.size() - 1;
+			app.selectedGroupId = 0;
 			app.compositeDirty = true;
 			logErr(LogLevel::Trace) << "[FILE] imported " << request.stack.layers.size() << " layer(s)\n";
 			break;
@@ -142,11 +235,13 @@ namespace stackFile
 			for (auto& lp : app.layers)
 				scheduler::releaseLayer(app, *lp);
 			app.layers.clear();
+			app.groups.clear();
 			// Its startup loads the default fragments, which records the step.
 			auto L = std::make_unique<FractalLayer>();
 			L->cf.image.size = clSize(1280, 720);
 			app.layers.push_back(std::move(L));
 			app.activeLayer = 0;
+			app.selectedGroupId = 0;
 			app.compositeDirty = true;
 			break;
 		}

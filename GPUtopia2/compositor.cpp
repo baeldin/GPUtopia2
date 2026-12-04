@@ -5,6 +5,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "layer_manager.h"
 #include "log.h"
 
 void prepTexture(GLuint& texture)
@@ -46,7 +47,7 @@ namespace compositor
 		GLuint encodeProgram = 0;
 		GLuint previewProgram = 0;
 		// Cached uniform locations (resolved once at shader link time).
-		GLint uBlendBackdrop = -1, uBlendLayer = -1, uBlendMode = -1, uBlendOpacity = -1;
+		GLint uBlendBackdrop = -1, uBlendLayer = -1, uBlendMode = -1, uBlendOpacity = -1, uBlendSrcPremultiplied = -1;
 		GLint uEncodeComposite = -1;
 		GLint uPrevImage = -1, uPrevKind = -1, uPrevOffset = -1, uPrevZoomCenter = -1;
 		GLint uPrevZoomFactor = -1, uPrevRotation = -1, uPrevSize = -1;
@@ -55,6 +56,11 @@ namespace compositor
 		int pboIndex = 0;
 		// the stack so far, linear light, premultiplied; passes alternate
 		GLuint accumulator[2] = { 0, 0 };
+		// scratch accumulators for compositing a layer group before blending
+		// (or fading in Pass Through mode) onto the outer stack; lazy-allocated
+		GLuint groupAccum[2] = { 0, 0 };
+		int groupAccumWidth = 0;
+		int groupAccumHeight = 0;
 		GLuint viewport = 0; // RGBA8, sRGB-encoded composite: what the main view shows
 		GLuint preview = 0;  // RGBA8, the viewport moved by a navigation drag
 		bool showPreview = false;
@@ -95,8 +101,9 @@ void main()
 		const char* const blendFragmentShader = R"(#version 130
 uniform sampler2D backdrop;
 uniform sampler2D layer;
-uniform int mode;       // BlendMode
+uniform int mode;             // BlendMode (0..13), or -1 to lerp premultiplied backdrop -> layer
 uniform float opacity;
+uniform int srcPremultiplied; // 0 for straight layer textures, 1 for premultiplied group accumulators
 out vec4 fragColor;
 
 float sat(float x) { return clamp(x, 0.0, 1.0); }
@@ -129,13 +136,22 @@ void main()
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec4 dst = texelFetch(backdrop, p, 0);
     vec4 src = texelFetch(layer, p, 0);
+    // Pass Through group with opacity < 1: fade linearly between the
+    // premultiplied backdrop before the group and the premultiplied result
+    // after compositing the group's children onto it.
+    if (mode < 0)
+    {
+        fragColor = mix(dst, src, opacity);
+        return;
+    }
+    vec3 srcRgb = (srcPremultiplied != 0) ? ((src.a > 0.0) ? src.rgb / src.a : vec3(0.0)) : src.rgb;
     // Coverage is the layer's own alpha scaled by its opacity; using opacity
     // alone would let transparent parts of a flame layer occlude everything
     // underneath. Clamped: a coverage above 1 would subtract the backdrop.
     float as = sat(src.a) * opacity;
     if (mode == 0)
     {
-        fragColor = vec4(src.rgb * as + dst.rgb * (1.0 - as), as + dst.a * (1.0 - as));
+        fragColor = vec4(srcRgb * as + dst.rgb * (1.0 - as), as + dst.a * (1.0 - as));
         return;
     }
     // Blend functions are defined against a plain backdrop colour, so undo
@@ -144,8 +160,8 @@ void main()
     // (1 - ab) term of the compositing formula.
     float ab = dst.a;
     vec3 d = (ab > 0.0) ? dst.rgb / ab : vec3(0.0);
-    vec3 blended = vec3(blendChannel(src.r, d.r), blendChannel(src.g, d.g), blendChannel(src.b, d.b));
-    vec3 s = src.rgb * (1.0 - ab) + blended * ab;
+    vec3 blended = vec3(blendChannel(srcRgb.r, d.r), blendChannel(srcRgb.g, d.g), blendChannel(srcRgb.b, d.b));
+    vec3 s = srcRgb * (1.0 - ab) + blended * ab;
     fragColor = vec4(s * as + dst.rgb * (1.0 - as), as + ab * (1.0 - as));
 }
 )";
@@ -286,6 +302,7 @@ void main()
 					s.uBlendLayer = glGetUniformLocation(s.blendProgram, "layer");
 					s.uBlendMode = glGetUniformLocation(s.blendProgram, "mode");
 					s.uBlendOpacity = glGetUniformLocation(s.blendProgram, "opacity");
+					s.uBlendSrcPremultiplied = glGetUniformLocation(s.blendProgram, "srcPremultiplied");
 					s.uEncodeComposite = glGetUniformLocation(s.encodeProgram, "composite");
 					s.uPrevImage = glGetUniformLocation(s.previewProgram, "image");
 					s.uPrevKind = glGetUniformLocation(s.previewProgram, "kind");
@@ -358,6 +375,38 @@ void main()
 			glViewport(0, 0, s.width, s.height);
 			glBindVertexArray(s.vertexArray);
 			glDrawArrays(GL_TRIANGLES, 0, 3);
+		}
+
+		void clearTexture(GpuState& s, const GLuint target)
+		{
+			glBindFramebuffer(GL_FRAMEBUFFER, s.framebuffer);
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
+			glViewport(0, 0, s.width, s.height);
+			glClearColor(0.f, 0.f, 0.f, 0.f);
+			glClear(GL_COLOR_BUFFER_BIT);
+		}
+
+		void ensureGroupAccumulators(GpuState& s)
+		{
+			if (s.groupAccum[0] != 0 && s.groupAccumWidth == s.width && s.groupAccumHeight == s.height)
+				return;
+			allocateTexture(s.groupAccum[0], GL_RGBA32F, s.width, s.height);
+			allocateTexture(s.groupAccum[1], GL_RGBA32F, s.width, s.height);
+			s.groupAccumWidth = s.width;
+			s.groupAccumHeight = s.height;
+		}
+
+		void blendPass(GpuState& s, const GLuint backdropTex, const GLuint srcTex,
+			const int mode, const float opacity, const int srcPremultiplied, const GLuint targetTex)
+		{
+			glUniform1i(s.uBlendMode, mode);
+			glUniform1f(s.uBlendOpacity, opacity);
+			glUniform1i(s.uBlendSrcPremultiplied, srcPremultiplied);
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, backdropTex);
+			glActiveTexture(GL_TEXTURE1);
+			glBindTexture(GL_TEXTURE_2D, srcTex);
+			drawInto(s, targetTex);
 		}
 	}
 
@@ -454,30 +503,96 @@ void main()
 			t.version = L.imageVersion;
 		}
 
-		// Start from transparent black and blend the visible layers
+		// Start from transparent black and blend the visible top-level items
 		// back-to-front, alternating between the two accumulators.
 		int current = 0;
-		glBindFramebuffer(GL_FRAMEBUFFER, s.framebuffer);
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s.accumulator[current], 0);
-		glViewport(0, 0, s.width, s.height);
-		glClearColor(0.f, 0.f, 0.f, 0.f);
-		glClear(GL_COLOR_BUFFER_BIT);
+		clearTexture(s, s.accumulator[current]);
 		glUseProgram(s.blendProgram);
 		glUniform1i(s.uBlendBackdrop, 0);
 		glUniform1i(s.uBlendLayer, 1);
-		for (auto& lp : app.layers)
+
+		auto hasReadyImage = [pixels](const FractalLayer& L) {
+			return L.visible && (L.layerImageHalf.size() == pixels || L.layerImageLinear.size() == pixels);
+		};
+
+		const std::vector<layers::TopLevelItem> topLevel = layers::buildTopLevel(app);
+		for (const layers::TopLevelItem& item : topLevel)
 		{
-			const FractalLayer& L = *lp;
-			const bool hasImage = (L.layerImageHalf.size() == pixels || L.layerImageLinear.size() == pixels);
-			if (!L.visible || !hasImage) continue;
-			glUniform1i(s.uBlendMode, static_cast<int>(L.blend));
-			glUniform1f(s.uBlendOpacity, L.opacity);
-			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, s.accumulator[current]);
-			glActiveTexture(GL_TEXTURE1);
-			glBindTexture(GL_TEXTURE_2D, s.layers[L.id].texture);
-			drawInto(s, s.accumulator[1 - current]);
-			current = 1 - current;
+			if (!item.isGroup)
+			{
+				const FractalLayer& L = *app.layers[item.layerIndex];
+				if (!hasReadyImage(L)) continue;
+				blendPass(s, s.accumulator[current], s.layers[L.id].texture,
+					static_cast<int>(L.blend), L.opacity, 0, s.accumulator[1 - current]);
+				current = 1 - current;
+				continue;
+			}
+
+			const LayerGroup& G = app.groups[item.groupIndex];
+			if (!G.visible || G.opacity <= 0.f) continue;
+
+			// Collect visible rendered children first so empty/unrendered groups
+			// do not allocate scratch buffers or run redundant passes.
+			std::vector<const FractalLayer*> visibleChildren;
+			visibleChildren.reserve(item.childLayers.size());
+			for (const int childIdx : item.childLayers)
+			{
+				const FractalLayer& L = *app.layers[childIdx];
+				if (hasReadyImage(L))
+					visibleChildren.push_back(&L);
+			}
+			if (visibleChildren.empty()) continue;
+
+			if (G.blend == BlendMode::PassThrough)
+			{
+				if (G.opacity >= 1.f)
+				{
+					// Pass Through at full opacity: identical to ungrouped layers.
+					for (const FractalLayer* L : visibleChildren)
+					{
+						blendPass(s, s.accumulator[current], s.layers[L->id].texture,
+							static_cast<int>(L->blend), L->opacity, 0, s.accumulator[1 - current]);
+						current = 1 - current;
+					}
+				}
+				else
+				{
+					// Pass Through with opacity < 1: keep pre-group backdrop in
+					// accumulator[current], composite children onto it in
+					// groupAccum, then fade between backdrop and result.
+					ensureGroupAccumulators(s);
+					const GLuint preGroupBackdrop = s.accumulator[current];
+					int gCur = -1;
+					for (const FractalLayer* L : visibleChildren)
+					{
+						const GLuint srcBackdrop = (gCur < 0) ? preGroupBackdrop : s.groupAccum[gCur];
+						const int nextG = (gCur < 0) ? 0 : (1 - gCur);
+						blendPass(s, srcBackdrop, s.layers[L->id].texture,
+							static_cast<int>(L->blend), L->opacity, 0, s.groupAccum[nextG]);
+						gCur = nextG;
+					}
+					blendPass(s, preGroupBackdrop, s.groupAccum[gCur],
+						-1, G.opacity, 0, s.accumulator[1 - current]);
+					current = 1 - current;
+				}
+			}
+			else
+			{
+				// Isolated group: composite children over transparent black,
+				// then blend the premultiplied group result onto the outer stack.
+				ensureGroupAccumulators(s);
+				int gCur = 0;
+				clearTexture(s, s.groupAccum[gCur]);
+				for (const FractalLayer* L : visibleChildren)
+				{
+					blendPass(s, s.groupAccum[gCur], s.layers[L->id].texture,
+						static_cast<int>(L->blend), L->opacity, 0, s.groupAccum[1 - gCur]);
+					gCur = 1 - gCur;
+				}
+				blendPass(s, s.accumulator[current], s.groupAccum[gCur],
+					static_cast<int>(G.blend), G.opacity, 1, s.accumulator[1 - current]);
+				current = 1 - current;
+			}
 		}
 
 		glUseProgram(s.encodeProgram);

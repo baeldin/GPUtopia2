@@ -191,6 +191,12 @@ if(GPUTOPIA2_BUILD_TESTS)
     target_link_libraries(param_explorer_test PRIVATE GPUtopia2Core)
     add_test(NAME param_explorer COMMAND param_explorer_test)
 
+    # Layer group operations, drag-and-drop, history, and serialization tests
+    add_executable(layer_groups_test tests/layer_groups_test.cpp)
+    target_link_libraries(layer_groups_test PRIVATE GPUtopia2Core)
+    add_test(NAME layer_groups COMMAND layer_groups_test)
+    set_tests_properties(layer_groups PROPERTIES SKIP_RETURN_CODE 77)
+
     add_custom_target(update-fragment-goldens
         COMMAND fragment_golden_test ${FRAGMENT_GOLDEN_DIR} --update
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2

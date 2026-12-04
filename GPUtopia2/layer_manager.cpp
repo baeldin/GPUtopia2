@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <unordered_map>
 
 #include "history.h"
 #include "layer_scheduler.h"
@@ -13,6 +15,247 @@
 
 namespace layers
 {
+	namespace
+	{
+		// Rewrite app.layers and app.groups from a canonical TopLevelItem list,
+		// keeping every layer's groupId, every group's insertPos, activeLayer
+		// and selectedGroupId consistent.
+		void applyTopLevel(AppState& app, const std::vector<TopLevelItem>& items)
+		{
+			uint64_t activeKey = 0;
+			if (app.activeLayer >= 0 && app.activeLayer < (int)app.layers.size())
+				activeKey = app.layers[app.activeLayer]->historyKey;
+
+			std::vector<std::unique_ptr<FractalLayer>> oldLayers = std::move(app.layers);
+			std::vector<LayerGroup> oldGroups = std::move(app.groups);
+			app.layers.clear();
+			app.groups.clear();
+
+			for (const TopLevelItem& item : items)
+			{
+				if (!item.isGroup)
+				{
+					if (item.layerIndex < 0 || item.layerIndex >= (int)oldLayers.size() || !oldLayers[item.layerIndex])
+						continue;
+					auto L = std::move(oldLayers[item.layerIndex]);
+					L->groupId = 0;
+					app.layers.push_back(std::move(L));
+				}
+				else
+				{
+					if (item.groupIndex < 0 || item.groupIndex >= (int)oldGroups.size())
+						continue;
+					LayerGroup G = std::move(oldGroups[item.groupIndex]);
+					G.insertPos = (int)app.layers.size();
+					for (const int childIdx : item.childLayers)
+					{
+						if (childIdx < 0 || childIdx >= (int)oldLayers.size() || !oldLayers[childIdx])
+							continue;
+						auto L = std::move(oldLayers[childIdx]);
+						L->groupId = G.id;
+						app.layers.push_back(std::move(L));
+					}
+					app.groups.push_back(std::move(G));
+				}
+			}
+
+			if (!app.layers.empty())
+			{
+				int newActive = -1;
+				if (activeKey != 0)
+				{
+					for (int i = 0; i < (int)app.layers.size(); ++i)
+						if (app.layers[i]->historyKey == activeKey) { newActive = i; break; }
+				}
+				if (newActive >= 0)
+					app.activeLayer = newActive;
+				else
+					app.activeLayer = std::clamp(app.activeLayer, 0, (int)app.layers.size() - 1);
+			}
+			else
+			{
+				app.activeLayer = 0;
+			}
+
+			if (app.selectedGroupId != 0 && findGroup(app, app.selectedGroupId) == nullptr)
+				app.selectedGroupId = 0;
+		}
+
+		// Locate layer `layerIndex` inside a buildTopLevel() result.
+		// Sets outTopIdx to the top-level slot, and outChildIdx to the child index
+		// inside that group (or -1 if the layer is ungrouped).
+		bool locateLayer(const std::vector<TopLevelItem>& top, const int layerIndex, int& outTopIdx, int& outChildIdx)
+		{
+			for (int t = 0; t < (int)top.size(); ++t)
+			{
+				if (!top[t].isGroup)
+				{
+					if (top[t].layerIndex == layerIndex)
+					{
+						outTopIdx = t;
+						outChildIdx = -1;
+						return true;
+					}
+				}
+				else
+				{
+					for (int c = 0; c < (int)top[t].childLayers.size(); ++c)
+					{
+						if (top[t].childLayers[c] == layerIndex)
+						{
+							outTopIdx = t;
+							outChildIdx = c;
+							return true;
+						}
+					}
+				}
+			}
+			return false;
+		}
+
+		int locateGroup(const AppState& app, const std::vector<TopLevelItem>& top, const uint64_t groupId)
+		{
+			for (int t = 0; t < (int)top.size(); ++t)
+				if (top[t].isGroup && app.groups[top[t].groupIndex].id == groupId)
+					return t;
+			return -1;
+		}
+
+		std::unique_ptr<FractalLayer> cloneFractalLayer(const AppState& app, const FractalLayer& src)
+		{
+			auto nl = std::make_unique<FractalLayer>();
+			nl->cf = src.cf;
+			nl->layerImageHalf = src.layerImageHalf; // shows the source image until it renders its own
+			nl->layerImageLinear = src.layerImageLinear;
+			nl->visible = src.visible;
+			nl->opacity = src.opacity;
+			nl->blend = src.blend;
+			nl->linkedNavigation = src.linkedNavigation;
+			nl->name = uniqueLayerName(app, src.name + " copy");
+			// Everything that refers to the source's GPU work must not come along.
+			nl->cf.status = clFractalStatus{};
+			nl->cf.image.resetStatus();
+			nl->cf.timings.clear();
+			nl->needsStartup = true;
+			nl->startFromDefaults = false;
+			nl->historyDirty = true;
+			return nl;
+		}
+	}
+
+	std::vector<TopLevelItem> buildTopLevel(const AppState& app)
+	{
+		std::vector<TopLevelItem> items;
+		const size_t numGroups = app.groups.size();
+		if (numGroups == 0)
+		{
+			items.reserve(app.layers.size());
+			for (int i = 0; i < (int)app.layers.size(); ++i)
+				items.push_back({ false, -1, i, {} });
+			return items;
+		}
+
+		std::unordered_map<uint64_t, int> groupIdxById;
+		groupIdxById.reserve(numGroups);
+		for (size_t g = 0; g < numGroups; ++g)
+			groupIdxById[app.groups[g].id] = (int)g;
+
+		std::vector<bool> groupHasChildren(numGroups, false);
+		for (const auto& lp : app.layers)
+		{
+			if (lp->groupId != 0)
+			{
+				auto it = groupIdxById.find(lp->groupId);
+				if (it != groupIdxById.end())
+					groupHasChildren[it->second] = true;
+			}
+		}
+
+		std::vector<bool> groupEmitted(numGroups, false);
+		std::vector<int> groupItemIndex(numGroups, -1);
+		size_t nextGroup = 0;
+
+		const int numLayers = (int)app.layers.size();
+		for (int i = 0; i < numLayers; )
+		{
+			while (nextGroup < numGroups)
+			{
+				if (groupEmitted[nextGroup]) { nextGroup++; continue; }
+				if (!groupHasChildren[nextGroup] && app.groups[nextGroup].insertPos <= i)
+				{
+					groupItemIndex[nextGroup] = (int)items.size();
+					items.push_back({ true, (int)nextGroup, -1, {} });
+					groupEmitted[nextGroup] = true;
+					nextGroup++;
+				}
+				else
+				{
+					break;
+				}
+			}
+
+			const uint64_t gid = app.layers[i]->groupId;
+			auto it = (gid != 0) ? groupIdxById.find(gid) : groupIdxById.end();
+			if (it == groupIdxById.end())
+			{
+				items.push_back({ false, -1, i, {} });
+				i++;
+			}
+			else
+			{
+				const int gIdx = it->second;
+				std::vector<int> children;
+				while (i < numLayers && app.layers[i]->groupId == gid)
+					children.push_back(i++);
+				if (!groupEmitted[gIdx])
+				{
+					groupItemIndex[gIdx] = (int)items.size();
+					items.push_back({ true, gIdx, -1, std::move(children) });
+					groupEmitted[gIdx] = true;
+				}
+				else
+				{
+					auto& existing = items[groupItemIndex[gIdx]].childLayers;
+					existing.insert(existing.end(), children.begin(), children.end());
+				}
+			}
+		}
+
+		for (size_t g = 0; g < numGroups; ++g)
+		{
+			if (!groupEmitted[g])
+				items.push_back({ true, (int)g, -1, {} });
+		}
+		return items;
+	}
+
+	LayerGroup* findGroup(AppState& app, const uint64_t groupId)
+	{
+		if (groupId == 0) return nullptr;
+		for (LayerGroup& g : app.groups)
+			if (g.id == groupId) return &g;
+		return nullptr;
+	}
+
+	const LayerGroup* findGroup(const AppState& app, const uint64_t groupId)
+	{
+		if (groupId == 0) return nullptr;
+		for (const LayerGroup& g : app.groups)
+			if (g.id == groupId) return &g;
+		return nullptr;
+	}
+
+	bool isEffectivelyVisible(const AppState& app, const FractalLayer& layer)
+	{
+		if (!layer.visible) return false;
+		if (layer.groupId != 0)
+		{
+			if (const LayerGroup* g = findGroup(app, layer.groupId))
+				return g->visible;
+		}
+		return true;
+	}
+
 	void beginFrame(AppState& app)
 	{
 		// Start with a single layer. (A second default layer on top of it used
@@ -21,25 +264,64 @@ namespace layers
 			app.layers.push_back(std::make_unique<FractalLayer>());
 			logErr(LogLevel::Trace) << "[LAYERS] Created default layer 0\n";
 		}
-		// Deferred layer removal (safe: before binding references). Layers below
-		// the selection shift down, so the selection has to shift with them or
-		// it silently jumps to a different layer.
-		int removedBelowActive = 0;
-		for (int i = 0; i < app.activeLayer && i < (int)app.layers.size(); i++)
-			if (app.layers[i]->pendingRemoval) removedBelowActive++;
-		for (auto& lp : app.layers)
-			if (lp->pendingRemoval) scheduler::releaseLayer(app, *lp);
-		app.layers.erase(std::remove_if(app.layers.begin(), app.layers.end(),
-			[](const auto& l) { return l->pendingRemoval; }), app.layers.end());
-		app.activeLayer -= removedBelowActive;
+
+		// Deferred layer/group removal (safe: before binding references).
+		bool anyRemoval = false;
+		for (const auto& lp : app.layers)
+			if (lp->pendingRemoval) { anyRemoval = true; break; }
+		for (const LayerGroup& g : app.groups)
+			if (g.pendingRemoval) { anyRemoval = true; break; }
+
+		if (anyRemoval)
+		{
+			int removedBelowActive = 0;
+			const bool activeRemoved = (app.activeLayer >= 0 && app.activeLayer < (int)app.layers.size() &&
+				app.layers[app.activeLayer]->pendingRemoval);
+			for (int i = 0; i < app.activeLayer && i < (int)app.layers.size(); i++)
+				if (app.layers[i]->pendingRemoval) removedBelowActive++;
+			for (auto& lp : app.layers)
+				if (lp->pendingRemoval) scheduler::releaseLayer(app, *lp);
+
+			std::vector<TopLevelItem> top = buildTopLevel(app);
+			std::vector<TopLevelItem> kept;
+			kept.reserve(top.size());
+			for (TopLevelItem& item : top)
+			{
+				if (!item.isGroup)
+				{
+					if (!app.layers[item.layerIndex]->pendingRemoval)
+						kept.push_back(std::move(item));
+				}
+				else
+				{
+					if (app.groups[item.groupIndex].pendingRemoval)
+						continue;
+					item.childLayers.erase(
+						std::remove_if(item.childLayers.begin(), item.childLayers.end(),
+							[&app](const int idx) { return app.layers[idx]->pendingRemoval; }),
+						item.childLayers.end());
+					kept.push_back(std::move(item));
+				}
+			}
+			applyTopLevel(app, kept);
+			if (activeRemoved)
+				app.activeLayer = std::clamp(app.activeLayer - removedBelowActive, 0, std::max(0, (int)app.layers.size() - 1));
+		}
+
 		// Undo and redo can add and remove layers too, and so can opening a
 		// file or pasting layers.
 		applyRequestedHistorySteps(app);
 		stackFile::applyRequest(app);
+
+		if (app.layers.empty())
+			app.layers.push_back(std::make_unique<FractalLayer>());
 		if (app.activeLayer >= (int)app.layers.size())
 			app.activeLayer = (int)app.layers.size() - 1;
 		if (app.activeLayer < 0)
 			app.activeLayer = 0;
+		if (app.selectedGroupId != 0 && findGroup(app, app.selectedGroupId) == nullptr)
+			app.selectedGroupId = 0;
+
 		FractalLayer* const previousFrameLayer = app.frameLayer;
 		app.frameLayer = app.layers[app.activeLayer].get();
 		app.layerChanged = (previousFrameLayer != app.frameLayer);
@@ -113,17 +395,79 @@ namespace layers
 		}
 	}
 
+	std::string uniqueGroupName(const AppState& app, const std::string& base)
+	{
+		auto taken = [&app](const std::string& candidate) {
+			for (const LayerGroup& g : app.groups)
+				if (g.name == candidate) return true;
+			return false;
+		};
+		if (!taken(base)) return base;
+		for (int n = 2; ; n++) {
+			std::string candidate = base + " " + std::to_string(n);
+			if (!taken(candidate)) return candidate;
+		}
+	}
+
 	int addLayer(AppState& app, int index)
 	{
+		std::vector<TopLevelItem> top = buildTopLevel(app);
 		auto nl = std::make_unique<FractalLayer>();
 		nl->name = uniqueLayerName(app, "Layer " + std::to_string(app.layers.size()));
 		// Copy navigation from the layer the new one is placed on
 		nl->cf.image = app.layers[index]->cf.image;
-		const int newIndex = index + 1;
-		app.layers.insert(app.layers.begin() + newIndex, std::move(nl));
-		if (app.activeLayer >= newIndex) app.activeLayer++;
+		const uint64_t newKey = nl->historyKey;
+		const int appendedIdx = (int)app.layers.size();
+		app.layers.push_back(std::move(nl));
+
+		int topIdx = -1, childIdx = -1;
+		if (locateLayer(top, index, topIdx, childIdx))
+		{
+			if (childIdx >= 0)
+				top[topIdx].childLayers.insert(top[topIdx].childLayers.begin() + childIdx + 1, appendedIdx);
+			else
+				top.insert(top.begin() + topIdx + 1, { false, -1, appendedIdx, {} });
+		}
+		else
+		{
+			top.push_back({ false, -1, appendedIdx, {} });
+		}
+		applyTopLevel(app, top);
+		app.selectedGroupId = 0;
 		app.compositeDirty = true;
-		return newIndex;
+
+		for (int i = 0; i < (int)app.layers.size(); ++i)
+			if (app.layers[i]->historyKey == newKey)
+				return i;
+		return (int)app.layers.size() - 1;
+	}
+
+	int addLayerToGroup(AppState& app, const uint64_t groupId)
+	{
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+		const int gTopIdx = locateGroup(app, top, groupId);
+		if (gTopIdx < 0) return -1;
+
+		auto nl = std::make_unique<FractalLayer>();
+		nl->name = uniqueLayerName(app, "Layer " + std::to_string(app.layers.size()));
+		const int refIdx = (app.activeLayer >= 0 && app.activeLayer < (int)app.layers.size()) ? app.activeLayer : 0;
+		if (!app.layers.empty())
+			nl->cf.image = app.layers[refIdx]->cf.image;
+		const uint64_t newKey = nl->historyKey;
+		const int appendedIdx = (int)app.layers.size();
+		app.layers.push_back(std::move(nl));
+
+		top[gTopIdx].childLayers.push_back(appendedIdx);
+		app.groups[top[gTopIdx].groupIndex].expanded = true;
+		applyTopLevel(app, top);
+
+		int finalIdx = (int)app.layers.size() - 1;
+		for (int i = 0; i < (int)app.layers.size(); ++i)
+			if (app.layers[i]->historyKey == newKey) { finalIdx = i; break; }
+		app.activeLayer = finalIdx;
+		app.selectedGroupId = 0;
+		app.compositeDirty = true;
+		return finalIdx;
 	}
 
 	int duplicateLayer(AppState& app, int index)
@@ -134,33 +478,39 @@ namespace layers
 		// position, and the source then replays the move on it.
 		if (app.layers[index]->pendingChanges != Change::None)
 			layerSync::applyChanges(app);
+
+		std::vector<TopLevelItem> top = buildTopLevel(app);
 		const FractalLayer& src = *app.layers[index];
-		auto nl = std::make_unique<FractalLayer>();
-		// The fractal definition and everything the user tuned by hand
-		nl->cf = src.cf;
-		nl->layerImageHalf = src.layerImageHalf; // shows the source image until it renders its own
-		nl->layerImageLinear = src.layerImageLinear;
-		nl->visible = src.visible;
-		nl->opacity = src.opacity;
-		nl->blend = src.blend;
-		nl->linkedNavigation = src.linkedNavigation;
-		nl->name = uniqueLayerName(app, src.name + " copy");
-		// Everything that refers to the source's GPU work must not come along.
-		// The GPU bookkeeping stays default-constructed on purpose: a new id
-		// gets its own kernels and buffers in the GpuWorker.
-		nl->cf.status = clFractalStatus{};
-		nl->cf.image.resetStatus();
-		nl->cf.timings.clear();
-		nl->needsStartup = true;
-		nl->startFromDefaults = false;
-		nl->historyDirty = true;
-		const int newIndex = index + 1;
-		app.layers.insert(app.layers.begin() + newIndex, std::move(nl));
+		const std::string srcName = src.name;
+		auto nl = cloneFractalLayer(app, src);
+		const uint64_t newKey = nl->historyKey;
+		const std::string copyName = nl->name;
+		const int appendedIdx = (int)app.layers.size();
+		app.layers.push_back(std::move(nl));
+
+		int topIdx = -1, childIdx = -1;
+		if (locateLayer(top, index, topIdx, childIdx))
+		{
+			if (childIdx >= 0)
+				top[topIdx].childLayers.insert(top[topIdx].childLayers.begin() + childIdx + 1, appendedIdx);
+			else
+				top.insert(top.begin() + topIdx + 1, { false, -1, appendedIdx, {} });
+		}
+		else
+		{
+			top.push_back({ false, -1, appendedIdx, {} });
+		}
+		applyTopLevel(app, top);
+
+		int newIndex = (int)app.layers.size() - 1;
+		for (int i = 0; i < (int)app.layers.size(); ++i)
+			if (app.layers[i]->historyKey == newKey) { newIndex = i; break; }
 		app.activeLayer = newIndex;   // select the copy
+		app.selectedGroupId = 0;
 		app.compositeDirty = true;
 		app.history.recordRequested = true;
-		logErr(LogLevel::Trace) << "[LAYERS] duplicated " << src.name << " as "
-			<< app.layers[newIndex]->name << "\n";
+		logErr(LogLevel::Trace) << "[LAYERS] duplicated " << srcName << " as "
+			<< copyName << "\n";
 		return newIndex;
 	}
 
@@ -174,23 +524,374 @@ namespace layers
 
 	void moveLayer(AppState& app, int index, int delta)
 	{
-		const int target = index + delta;
-		if (target < 0 || target >= (int)app.layers.size()) return;
-		// Only the unique_ptrs move, so frameLayer and the layers' GPU work are
-		// untouched; just the composite order and the selection index change.
-		std::iter_swap(app.layers.begin() + index, app.layers.begin() + target);
-		if (app.activeLayer == index) app.activeLayer = target;
-		else if (app.activeLayer == target) app.activeLayer = index;
+		if (delta == 0 || index < 0 || index >= (int)app.layers.size()) return;
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+		int topIdx = -1, childIdx = -1;
+		if (!locateLayer(top, index, topIdx, childIdx)) return;
+
+		if (childIdx >= 0)
+		{
+			auto& children = top[topIdx].childLayers;
+			const int target = childIdx + delta;
+			if (target < 0 || target >= (int)children.size()) return;
+			std::swap(children[childIdx], children[target]);
+		}
+		else
+		{
+			const int target = topIdx + delta;
+			if (target < 0 || target >= (int)top.size()) return;
+			std::swap(top[topIdx], top[target]);
+		}
+
+		applyTopLevel(app, top);
+		app.compositeDirty = true;
+		app.history.recordRequested = true;
+	}
+
+	uint64_t addGroup(AppState& app)
+	{
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+		int insertPos = (int)top.size();
+		if (app.selectedGroupId != 0)
+		{
+			const int gTop = locateGroup(app, top, app.selectedGroupId);
+			if (gTop >= 0) insertPos = gTop + 1;
+		}
+		else if (app.activeLayer >= 0 && app.activeLayer < (int)app.layers.size())
+		{
+			int topIdx = -1, childIdx = -1;
+			if (locateLayer(top, app.activeLayer, topIdx, childIdx))
+				insertPos = topIdx + 1;
+		}
+
+		LayerGroup G;
+		G.name = uniqueGroupName(app, "Group " + std::to_string(app.groups.size()));
+		const uint64_t newId = G.id;
+		const int gIdx = (int)app.groups.size();
+		app.groups.push_back(std::move(G));
+
+		top.insert(top.begin() + insertPos, { true, gIdx, -1, {} });
+		applyTopLevel(app, top);
+		app.selectedGroupId = newId;
+		app.history.recordRequested = true;
+		logErr(LogLevel::Trace) << "[LAYERS] created group " << findGroup(app, newId)->name << "\n";
+		return newId;
+	}
+
+	uint64_t wrapLayerInGroup(AppState& app, int layerIndex)
+	{
+		if (layerIndex < 0 || layerIndex >= (int)app.layers.size()) return 0;
+		if (app.layers[layerIndex]->groupId != 0) return app.layers[layerIndex]->groupId;
+
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+		int topIdx = -1, childIdx = -1;
+		if (!locateLayer(top, layerIndex, topIdx, childIdx) || childIdx >= 0) return 0;
+
+		LayerGroup G;
+		G.name = uniqueGroupName(app, "Group " + std::to_string(app.groups.size()));
+		const uint64_t newId = G.id;
+		const int gIdx = (int)app.groups.size();
+		app.groups.push_back(std::move(G));
+
+		top[topIdx] = { true, gIdx, -1, { layerIndex } };
+		applyTopLevel(app, top);
+		app.selectedGroupId = 0;
+		app.compositeDirty = true;
+		app.history.recordRequested = true;
+		return newId;
+	}
+
+	uint64_t duplicateGroup(AppState& app, const uint64_t groupId)
+	{
+		bool anyPending = false;
+		for (const auto& lp : app.layers)
+			if (lp->groupId == groupId && lp->pendingChanges != Change::None) { anyPending = true; break; }
+		if (anyPending)
+			layerSync::applyChanges(app);
+
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+		const int srcTopIdx = locateGroup(app, top, groupId);
+		if (srcTopIdx < 0) return 0;
+
+		const LayerGroup srcG = app.groups[top[srcTopIdx].groupIndex];
+		LayerGroup newG;
+		newG.name = uniqueGroupName(app, srcG.name + " copy");
+		newG.visible = srcG.visible;
+		newG.opacity = srcG.opacity;
+		newG.blend = srcG.blend;
+		newG.expanded = srcG.expanded;
+		const uint64_t newId = newG.id;
+		const int newGroupIdx = (int)app.groups.size();
+		app.groups.push_back(std::move(newG));
+
+		std::vector<int> newChildren;
+		newChildren.reserve(top[srcTopIdx].childLayers.size());
+		for (const int childIdx : top[srcTopIdx].childLayers)
+		{
+			auto nl = cloneFractalLayer(app, *app.layers[childIdx]);
+			const int appendedIdx = (int)app.layers.size();
+			app.layers.push_back(std::move(nl));
+			newChildren.push_back(appendedIdx);
+		}
+
+		top.insert(top.begin() + srcTopIdx + 1, { true, newGroupIdx, -1, std::move(newChildren) });
+		applyTopLevel(app, top);
+		app.selectedGroupId = newId;
+		app.compositeDirty = true;
+		app.history.recordRequested = true;
+		return newId;
+	}
+
+	void requestRemoveGroup(AppState& app, const uint64_t groupId)
+	{
+		LayerGroup* g = findGroup(app, groupId);
+		if (!g) return;
+		int totalAlive = 0;
+		int groupAlive = 0;
+		for (const auto& lp : app.layers)
+		{
+			if (lp->pendingRemoval) continue;
+			totalAlive++;
+			if (lp->groupId == groupId) groupAlive++;
+		}
+		if (totalAlive - groupAlive < 1) return;
+
+		g->pendingRemoval = true;
+		for (auto& lp : app.layers)
+			if (lp->groupId == groupId)
+				lp->pendingRemoval = true;
+		if (app.selectedGroupId == groupId)
+			app.selectedGroupId = 0;
+		app.compositeDirty = true;
+		app.history.recordRequested = true;
+	}
+
+	void ungroup(AppState& app, const uint64_t groupId)
+	{
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+		const int srcTopIdx = locateGroup(app, top, groupId);
+		if (srcTopIdx < 0) return;
+
+		std::vector<int> children = std::move(top[srcTopIdx].childLayers);
+		top.erase(top.begin() + srcTopIdx);
+		for (int c = 0; c < (int)children.size(); ++c)
+			top.insert(top.begin() + srcTopIdx + c, { false, -1, children[c], {} });
+
+		applyTopLevel(app, top);
+		if (app.selectedGroupId == groupId)
+			app.selectedGroupId = 0;
+		app.compositeDirty = true;
+		app.history.recordRequested = true;
+	}
+
+	void moveGroup(AppState& app, const uint64_t groupId, int delta)
+	{
+		if (delta == 0) return;
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+		const int srcTopIdx = locateGroup(app, top, groupId);
+		if (srcTopIdx < 0) return;
+		const int target = srcTopIdx + delta;
+		if (target < 0 || target >= (int)top.size()) return;
+		std::swap(top[srcTopIdx], top[target]);
+		applyTopLevel(app, top);
+		app.compositeDirty = true;
+		app.history.recordRequested = true;
+	}
+
+	void removeLayerFromGroup(AppState& app, int layerIndex)
+	{
+		if (layerIndex < 0 || layerIndex >= (int)app.layers.size()) return;
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+		int topIdx = -1, childIdx = -1;
+		if (!locateLayer(top, layerIndex, topIdx, childIdx) || childIdx < 0) return;
+
+		top[topIdx].childLayers.erase(top[topIdx].childLayers.begin() + childIdx);
+		top.insert(top.begin() + topIdx + 1, { false, -1, layerIndex, {} });
+		applyTopLevel(app, top);
+		app.selectedGroupId = 0;
+		app.compositeDirty = true;
+		app.history.recordRequested = true;
+	}
+
+	uint64_t findTargetGroupForLayer(const AppState& app, int layerIndex, bool* targetIsBelow)
+	{
+		if (layerIndex < 0 || layerIndex >= (int)app.layers.size()) return 0;
+		if (app.layers[layerIndex]->groupId != 0) return 0;
+
+		const std::vector<TopLevelItem> top = buildTopLevel(app);
+		int topIdx = -1, childIdx = -1;
+		if (!locateLayer(top, layerIndex, topIdx, childIdx) || childIdx >= 0) return 0;
+
+		for (int k = topIdx - 1; k >= 0; --k)
+		{
+			if (top[k].isGroup)
+			{
+				if (targetIsBelow) *targetIsBelow = true;
+				return app.groups[top[k].groupIndex].id;
+			}
+		}
+		for (int k = topIdx + 1; k < (int)top.size(); ++k)
+		{
+			if (top[k].isGroup)
+			{
+				if (targetIsBelow) *targetIsBelow = false;
+				return app.groups[top[k].groupIndex].id;
+			}
+		}
+		return 0;
+	}
+
+	void moveLayerToGroup(AppState& app, int layerIndex, const uint64_t groupId, const bool atTop)
+	{
+		if (layerIndex < 0 || layerIndex >= (int)app.layers.size() || groupId == 0) return;
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+		int srcTopIdx = -1, srcChildIdx = -1;
+		if (!locateLayer(top, layerIndex, srcTopIdx, srcChildIdx)) return;
+		if (locateGroup(app, top, groupId) < 0) return;
+
+		if (srcChildIdx >= 0)
+			top[srcTopIdx].childLayers.erase(top[srcTopIdx].childLayers.begin() + srcChildIdx);
+		else
+			top.erase(top.begin() + srcTopIdx);
+
+		const int dstTopIdx = locateGroup(app, top, groupId);
+		if (dstTopIdx < 0) return;
+		if (atTop)
+			top[dstTopIdx].childLayers.push_back(layerIndex);
+		else
+			top[dstTopIdx].childLayers.insert(top[dstTopIdx].childLayers.begin(), layerIndex);
+		app.groups[top[dstTopIdx].groupIndex].expanded = true;
+
+		applyTopLevel(app, top);
+		app.selectedGroupId = 0;
+		app.compositeDirty = true;
+		app.history.recordRequested = true;
+	}
+
+	void dropLayer(AppState& app, const uint64_t layerKey, const uint64_t targetGroupId, int insertPos)
+	{
+		int layerIndex = -1;
+		for (int i = 0; i < (int)app.layers.size(); ++i)
+			if (app.layers[i]->historyKey == layerKey) { layerIndex = i; break; }
+		if (layerIndex < 0) return;
+
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+		int srcTopIdx = -1, srcChildIdx = -1;
+		if (!locateLayer(top, layerIndex, srcTopIdx, srcChildIdx)) return;
+
+		const uint64_t srcGroupId = (srcChildIdx >= 0) ? app.groups[top[srcTopIdx].groupIndex].id : 0;
+		if (targetGroupId != 0 && locateGroup(app, top, targetGroupId) < 0) return;
+
+		if (srcGroupId == targetGroupId)
+		{
+			if (targetGroupId == 0)
+			{
+				insertPos = std::clamp(insertPos, 0, (int)top.size());
+				if (insertPos == srcTopIdx || insertPos == srcTopIdx + 1) return;
+				top.erase(top.begin() + srcTopIdx);
+				if (srcTopIdx < insertPos) insertPos--;
+				top.insert(top.begin() + insertPos, { false, -1, layerIndex, {} });
+			}
+			else
+			{
+				auto& children = top[srcTopIdx].childLayers;
+				insertPos = std::clamp(insertPos, 0, (int)children.size());
+				if (insertPos == srcChildIdx || insertPos == srcChildIdx + 1) return;
+				children.erase(children.begin() + srcChildIdx);
+				if (srcChildIdx < insertPos) insertPos--;
+				children.insert(children.begin() + insertPos, layerIndex);
+			}
+		}
+		else
+		{
+			if (srcChildIdx >= 0)
+				top[srcTopIdx].childLayers.erase(top[srcTopIdx].childLayers.begin() + srcChildIdx);
+			else
+				top.erase(top.begin() + srcTopIdx);
+
+			if (targetGroupId == 0)
+			{
+				insertPos = std::clamp(insertPos, 0, (int)top.size());
+				top.insert(top.begin() + insertPos, { false, -1, layerIndex, {} });
+			}
+			else
+			{
+				const int dstTopIdx = locateGroup(app, top, targetGroupId);
+				if (dstTopIdx < 0) return;
+				auto& children = top[dstTopIdx].childLayers;
+				insertPos = std::clamp(insertPos, 0, (int)children.size());
+				children.insert(children.begin() + insertPos, layerIndex);
+				app.groups[top[dstTopIdx].groupIndex].expanded = true;
+			}
+		}
+
+		applyTopLevel(app, top);
+		for (int i = 0; i < (int)app.layers.size(); ++i)
+			if (app.layers[i]->historyKey == layerKey) { app.activeLayer = i; break; }
+		app.selectedGroupId = 0;
+		app.compositeDirty = true;
+		app.history.recordRequested = true;
+	}
+
+	void dropGroup(AppState& app, const uint64_t groupId, int topInsertPos)
+	{
+		std::vector<TopLevelItem> top = buildTopLevel(app);
+		const int srcTopIdx = locateGroup(app, top, groupId);
+		if (srcTopIdx < 0) return;
+		topInsertPos = std::clamp(topInsertPos, 0, (int)top.size());
+		if (topInsertPos == srcTopIdx || topInsertPos == srcTopIdx + 1) return;
+
+		TopLevelItem moved = std::move(top[srcTopIdx]);
+		top.erase(top.begin() + srcTopIdx);
+		if (srcTopIdx < topInsertPos) topInsertPos--;
+		top.insert(top.begin() + topInsertPos, std::move(moved));
+
+		applyTopLevel(app, top);
+		app.selectedGroupId = groupId;
 		app.compositeDirty = true;
 		app.history.recordRequested = true;
 	}
 
 	namespace
 	{
-		// A layer operation requested from a row while the row loop is still
-		// walking app.layers. Applied once the loop has finished, because
-		// insert/erase would invalidate the iteration.
-		enum class LayerOp { None, Duplicate, Remove, MoveUp, MoveDown };
+		enum class RowOp
+		{
+			None,
+			AddLayerToGroup,
+			DuplicateLayer,
+			RemoveLayer,
+			MoveLayerUp,
+			MoveLayerDown,
+			WrapInGroup,
+			RemoveFromGroup,
+			MoveIntoGroup,
+			DuplicateGroup,
+			RemoveGroup,
+			Ungroup,
+			MoveGroupUp,
+			MoveGroupDown,
+			DropLayer,
+			DropGroup
+		};
+
+		struct PendingOp
+		{
+			RowOp kind = RowOp::None;
+			int layerIndex = -1;
+			uint64_t groupId = 0;
+			uint64_t layerKey = 0;
+			int insertPos = 0;
+			bool atTop = true;
+		};
+
+		struct DragPayload
+		{
+			bool isGroup = false;
+			uint64_t id = 0; // historyKey for layer, id for group
+		};
+
+		constexpr const char* kDragPayloadType = "GPUTOPIA_LAYER_ITEM";
+		constexpr float kChildIndent = 20.f;
 
 		void headerWithTooltip(int column, const char* label, const char* tooltip)
 		{
@@ -202,39 +903,419 @@ namespace layers
 
 	void drawLayerWindow(AppState& app)
 	{
-		auto& layers = app.layers;
+		auto& layerVec = app.layers;
 		int& activeLayer = app.activeLayer;
-		// Which row is being renamed, and the edit buffer it writes into.
-		static int renamingLayer = -1;
+
+		// Which item is being renamed, identified by stable key/id.
+		static bool renamingIsGroup = false;
+		static uint64_t renamingId = 0;
 		static char renameBuffer[64] = {};
-		static bool renameFocus = false;   // grab the keyboard on the first edit frame
-		LayerOp op = LayerOp::None;
-		int opIndex = -1;
+		static bool renameFocus = false;
+
+		PendingOp op;
+
+		const std::vector<TopLevelItem> topLevel = buildTopLevel(app);
+
+		// Compute toolbar enabled states for the current selection (group or layer).
+		bool canRemove = false;
+		bool canMoveUp = false;
+		bool canMoveDown = false;
+		if (app.selectedGroupId != 0)
+		{
+			const int gTop = locateGroup(app, topLevel, app.selectedGroupId);
+			if (gTop >= 0)
+			{
+				const size_t childCount = topLevel[gTop].childLayers.size();
+				canRemove = (layerVec.size() - childCount >= 1);
+				canMoveUp = (gTop < (int)topLevel.size() - 1);
+				canMoveDown = (gTop > 0);
+			}
+		}
+		else if (activeLayer >= 0 && activeLayer < (int)layerVec.size())
+		{
+			canRemove = (layerVec.size() >= 2);
+			int topIdx = -1, childIdx = -1;
+			if (locateLayer(topLevel, activeLayer, topIdx, childIdx))
+			{
+				if (childIdx >= 0)
+				{
+					canMoveUp = (childIdx < (int)topLevel[topIdx].childLayers.size() - 1);
+					canMoveDown = (childIdx > 0);
+				}
+				else
+				{
+					canMoveUp = (topIdx < (int)topLevel.size() - 1);
+					canMoveDown = (topIdx > 0);
+				}
+			}
+		}
 
 		ImGui::Begin("Layers");
 
 		// --- toolbar -------------------------------------------------------
 		if (ImGui::Button("Add"))
-			activeLayer = addLayer(app, activeLayer);
-		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Add an empty layer above the selected one");
+		{
+			if (app.selectedGroupId != 0)
+			{
+				op.kind = RowOp::AddLayerToGroup;
+				op.groupId = app.selectedGroupId;
+			}
+			else
+			{
+				activeLayer = addLayer(app, activeLayer);
+			}
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Add an empty layer above the selected layer\n(or inside the selected group)");
 		ImGui::SameLine();
-		if (ImGui::Button("Duplicate")) { op = LayerOp::Duplicate; opIndex = activeLayer; }
-		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copy the selected layer, settings and all");
+		if (ImGui::Button("Add Group"))
+		{
+			addGroup(app);
+			renamingId = 0;
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Add an empty layer group above the selected item");
 		ImGui::SameLine();
-		ImGui::BeginDisabled(layers.size() < 2);
-		if (ImGui::Button("Remove")) { op = LayerOp::Remove; opIndex = activeLayer; }
-		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Delete the selected layer");
+		if (ImGui::Button("Duplicate"))
+		{
+			if (app.selectedGroupId != 0)
+			{
+				op.kind = RowOp::DuplicateGroup;
+				op.groupId = app.selectedGroupId;
+			}
+			else
+			{
+				op.kind = RowOp::DuplicateLayer;
+				op.layerIndex = activeLayer;
+			}
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Copy the selected layer or group, settings and all");
+		ImGui::SameLine();
+		ImGui::BeginDisabled(!canRemove);
+		if (ImGui::Button("Remove"))
+		{
+			if (app.selectedGroupId != 0)
+			{
+				op.kind = RowOp::RemoveGroup;
+				op.groupId = app.selectedGroupId;
+			}
+			else
+			{
+				op.kind = RowOp::RemoveLayer;
+				op.layerIndex = activeLayer;
+			}
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Delete the selected layer or group (and its layers)");
 		ImGui::EndDisabled();
 		ImGui::SameLine();
-		ImGui::BeginDisabled(activeLayer >= (int)layers.size() - 1);
-		if (ImGui::ArrowButton("##up", ImGuiDir_Up)) { op = LayerOp::MoveUp; opIndex = activeLayer; }
-		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Move the selected layer towards the front");
+		ImGui::BeginDisabled(!canMoveUp);
+		if (ImGui::ArrowButton("##up", ImGuiDir_Up))
+		{
+			if (app.selectedGroupId != 0)
+			{
+				op.kind = RowOp::MoveGroupUp;
+				op.groupId = app.selectedGroupId;
+			}
+			else
+			{
+				op.kind = RowOp::MoveLayerUp;
+				op.layerIndex = activeLayer;
+			}
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Move the selected layer or group towards the front");
 		ImGui::EndDisabled();
 		ImGui::SameLine();
-		ImGui::BeginDisabled(activeLayer <= 0);
-		if (ImGui::ArrowButton("##down", ImGuiDir_Down)) { op = LayerOp::MoveDown; opIndex = activeLayer; }
-		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Move the selected layer towards the back");
+		ImGui::BeginDisabled(!canMoveDown);
+		if (ImGui::ArrowButton("##down", ImGuiDir_Down))
+		{
+			if (app.selectedGroupId != 0)
+			{
+				op.kind = RowOp::MoveGroupDown;
+				op.groupId = app.selectedGroupId;
+			}
+			else
+			{
+				op.kind = RowOp::MoveLayerDown;
+				op.layerIndex = activeLayer;
+			}
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Move the selected layer or group towards the back");
 		ImGui::EndDisabled();
+
+		// Re-query topLevel if Add/Add Group mutated it above.
+		const std::vector<TopLevelItem> drawTop = buildTopLevel(app);
+
+		// Visual bounds for full-row drag-and-drop insertion lines.
+		const float tableMinX = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMin().x;
+		const float tableMaxX = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+		const ImU32 dropLineColor = ImGui::GetColorU32(ImGuiCol_DragDropTarget);
+		const ImU32 guideLineColor = ImGui::GetColorU32(ImGuiCol_Border);
+		const float rowHeight = ImGui::GetFrameHeight();
+
+		auto drawLayerRow = [&](const int layerIdx, const int topIdx, const int childIdx, const LayerGroup* parentGroup)
+		{
+			FractalLayer& li = *layerVec[layerIdx];
+			const bool inGroup = (parentGroup != nullptr);
+			const bool parentHidden = (inGroup && !parentGroup->visible);
+			const bool isSelected = (app.selectedGroupId == 0 && layerIdx == activeLayer);
+			const bool isRenaming = (!renamingIsGroup && renamingId == li.historyKey);
+
+			ImGui::PushID((int)(li.historyKey & 0x7fffffff));
+			ImGui::TableNextRow();
+			if (parentHidden)
+				ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.55f);
+
+			ImGui::TableSetColumnIndex(0);
+			const ImVec2 cellStart = ImGui::GetCursorScreenPos();
+			const float nameCellRightEdge = cellStart.x + ImGui::GetContentRegionAvail().x;
+
+			if (inGroup)
+			{
+				const float guideX = cellStart.x + kChildIndent * 0.45f;
+				ImGui::GetWindowDrawList()->AddLine(
+					ImVec2(guideX, cellStart.y - 2.f),
+					ImVec2(guideX, cellStart.y + rowHeight + 2.f),
+					guideLineColor, 1.0f);
+			}
+
+			if (isRenaming)
+			{
+				if (inGroup)
+					ImGui::SetCursorScreenPos(ImVec2(cellStart.x + kChildIndent, cellStart.y));
+				if (renameFocus)
+				{
+					ImGui::SetKeyboardFocusHere();
+					renameFocus = false;
+				}
+				ImGui::SetNextItemWidth(-FLT_MIN);
+				const bool committed = ImGui::InputText("##rename", renameBuffer, sizeof(renameBuffer),
+					ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+				if (committed || ImGui::IsItemDeactivated())
+				{
+					std::string wanted(renameBuffer);
+					if (!wanted.empty() && wanted != li.name)
+					{
+						li.name = uniqueLayerName(app, wanted);
+						app.history.recordRequested = true;
+					}
+					renamingId = 0;
+				}
+			}
+			else
+			{
+				const ImGuiSelectableFlags flags = ImGuiSelectableFlags_SpanAllColumns |
+					ImGuiSelectableFlags_AllowItemOverlap;
+				if (ImGui::Selectable("##row", isSelected, flags, ImVec2(0.f, rowHeight)))
+				{
+					activeLayer = layerIdx;
+					app.selectedGroupId = 0;
+				}
+				ImGui::SetItemAllowOverlap();
+
+				const ImVec2 rectMin = ImGui::GetItemRectMin();
+				const ImVec2 rectMax = ImGui::GetItemRectMax();
+
+				if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+					ImGui::GetIO().MousePos.x < nameCellRightEdge)
+				{
+					renamingIsGroup = false;
+					renamingId = li.historyKey;
+					renameFocus = true;
+					std::snprintf(renameBuffer, sizeof(renameBuffer), "%s", li.name.c_str());
+				}
+
+				if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
+				{
+					DragPayload payload{ false, li.historyKey };
+					ImGui::SetDragDropPayload(kDragPayloadType, &payload, sizeof(payload));
+					ImGui::TextUnformatted(li.name.c_str());
+					ImGui::EndDragDropSource();
+				}
+
+				if (ImGui::BeginDragDropTarget())
+				{
+					if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kDragPayloadType,
+						ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect))
+					{
+						DragPayload dp{};
+						std::memcpy(&dp, p->Data, sizeof(dp));
+						const float midY = 0.5f * (rectMin.y + rectMax.y);
+						const bool upperHalf = (ImGui::GetIO().MousePos.y < midY);
+
+						if (!dp.isGroup)
+						{
+							if (dp.id != li.historyKey)
+							{
+								const float lineY = upperHalf ? rectMin.y : rectMax.y;
+								const float lineLeft = inGroup ? (tableMinX + kChildIndent) : tableMinX;
+								ImGui::GetWindowDrawList()->AddLine(
+									ImVec2(lineLeft, lineY), ImVec2(tableMaxX, lineY), dropLineColor, 2.5f);
+								if (p->IsDelivery())
+								{
+									op.kind = RowOp::DropLayer;
+									op.layerKey = dp.id;
+									op.groupId = inGroup ? parentGroup->id : 0;
+									op.insertPos = inGroup ? (upperHalf ? childIdx + 1 : childIdx)
+										: (upperHalf ? topIdx + 1 : topIdx);
+								}
+							}
+						}
+						else if (!inGroup)
+						{
+							const float lineY = upperHalf ? rectMin.y : rectMax.y;
+							ImGui::GetWindowDrawList()->AddLine(
+								ImVec2(tableMinX, lineY), ImVec2(tableMaxX, lineY), dropLineColor, 2.5f);
+							if (p->IsDelivery())
+							{
+								op.kind = RowOp::DropGroup;
+								op.groupId = dp.id;
+								op.insertPos = upperHalf ? topIdx + 1 : topIdx;
+							}
+						}
+						else if (dp.id != parentGroup->id && childIdx == 0 && !upperHalf)
+						{
+							// Dragging another group over the bottom half of a group's
+							// bottom-most child drops it directly below that group.
+							const float lineY = rectMax.y;
+							ImGui::GetWindowDrawList()->AddLine(
+								ImVec2(tableMinX, lineY), ImVec2(tableMaxX, lineY), dropLineColor, 2.5f);
+							if (p->IsDelivery())
+							{
+								op.kind = RowOp::DropGroup;
+								op.groupId = dp.id;
+								op.insertPos = topIdx;
+							}
+						}
+					}
+					ImGui::EndDragDropTarget();
+				}
+
+				if (ImGui::BeginPopupContextItem("##layermenu"))
+				{
+					activeLayer = layerIdx;
+					app.selectedGroupId = 0;
+					const bool rowCanUp = inGroup ? (childIdx < (int)drawTop[topIdx].childLayers.size() - 1)
+						: (topIdx < (int)drawTop.size() - 1);
+					const bool rowCanDown = inGroup ? (childIdx > 0) : (topIdx > 0);
+					if (ImGui::MenuItem("Duplicate"))
+					{
+						op.kind = RowOp::DuplicateLayer;
+						op.layerIndex = layerIdx;
+					}
+					if (ImGui::MenuItem("Rename"))
+					{
+						renamingIsGroup = false;
+						renamingId = li.historyKey;
+						renameFocus = true;
+						std::snprintf(renameBuffer, sizeof(renameBuffer), "%s", li.name.c_str());
+					}
+					if (ImGui::MenuItem("Move up", nullptr, false, rowCanUp))
+					{
+						op.kind = RowOp::MoveLayerUp;
+						op.layerIndex = layerIdx;
+					}
+					if (ImGui::MenuItem("Move down", nullptr, false, rowCanDown))
+					{
+						op.kind = RowOp::MoveLayerDown;
+						op.layerIndex = layerIdx;
+					}
+					ImGui::Separator();
+					if (inGroup)
+					{
+						const std::string label = "Remove from group \"" + parentGroup->name + "\"";
+						if (ImGui::MenuItem(label.c_str()))
+						{
+							op.kind = RowOp::RemoveFromGroup;
+							op.layerIndex = layerIdx;
+						}
+					}
+					else
+					{
+						if (ImGui::MenuItem("Wrap in new group"))
+						{
+							op.kind = RowOp::WrapInGroup;
+							op.layerIndex = layerIdx;
+						}
+						bool targetIsBelow = true;
+						const uint64_t targetGroupId = findTargetGroupForLayer(app, layerIdx, &targetIsBelow);
+						if (targetGroupId != 0)
+						{
+							const LayerGroup* targetG = findGroup(app, targetGroupId);
+							const std::string label = "Move into \"" + targetG->name + "\"";
+							if (ImGui::MenuItem(label.c_str()))
+							{
+								op.kind = RowOp::MoveIntoGroup;
+								op.layerIndex = layerIdx;
+								op.groupId = targetGroupId;
+								op.atTop = targetIsBelow;
+							}
+						}
+					}
+					ImGui::Separator();
+					if (ImGui::MenuItem("Delete", nullptr, false, layerVec.size() > 1))
+					{
+						op.kind = RowOp::RemoveLayer;
+						op.layerIndex = layerIdx;
+					}
+					ImGui::EndPopup();
+				}
+
+				// Draw the layer name on top of the Selectable.
+				ImGui::SetCursorScreenPos(ImVec2(cellStart.x + (inGroup ? kChildIndent : 4.f), cellStart.y));
+				ImGui::AlignTextToFramePadding();
+				if (app.selectedGroupId != 0 && layerIdx == activeLayer)
+				{
+					// Subtle indicator that this is still the active fractal edited by settings panels.
+					ImGui::Text("%s *", li.name.c_str());
+				}
+				else
+				{
+					ImGui::TextUnformatted(li.name.c_str());
+				}
+			}
+
+			ImGui::TableSetColumnIndex(1);
+			if (ImGui::Checkbox("##vis", &li.visible))
+			{
+				app.compositeDirty = true;
+				app.history.recordRequested = true;
+			}
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Visible. Hidden layers are left out of the\nimage and stop rendering.");
+
+			ImGui::TableSetColumnIndex(2);
+			if (ImGui::Checkbox("##nav", &li.linkedNavigation))
+				app.history.recordRequested = true;
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Linked navigation: pan, zoom and rotate\nfollow the selected layer.");
+
+			ImGui::TableSetColumnIndex(3);
+			ImGui::SetNextItemWidth(-FLT_MIN);
+			int blendIndex = (int)li.blend;
+			if (ImGui::Combo("##blend", &blendIndex, blendModeNames, (int)BlendMode::Count))
+			{
+				li.blend = (BlendMode)blendIndex;
+				app.compositeDirty = true;
+				app.history.recordRequested = true;
+			}
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("How the layer is combined with the layers\nbehind it. Normal just covers them.");
+
+			ImGui::TableSetColumnIndex(4);
+			ImGui::SetNextItemWidth(-FLT_MIN);
+			if (ImGui::SliderFloat("##opacity", &li.opacity, 0.f, 1.f, "%.2f"))
+				app.compositeDirty = true;
+			if (ImGui::IsItemDeactivatedAfterEdit())
+				app.history.recordRequested = true;
+
+			if (parentHidden)
+				ImGui::PopStyleVar();
+			ImGui::PopID();
+		};
 
 		// --- layer table ---------------------------------------------------
 		const ImGuiTableFlags tableFlags = ImGuiTableFlags_RowBg |
@@ -244,27 +1325,43 @@ namespace layers
 			ImGui::TableSetupColumn("Layer", ImGuiTableColumnFlags_WidthStretch);
 			ImGui::TableSetupColumn("Show", ImGuiTableColumnFlags_WidthFixed);
 			ImGui::TableSetupColumn("Link", ImGuiTableColumnFlags_WidthFixed);
-			ImGui::TableSetupColumn("Blend", ImGuiTableColumnFlags_WidthFixed, 110.f);
+			ImGui::TableSetupColumn("Blend", ImGuiTableColumnFlags_WidthFixed, 115.f);
 			ImGui::TableSetupColumn("Opacity", ImGuiTableColumnFlags_WidthFixed, 120.f);
 			// Drawn by hand rather than with TableHeadersRow() so every header
 			// can explain what its column does.
 			ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
-			headerWithTooltip(0, "Layer", "Click to select, double-click to rename.\nRight-click for more.");
-			headerWithTooltip(1, "Show", "Visible. Hidden layers are left out of the\nimage and stop rendering.");
+			headerWithTooltip(0, "Layer", "Click to select, double-click to rename,\ndrag to reorder or group. Right-click for more.");
+			headerWithTooltip(1, "Show", "Visible. Hidden layers and groups are left out\nof the image and stop rendering.");
 			headerWithTooltip(2, "Link", "Linked navigation: pan, zoom and rotate\nfollow the selected layer.");
-			headerWithTooltip(3, "Blend", "How the layer is combined with the layers\nbehind it. Normal just covers them.");
-			headerWithTooltip(4, "Opacity", "How strongly the layer covers the ones behind it.");
+			headerWithTooltip(3, "Blend", "How the layer or group is combined with the\nlayers behind it. Pass Through composites\ngrouped layers directly onto the outer stack.");
+			headerWithTooltip(4, "Opacity", "How strongly the layer or group covers\nthe ones behind it.");
 
-			// Front-most layer first: the stack is stored back-to-front.
-			for (int i = (int)layers.size() - 1; i >= 0; i--)
+			// Front-most item first: the stack is stored back-to-front.
+			for (int t = (int)drawTop.size() - 1; t >= 0; --t)
 			{
-				FractalLayer& li = *layers[i];
-				ImGui::PushID(i);
+				const TopLevelItem& item = drawTop[t];
+				if (!item.isGroup)
+				{
+					drawLayerRow(item.layerIndex, t, -1, nullptr);
+					continue;
+				}
+
+				LayerGroup& G = app.groups[item.groupIndex];
+				const bool isSelected = (app.selectedGroupId == G.id);
+				const bool isRenaming = (renamingIsGroup && renamingId == G.id);
+
+				ImGui::PushID((int)(G.id & 0x7fffffff));
 				ImGui::TableNextRow();
+				ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, IM_COL32(70, 95, 130, 40));
 
 				ImGui::TableSetColumnIndex(0);
-				if (renamingLayer == i)
+				const ImVec2 cellStart = ImGui::GetCursorScreenPos();
+				const float nameCellRightEdge = cellStart.x + ImGui::GetContentRegionAvail().x;
+				const float arrowWidth = rowHeight;
+
+				if (isRenaming)
 				{
+					ImGui::SetCursorScreenPos(ImVec2(cellStart.x + arrowWidth + 2.f, cellStart.y));
 					if (renameFocus)
 					{
 						ImGui::SetKeyboardFocusHere();
@@ -276,111 +1373,298 @@ namespace layers
 					if (committed || ImGui::IsItemDeactivated())
 					{
 						std::string wanted(renameBuffer);
-						if (!wanted.empty() && wanted != li.name)
+						if (!wanted.empty() && wanted != G.name)
 						{
-							li.name = uniqueLayerName(app, wanted);
+							G.name = uniqueGroupName(app, wanted);
 							app.history.recordRequested = true;
 						}
-						renamingLayer = -1;
+						renamingId = 0;
 					}
 				}
 				else
 				{
-					// The selectable spans the whole row, so double-click-to-rename
-					// has to be restricted to the name cell, or double-clicking the
-					// opacity slider would start a rename too.
-					const float nameCellRightEdge = ImGui::GetCursorScreenPos().x +
-						ImGui::GetContentRegionAvail().x;
 					const ImGuiSelectableFlags flags = ImGuiSelectableFlags_SpanAllColumns |
 						ImGuiSelectableFlags_AllowItemOverlap;
-					if (ImGui::Selectable(li.name.c_str(), i == activeLayer, flags))
-						activeLayer = i;
-					// imgui 1.88: the flag alone is not enough, the row also has
-					// to yield hover priority to the widgets drawn on top of it.
+					if (ImGui::Selectable("##row", isSelected, flags, ImVec2(0.f, rowHeight)))
+						app.selectedGroupId = G.id;
 					ImGui::SetItemAllowOverlap();
+
+					const ImVec2 rectMin = ImGui::GetItemRectMin();
+					const ImVec2 rectMax = ImGui::GetItemRectMax();
+
 					if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+						ImGui::GetIO().MousePos.x >= cellStart.x + arrowWidth &&
 						ImGui::GetIO().MousePos.x < nameCellRightEdge)
 					{
-						renamingLayer = i;
+						renamingIsGroup = true;
+						renamingId = G.id;
 						renameFocus = true;
-						std::snprintf(renameBuffer, sizeof(renameBuffer), "%s", li.name.c_str());
+						std::snprintf(renameBuffer, sizeof(renameBuffer), "%s", G.name.c_str());
 					}
-					if (ImGui::BeginPopupContextItem("##layermenu"))
+
+					if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID))
 					{
-						activeLayer = i;
-						if (ImGui::MenuItem("Duplicate")) { op = LayerOp::Duplicate; opIndex = i; }
+						DragPayload payload{ true, G.id };
+						ImGui::SetDragDropPayload(kDragPayloadType, &payload, sizeof(payload));
+						ImGui::Text("[Group] %s", G.name.c_str());
+						ImGui::EndDragDropSource();
+					}
+
+					if (ImGui::BeginDragDropTarget())
+					{
+						if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kDragPayloadType,
+							ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect))
+						{
+							DragPayload dp{};
+							std::memcpy(&dp, p->Data, sizeof(dp));
+							const float h = std::max(1.f, rectMax.y - rectMin.y);
+							const float relY = (ImGui::GetIO().MousePos.y - rectMin.y) / h;
+
+							if (!dp.isGroup)
+							{
+								const bool hasVisibleChildren = (G.expanded && !item.childLayers.empty());
+								if (relY < 0.25f)
+								{
+									// Drop ungrouped above this group.
+									ImGui::GetWindowDrawList()->AddLine(
+										ImVec2(tableMinX, rectMin.y), ImVec2(tableMaxX, rectMin.y), dropLineColor, 2.5f);
+									if (p->IsDelivery())
+									{
+										op.kind = RowOp::DropLayer;
+										op.layerKey = dp.id;
+										op.groupId = 0;
+										op.insertPos = t + 1;
+									}
+								}
+								else if (relY > 0.75f && !hasVisibleChildren)
+								{
+									// Drop ungrouped below this collapsed/empty group.
+									ImGui::GetWindowDrawList()->AddLine(
+										ImVec2(tableMinX, rectMax.y), ImVec2(tableMaxX, rectMax.y), dropLineColor, 2.5f);
+									if (p->IsDelivery())
+									{
+										op.kind = RowOp::DropLayer;
+										op.layerKey = dp.id;
+										op.groupId = 0;
+										op.insertPos = t;
+									}
+								}
+								else
+								{
+									// Drop into this group (at the top of its children).
+									if (relY > 0.75f && hasVisibleChildren)
+									{
+										ImGui::GetWindowDrawList()->AddLine(
+											ImVec2(tableMinX + kChildIndent, rectMax.y), ImVec2(tableMaxX, rectMax.y), dropLineColor, 2.5f);
+									}
+									else
+									{
+										ImGui::GetWindowDrawList()->AddRect(
+											ImVec2(tableMinX, rectMin.y), ImVec2(tableMaxX, rectMax.y), dropLineColor, 0.f, 0, 2.0f);
+									}
+									if (p->IsDelivery())
+									{
+										op.kind = RowOp::DropLayer;
+										op.layerKey = dp.id;
+										op.groupId = G.id;
+										op.insertPos = (int)item.childLayers.size();
+									}
+								}
+							}
+							else if (dp.id != G.id)
+							{
+								const bool hasVisibleChildren = (G.expanded && !item.childLayers.empty());
+								const bool dropAbove = hasVisibleChildren || (relY < 0.5f);
+								const float lineY = dropAbove ? rectMin.y : rectMax.y;
+								ImGui::GetWindowDrawList()->AddLine(
+									ImVec2(tableMinX, lineY), ImVec2(tableMaxX, lineY), dropLineColor, 2.5f);
+								if (p->IsDelivery())
+								{
+									op.kind = RowOp::DropGroup;
+									op.groupId = dp.id;
+									op.insertPos = dropAbove ? t + 1 : t;
+								}
+							}
+						}
+						ImGui::EndDragDropTarget();
+					}
+
+					if (ImGui::BeginPopupContextItem("##groupmenu"))
+					{
+						app.selectedGroupId = G.id;
+						const bool groupCanRemove = (layerVec.size() - item.childLayers.size() >= 1);
+						if (ImGui::MenuItem("Add layer"))
+						{
+							op.kind = RowOp::AddLayerToGroup;
+							op.groupId = G.id;
+						}
+						if (ImGui::MenuItem("Duplicate"))
+						{
+							op.kind = RowOp::DuplicateGroup;
+							op.groupId = G.id;
+						}
 						if (ImGui::MenuItem("Rename"))
 						{
-							renamingLayer = i;
+							renamingIsGroup = true;
+							renamingId = G.id;
 							renameFocus = true;
-							std::snprintf(renameBuffer, sizeof(renameBuffer), "%s", li.name.c_str());
+							std::snprintf(renameBuffer, sizeof(renameBuffer), "%s", G.name.c_str());
 						}
-						if (ImGui::MenuItem("Move up", nullptr, false, i < (int)layers.size() - 1))
+						if (ImGui::MenuItem("Move up", nullptr, false, t < (int)drawTop.size() - 1))
 						{
-							op = LayerOp::MoveUp; opIndex = i;
+							op.kind = RowOp::MoveGroupUp;
+							op.groupId = G.id;
 						}
-						if (ImGui::MenuItem("Move down", nullptr, false, i > 0))
+						if (ImGui::MenuItem("Move down", nullptr, false, t > 0))
 						{
-							op = LayerOp::MoveDown; opIndex = i;
+							op.kind = RowOp::MoveGroupDown;
+							op.groupId = G.id;
 						}
 						ImGui::Separator();
-						if (ImGui::MenuItem("Delete", nullptr, false, layers.size() > 1))
+						if (ImGui::MenuItem("Ungroup", nullptr, false, !item.childLayers.empty()))
 						{
-							op = LayerOp::Remove; opIndex = i;
+							op.kind = RowOp::Ungroup;
+							op.groupId = G.id;
+						}
+						if (ImGui::MenuItem("Delete", nullptr, false, groupCanRemove))
+						{
+							op.kind = RowOp::RemoveGroup;
+							op.groupId = G.id;
 						}
 						ImGui::EndPopup();
+					}
+
+					// Collapse/expand arrow + group label overlaid on column 0.
+					ImGui::SetCursorScreenPos(cellStart);
+					ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+					if (ImGui::ArrowButton("##exp", G.expanded ? ImGuiDir_Down : ImGuiDir_Right))
+						G.expanded = !G.expanded;
+					ImGui::PopStyleColor();
+					ImGui::SameLine(0.f, 4.f);
+					ImGui::AlignTextToFramePadding();
+					ImGui::TextUnformatted(G.name.c_str());
+					if (!G.expanded || item.childLayers.empty())
+					{
+						ImGui::SameLine(0.f, 4.f);
+						ImGui::TextDisabled("(%zu)", item.childLayers.size());
 					}
 				}
 
 				ImGui::TableSetColumnIndex(1);
-				if (ImGui::Checkbox("##vis", &li.visible))
+				if (ImGui::Checkbox("##vis", &G.visible))
 				{
 					app.compositeDirty = true;
 					app.history.recordRequested = true;
 				}
 				if (ImGui::IsItemHovered())
-					ImGui::SetTooltip("Visible. Hidden layers are left out of the\nimage and stop rendering.");
+					ImGui::SetTooltip("Visible. Hidden groups leave all of their\nlayers out of the image and stop them rendering.");
 
 				ImGui::TableSetColumnIndex(2);
-				if (ImGui::Checkbox("##nav", &li.linkedNavigation))
+				ImGui::BeginDisabled(item.childLayers.empty());
+				bool allLinked = !item.childLayers.empty();
+				for (const int childIdx : item.childLayers)
+					if (!layerVec[childIdx]->linkedNavigation) { allLinked = false; break; }
+				if (ImGui::Checkbox("##nav", &allLinked))
+				{
+					for (const int childIdx : item.childLayers)
+						layerVec[childIdx]->linkedNavigation = allLinked;
 					app.history.recordRequested = true;
-				if (ImGui::IsItemHovered())
-					ImGui::SetTooltip("Linked navigation: pan, zoom and rotate\nfollow the selected layer.");
+				}
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+					ImGui::SetTooltip("Toggle linked navigation for all layers in this group.");
+				ImGui::EndDisabled();
 
 				ImGui::TableSetColumnIndex(3);
 				ImGui::SetNextItemWidth(-FLT_MIN);
-				int blendIndex = (int)li.blend;
-				if (ImGui::Combo("##blend", &blendIndex, blendModeNames, (int)BlendMode::Count))
+				int blendIndex = groupBlendToComboIndex(G.blend);
+				if (ImGui::Combo("##blend", &blendIndex, groupBlendModeNames, groupBlendModeCount))
 				{
-					li.blend = (BlendMode)blendIndex;
+					G.blend = comboIndexToGroupBlend(blendIndex);
 					app.compositeDirty = true;
 					app.history.recordRequested = true;
 				}
 				if (ImGui::IsItemHovered())
-					ImGui::SetTooltip("How the layer is combined with the layers\nbehind it. Normal just covers them.");
+					ImGui::SetTooltip("Pass Through blends each layer in the group directly\nonto the layers behind it. Any other mode composites\nthe group first, then blends the result as one layer.");
 
 				ImGui::TableSetColumnIndex(4);
 				ImGui::SetNextItemWidth(-FLT_MIN);
-				if (ImGui::SliderFloat("##opacity", &li.opacity, 0.f, 1.f, "%.2f"))
+				if (ImGui::SliderFloat("##opacity", &G.opacity, 0.f, 1.f, "%.2f"))
 					app.compositeDirty = true;
-				// one step per drag, not one per frame of it
 				if (ImGui::IsItemDeactivatedAfterEdit())
 					app.history.recordRequested = true;
 
 				ImGui::PopID();
+
+				if (G.expanded)
+				{
+					for (int c = (int)item.childLayers.size() - 1; c >= 0; --c)
+						drawLayerRow(item.childLayers[c], t, c, &G);
+				}
 			}
 			ImGui::EndTable();
 		}
+
+		// Bottom-of-stack drop zone (active while dragging) so a layer or group
+		// can always be dropped outside and below the bottom-most group.
+		if (const ImGuiPayload* activeDrag = ImGui::GetDragDropPayload())
+		{
+			if (activeDrag->IsDataType(kDragPayloadType))
+			{
+				const float dropH = std::max(24.f, ImGui::GetContentRegionAvail().y);
+				const ImVec2 zonePos = ImGui::GetCursorScreenPos();
+				ImGui::InvisibleButton("##drop_bottom", ImVec2(-FLT_MIN, dropH));
+				if (ImGui::BeginDragDropTarget())
+				{
+					if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kDragPayloadType,
+						ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect))
+					{
+						DragPayload dp{};
+						std::memcpy(&dp, p->Data, sizeof(dp));
+						ImGui::GetWindowDrawList()->AddLine(
+							ImVec2(tableMinX, zonePos.y), ImVec2(tableMaxX, zonePos.y), dropLineColor, 2.5f);
+						if (p->IsDelivery())
+						{
+							if (!dp.isGroup)
+							{
+								op.kind = RowOp::DropLayer;
+								op.layerKey = dp.id;
+								op.groupId = 0;
+								op.insertPos = 0;
+							}
+							else
+							{
+								op.kind = RowOp::DropGroup;
+								op.groupId = dp.id;
+								op.insertPos = 0;
+							}
+						}
+					}
+					ImGui::EndDragDropTarget();
+				}
+			}
+		}
+
 		ImGui::End();
 
-		// Applied after the loop: insert and erase would invalidate it.
-		switch (op)
+		// Applied after the loop: mutations would invalidate the table iteration.
+		switch (op.kind)
 		{
-		case LayerOp::Duplicate: duplicateLayer(app, opIndex); renamingLayer = -1; break;
-		case LayerOp::Remove:    requestRemoveLayer(app, opIndex); renamingLayer = -1; break;
-		case LayerOp::MoveUp:    moveLayer(app, opIndex, +1); break;
-		case LayerOp::MoveDown:  moveLayer(app, opIndex, -1); break;
-		case LayerOp::None:      break;
+		case RowOp::AddLayerToGroup: addLayerToGroup(app, op.groupId); renamingId = 0; break;
+		case RowOp::DuplicateLayer:  duplicateLayer(app, op.layerIndex); renamingId = 0; break;
+		case RowOp::RemoveLayer:     requestRemoveLayer(app, op.layerIndex); renamingId = 0; break;
+		case RowOp::MoveLayerUp:     moveLayer(app, op.layerIndex, +1); break;
+		case RowOp::MoveLayerDown:   moveLayer(app, op.layerIndex, -1); break;
+		case RowOp::WrapInGroup:     wrapLayerInGroup(app, op.layerIndex); renamingId = 0; break;
+		case RowOp::RemoveFromGroup: removeLayerFromGroup(app, op.layerIndex); break;
+		case RowOp::MoveIntoGroup:   moveLayerToGroup(app, op.layerIndex, op.groupId, op.atTop); break;
+		case RowOp::DuplicateGroup:  duplicateGroup(app, op.groupId); renamingId = 0; break;
+		case RowOp::RemoveGroup:     requestRemoveGroup(app, op.groupId); renamingId = 0; break;
+		case RowOp::Ungroup:         ungroup(app, op.groupId); renamingId = 0; break;
+		case RowOp::MoveGroupUp:     moveGroup(app, op.groupId, +1); break;
+		case RowOp::MoveGroupDown:   moveGroup(app, op.groupId, -1); break;
+		case RowOp::DropLayer:       dropLayer(app, op.layerKey, op.groupId, op.insertPos); renamingId = 0; break;
+		case RowOp::DropGroup:       dropGroup(app, op.groupId, op.insertPos); renamingId = 0; break;
+		case RowOp::None:            break;
 		}
 	}
 }

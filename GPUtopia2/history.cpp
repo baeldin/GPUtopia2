@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "layer_manager.h"
 #include "layer_scheduler.h"
 #include "log.h"
 
@@ -54,13 +55,16 @@ namespace
 		L.opacity = snapshot.opacity;
 		L.blend = snapshot.blend;
 		L.linkedNavigation = snapshot.linkedNavigation;
+		L.groupId = snapshot.groupId;
 	}
 }
 
 void setLayerStack(AppState& app, const StackSnapshot& stack, uint64_t selectKey)
 {
 	std::vector<std::unique_ptr<FractalLayer>> old = std::move(app.layers);
+	std::vector<LayerGroup> oldGroups = std::move(app.groups);
 	app.layers.clear();
+	app.groups.clear();
 	for (const LayerSnapshot& snapshot : stack.layers)
 	{
 		std::unique_ptr<FractalLayer> L;
@@ -87,6 +91,24 @@ void setLayerStack(AppState& app, const StackSnapshot& stack, uint64_t selectKey
 		applySnapshot(*L, snapshot);
 		app.layers.push_back(std::move(L));
 	}
+	for (const GroupSnapshot& gs : stack.groups)
+	{
+		LayerGroup G;
+		G.id = gs.id;
+		G.name = gs.name;
+		G.visible = gs.visible;
+		G.opacity = gs.opacity;
+		G.blend = gs.blend;
+		G.expanded = gs.expanded;
+		G.insertPos = gs.insertPos;
+		// Preserve current UI fold state when an existing group survives undo/redo.
+		for (const LayerGroup& og : oldGroups)
+			if (og.id == gs.id) {
+				G.expanded = og.expanded;
+				break;
+			}
+		app.groups.push_back(std::move(G));
+	}
 	for (auto& lp : old)
 		if (lp) {
 			logErr(LogLevel::Trace) << "[HISTORY] removing " << lp->name << "\n";
@@ -96,6 +118,9 @@ void setLayerStack(AppState& app, const StackSnapshot& stack, uint64_t selectKey
 	for (int i = 0; i < (int)app.layers.size(); i++)
 		if (app.layers[i]->historyKey == selectKey)
 			app.activeLayer = i;
+	app.selectedGroupId = 0;
+	if (stack.selectedGroupId != 0 && layers::findGroup(app, stack.selectedGroupId) != nullptr)
+		app.selectedGroupId = stack.selectedGroupId;
 	app.compositeDirty = true;
 }
 
@@ -139,6 +164,7 @@ void applyRequestedHistorySteps(AppState& app)
 	// or the undone step's layer, unless it just removed that one (undoing a
 	// duplicate): then the layer selected before.
 	uint64_t selectKey = h.steps[target].activeKey;
+	bool broughtBack = false;
 	if (requested < 0)
 	{
 		auto exists = [&app](uint64_t key) {
@@ -146,7 +172,6 @@ void applyRequestedHistorySteps(AppState& app)
 				if (lp->historyKey == key) return true;
 			return false;
 		};
-		bool broughtBack = false;
 		for (const LayerSnapshot& layer : h.steps[target].layers)
 		{
 			if (!broughtBack && !exists(layer.key)) {
@@ -158,6 +183,8 @@ void applyRequestedHistorySteps(AppState& app)
 		}
 	}
 	restoreStep(app, target, selectKey);
+	if (broughtBack)
+		app.selectedGroupId = 0;
 }
 
 void recordHistoryStep(AppState& app)
@@ -170,18 +197,55 @@ void recordHistoryStep(AppState& app)
 		return;
 	h.recordRequested = false;
 	StackSnapshot step;
-	for (const auto& lp : app.layers)
+	const std::vector<layers::TopLevelItem> topLevel = layers::buildTopLevel(app);
+	for (const layers::TopLevelItem& item : topLevel)
 	{
-		FractalLayer& L = *lp;
-		if (L.pendingRemoval)
-			continue;
-		if (L.historyDirty || !L.recorded)
-			L.recorded = std::make_shared<const clFractalContainer>(L.cf.toExport());
-		L.historyDirty = false;
-		step.layers.push_back({ L.historyKey, L.recorded, L.name, L.visible, L.opacity, L.blend, L.linkedNavigation });
+		if (!item.isGroup)
+		{
+			FractalLayer& L = *app.layers[item.layerIndex];
+			if (L.pendingRemoval)
+				continue;
+			if (L.historyDirty || !L.recorded)
+				L.recorded = std::make_shared<const clFractalContainer>(L.cf.toExport());
+			L.historyDirty = false;
+			step.layers.push_back({ L.historyKey, L.recorded, L.name, L.visible, L.opacity, L.blend, L.linkedNavigation, 0 });
+		}
+		else
+		{
+			const LayerGroup& G = app.groups[item.groupIndex];
+			if (G.pendingRemoval)
+				continue;
+			GroupSnapshot gs;
+			gs.id = G.id;
+			gs.name = G.name;
+			gs.visible = G.visible;
+			gs.opacity = G.opacity;
+			gs.blend = G.blend;
+			gs.expanded = G.expanded;
+			gs.insertPos = (int)step.layers.size();
+			for (const int childIdx : item.childLayers)
+			{
+				FractalLayer& L = *app.layers[childIdx];
+				if (L.pendingRemoval)
+					continue;
+				if (L.historyDirty || !L.recorded)
+					L.recorded = std::make_shared<const clFractalContainer>(L.cf.toExport());
+				L.historyDirty = false;
+				step.layers.push_back({ L.historyKey, L.recorded, L.name, L.visible, L.opacity, L.blend, L.linkedNavigation, G.id });
+			}
+			step.groups.push_back(std::move(gs));
+		}
 	}
-	if (app.activeLayer >= 0 && app.activeLayer < (int)app.layers.size())
+	if (app.activeLayer >= 0 && app.activeLayer < (int)app.layers.size() && !app.layers[app.activeLayer]->pendingRemoval)
 		step.activeKey = app.layers[app.activeLayer]->historyKey;
+	else if (!step.layers.empty())
+		step.activeKey = step.layers.back().key;
+	if (app.selectedGroupId != 0)
+	{
+		for (const GroupSnapshot& gs : step.groups)
+			if (gs.id == app.selectedGroupId)
+				step.selectedGroupId = app.selectedGroupId;
+	}
 	// A change after an undo drops the steps that could have been redone.
 	h.steps.resize(h.index + 1);
 	h.steps.push_back(std::move(step));

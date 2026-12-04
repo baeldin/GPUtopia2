@@ -51,28 +51,79 @@ inline float blendChannel(const BlendMode mode, const float s, const float d)
 }
 
 
-// the CPU compositor the GPU one replaced
+// Blend one source pixel (straight or premultiplied) onto a premultiplied backdrop pixel.
+static void cpuBlendPixel(color& dst, const color& src, const BlendMode mode, const float opacity, const bool srcPremultiplied)
+{
+    const float srcA = std::clamp(src.a, 0.f, 1.f);
+    const float sr0 = srcPremultiplied ? ((src.a > 0.f) ? src.r / src.a : 0.f) : src.r;
+    const float sg0 = srcPremultiplied ? ((src.a > 0.f) ? src.g / src.a : 0.f) : src.g;
+    const float sb0 = srcPremultiplied ? ((src.a > 0.f) ? src.b / src.a : 0.f) : src.b;
+    const float as = srcA * opacity;
+    if (mode == BlendMode::Normal) {
+        const float invAs = 1.f - as;
+        dst.r = sr0 * as + dst.r * invAs;
+        dst.g = sg0 * as + dst.g * invAs;
+        dst.b = sb0 * as + dst.b * invAs;
+        dst.a = as + dst.a * invAs;
+        return;
+    }
+    const float ab = dst.a;
+    const float invAb = (ab > 0.f) ? 1.f / ab : 0.f;
+    const float db = dst.r * invAb, dg = dst.g * invAb, dbb = dst.b * invAb;
+    const float sr = sr0 * (1.f - ab) + blendChannel(mode, sr0, db) * ab;
+    const float sg = sg0 * (1.f - ab) + blendChannel(mode, sg0, dg) * ab;
+    const float sb = sb0 * (1.f - ab) + blendChannel(mode, sb0, dbb) * ab;
+    const float invAs = 1.f - as;
+    dst.r = sr * as + dst.r * invAs;
+    dst.g = sg * as + dst.g * invAs;
+    dst.b = sb * as + dst.b * invAs;
+    dst.a = as + ab * invAs;
+}
+
+// CPU reference matching the GPU compositor, including layer groups and Pass Through.
 static std::vector<uint8_t> cpuComposite(AppState& app, int pixelCount)
 {
     std::vector<color> tex(pixelCount, color(0.f, 0.f, 0.f, 0.f));
-    for (auto& lp : app.layers) {
-        if (!lp->visible || (int)lp->layerImageLinear.size() != pixelCount) continue;
-        const float opacity = lp->opacity; const BlendMode mode = lp->blend;
-        for (int p = 0; p < pixelCount; p++) {
-            const color& src = lp->layerImageLinear[p]; color& dst = tex[p];
-            const float as = std::clamp(src.a, 0.f, 1.f) * opacity; // coverage above 1 would subtract the backdrop
-            if (mode == BlendMode::Normal) {
-                const float invAs = 1.f - as;
-                dst.r = src.r * as + dst.r * invAs; dst.g = src.g * as + dst.g * invAs; dst.b = src.b * as + dst.b * invAs; dst.a = as + dst.a * invAs;
-                continue;
+    const auto top = layers::buildTopLevel(app);
+    for (const auto& item : top) {
+        if (!item.isGroup) {
+            const FractalLayer& L = *app.layers[item.layerIndex];
+            if (!L.visible || (int)L.layerImageLinear.size() != pixelCount) continue;
+            for (int p = 0; p < pixelCount; p++)
+                cpuBlendPixel(tex[p], L.layerImageLinear[p], L.blend, L.opacity, false);
+            continue;
+        }
+        const LayerGroup& G = app.groups[item.groupIndex];
+        if (!G.visible || G.opacity <= 0.f) continue;
+        std::vector<const FractalLayer*> vis;
+        for (int idx : item.childLayers) {
+            const FractalLayer& L = *app.layers[idx];
+            if (L.visible && (int)L.layerImageLinear.size() == pixelCount)
+                vis.push_back(&L);
+        }
+        if (vis.empty()) continue;
+        if (G.blend == BlendMode::PassThrough) {
+            std::vector<color> before = (G.opacity < 1.f) ? tex : std::vector<color>{};
+            for (const FractalLayer* L : vis)
+                for (int p = 0; p < pixelCount; p++)
+                    cpuBlendPixel(tex[p], L->layerImageLinear[p], L->blend, L->opacity, false);
+            if (G.opacity < 1.f) {
+                const float op = G.opacity;
+                const float inv = 1.f - op;
+                for (int p = 0; p < pixelCount; p++) {
+                    tex[p].r = before[p].r * inv + tex[p].r * op;
+                    tex[p].g = before[p].g * inv + tex[p].g * op;
+                    tex[p].b = before[p].b * inv + tex[p].b * op;
+                    tex[p].a = before[p].a * inv + tex[p].a * op;
+                }
             }
-            const float ab = dst.a; const float invAb = (ab > 0.f) ? 1.f / ab : 0.f;
-            const float db = dst.r * invAb, dg = dst.g * invAb, dbb = dst.b * invAb;
-            const float sr = src.r * (1.f - ab) + blendChannel(mode, src.r, db) * ab;
-            const float sg = src.g * (1.f - ab) + blendChannel(mode, src.g, dg) * ab;
-            const float sb = src.b * (1.f - ab) + blendChannel(mode, src.b, dbb) * ab;
-            const float invAs = 1.f - as;
-            dst.r = sr * as + dst.r * invAs; dst.g = sg * as + dst.g * invAs; dst.b = sb * as + dst.b * invAs; dst.a = as + ab * invAs;
+        } else {
+            std::vector<color> gbuf(pixelCount, color(0.f, 0.f, 0.f, 0.f));
+            for (const FractalLayer* L : vis)
+                for (int p = 0; p < pixelCount; p++)
+                    cpuBlendPixel(gbuf[p], L->layerImageLinear[p], L->blend, L->opacity, false);
+            for (int p = 0; p < pixelCount; p++)
+                cpuBlendPixel(tex[p], gbuf[p], G.blend, G.opacity, true);
         }
     }
     std::vector<uint8_t> out(4 * pixelCount);
@@ -182,8 +233,113 @@ int main(int argc, char** argv)
         std::printf("  coverage 2.4 over white: largest difference to %d is %d\n", expected, coverageDiff);
     }
 
-    const bool passed = worst <= 1 && previewMismatches == 0 && coverageDiff <= 1;
-    std::printf("%s (largest blend difference %d/255, %d preview mismatches)\n",
-        passed ? "PASSED" : "FAILED", worst, previewMismatches);
+    // Layer group compositing: isolated groups (every blend mode), Pass Through
+    // at opacity 1.0 and < 1.0, hidden group, empty group.
+    int groupWorst = 0;
+    int passThroughDiff = 0;
+    bool isolationDiffers = false;
+    {
+        app.layers[0]->layerImageLinear = pattern(W, H, 0.3f, false); app.layers[0]->imageVersion++;
+        app.layers[0]->visible = true; app.layers[0]->blend = BlendMode::Normal; app.layers[0]->opacity = 1.f;
+        app.layers[1]->layerImageLinear = pattern(W, H, 1.7f, true);  app.layers[1]->imageVersion++;
+        app.layers[1]->visible = true; app.layers[1]->blend = BlendMode::Multiply; app.layers[1]->opacity = 0.8f;
+        app.layers[2]->layerImageLinear = pattern(W, H, 2.9f, true);  app.layers[2]->imageVersion++;
+        app.layers[2]->visible = true; app.layers[2]->blend = BlendMode::Screen; app.layers[2]->opacity = 0.6f;
+        app.layers[3]->layerImageLinear = pattern(W, H, 4.1f, true);  app.layers[3]->imageVersion++;
+        app.layers[3]->visible = true; app.layers[3]->blend = BlendMode::Overlay; app.layers[3]->opacity = 0.5f;
+
+        // Baseline ungrouped render
+        app.groups.clear();
+        for (auto& lp : app.layers) lp->groupId = 0;
+        app.compositeDirty = true;
+        compositor::compositeAndUpload(app);
+        const std::vector<uint8_t> ungroupedGpu = compositor::readViewport(app);
+
+        // Group layers 1 and 2 together, plus an empty group after layer 3
+        LayerGroup g;
+        g.name = "Group 0";
+        g.blend = BlendMode::PassThrough;
+        g.opacity = 1.f;
+        g.visible = true;
+        g.insertPos = 1;
+        app.layers[1]->groupId = g.id;
+        app.layers[2]->groupId = g.id;
+        app.groups.push_back(g);
+
+        LayerGroup emptyG;
+        emptyG.name = "Empty";
+        emptyG.blend = BlendMode::Multiply;
+        emptyG.opacity = 0.5f;
+        emptyG.insertPos = 4;
+        app.groups.push_back(emptyG);
+
+        // Pass Through @ opacity 1.0 must match ungrouped bit-for-bit
+        app.compositeDirty = true;
+        compositor::compositeAndUpload(app);
+        const std::vector<uint8_t> passThroughGpu = compositor::readViewport(app);
+        for (size_t i = 0; i < ungroupedGpu.size(); i++)
+            passThroughDiff = std::max(passThroughDiff, std::abs(int(passThroughGpu[i]) - int(ungroupedGpu[i])));
+        std::printf("  group PassThrough @1.0 vs ungrouped: max diff %d/255\n", passThroughDiff);
+
+        // Pass Through @ opacity 0.45 vs CPU reference
+        app.groups[0].opacity = 0.45f;
+        app.compositeDirty = true;
+        compositor::compositeAndUpload(app);
+        {
+            const std::vector<uint8_t> gpu = compositor::readViewport(app);
+            const std::vector<uint8_t> cpu = cpuComposite(app, N);
+            int maxDiff = 0;
+            for (size_t i = 0; i < cpu.size(); i++)
+                maxDiff = std::max(maxDiff, std::abs(int(gpu[i]) - int(cpu[i])));
+            groupWorst = std::max(groupWorst, maxDiff);
+            std::printf("  group PassThrough @0.45: max diff %d/255\n", maxDiff);
+        }
+
+        // Isolated group @ opacity 0.7 across all 14 blend modes
+        app.groups[0].opacity = 0.7f;
+        std::vector<uint8_t> isolatedNormalGpu;
+        for (int m = 0; m < 14; m++)
+        {
+            app.groups[0].blend = (BlendMode)m;
+            app.compositeDirty = true;
+            compositor::compositeAndUpload(app);
+            const std::vector<uint8_t> gpu = compositor::readViewport(app);
+            const std::vector<uint8_t> cpu = cpuComposite(app, N);
+            if (m == 0) isolatedNormalGpu = gpu;
+            int maxDiff = 0;
+            for (size_t i = 0; i < cpu.size(); i++)
+                maxDiff = std::max(maxDiff, std::abs(int(gpu[i]) - int(cpu[i])));
+            groupWorst = std::max(groupWorst, maxDiff);
+        }
+        // Verify isolated Normal (at opacity 1.0) actually differs from Pass Through because child 1 uses Multiply
+        app.groups[0].blend = BlendMode::Normal;
+        app.groups[0].opacity = 1.f;
+        app.compositeDirty = true;
+        compositor::compositeAndUpload(app);
+        const std::vector<uint8_t> iso1 = compositor::readViewport(app);
+        for (size_t i = 0; i < iso1.size(); i++)
+            if (std::abs(int(iso1[i]) - int(ungroupedGpu[i])) > 5) { isolationDiffers = true; break; }
+        std::printf("  isolated groups (all 14 modes): max diff %d/255, differs from PassThrough: %s\n",
+            groupWorst, isolationDiffers ? "yes" : "NO");
+
+        // Hidden group must leave children out completely
+        app.groups[0].visible = false;
+        app.compositeDirty = true;
+        compositor::compositeAndUpload(app);
+        {
+            const std::vector<uint8_t> gpu = compositor::readViewport(app);
+            const std::vector<uint8_t> cpu = cpuComposite(app, N);
+            int maxDiff = 0;
+            for (size_t i = 0; i < cpu.size(); i++)
+                maxDiff = std::max(maxDiff, std::abs(int(gpu[i]) - int(cpu[i])));
+            groupWorst = std::max(groupWorst, maxDiff);
+            std::printf("  hidden group: max diff %d/255\n", maxDiff);
+        }
+    }
+
+    const bool passed = worst <= 1 && previewMismatches == 0 && coverageDiff <= 1
+        && passThroughDiff == 0 && groupWorst <= 1 && isolationDiffers;
+    std::printf("%s (largest blend difference %d/255, group diff %d/255, %d preview mismatches)\n",
+        passed ? "PASSED" : "FAILED", worst, groupWorst, previewMismatches);
     return passed ? 0 : 1;
 }

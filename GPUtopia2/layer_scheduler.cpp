@@ -4,6 +4,7 @@
 #include <iostream>
 
 #include "compositor.h"
+#include "layer_manager.h"
 #include "log.h"
 #include "param_explorer.h"
 
@@ -209,7 +210,7 @@ namespace scheduler
 			// Inserted this frame by addLayer/duplicateLayer: no CL code and no
 			// kernels yet, layers::beginFrame() builds them on the next frame.
 			if (li.needsStartup) continue;
-			if (!li.visible) continue;
+			if (!layers::isEffectivelyVisible(app, li)) continue;
 			if (li.jobsInFlight > 0 || !li.fractalKernelReady || !li.imgKernelReady || li.hasError())
 				continue;
 			const clFractalImage& img = li.cf.image;

@@ -29,14 +29,29 @@ struct LayerSnapshot
 	float opacity = 1.f;
 	BlendMode blend = BlendMode::Normal;
 	bool linkedNavigation = true;
+	uint64_t groupId = 0;
 };
 
-// The layer stack after one undoable step: every layer, back to front, and
-// the layer that was selected.
+// One layer group as a history step (or file load) saw it.
+struct GroupSnapshot
+{
+	uint64_t id = 0;
+	std::string name;
+	bool visible = true;
+	float opacity = 1.f;
+	BlendMode blend = BlendMode::PassThrough;
+	bool expanded = true;
+	int insertPos = 0;
+};
+
+// The layer stack after one undoable step: every layer, back to front, any
+// layer groups, and what was selected.
 struct StackSnapshot
 {
 	std::vector<LayerSnapshot> layers;
+	std::vector<GroupSnapshot> groups;
 	uint64_t activeKey = 0;
+	uint64_t selectedGroupId = 0;
 };
 
 // Undo and redo step through snapshots of the whole stack, so a step that
@@ -71,7 +86,12 @@ struct AppState
 
 	// layer system
 	std::vector<std::unique_ptr<FractalLayer>> layers;
+	std::vector<LayerGroup> groups;
 	int activeLayer = 0;
+	// Non-zero when a group row is selected in the Layers window. Toolbar
+	// actions target the group while activeLayer / frameLayer stay bound to
+	// the last selected fractal layer so settings panels keep working.
+	uint64_t selectedGroupId = 0;
 	// The layer active when the frame started. Selecting a different layer in
 	// the Layers window changes activeLayer, but the rest of the frame keeps
 	// working on the layer it began with; the switch takes effect next frame.

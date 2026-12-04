@@ -10,13 +10,16 @@ using json = nlohmann::ordered_json;
 
 // The .clf format: the whole layer stack.
 //
-//   { "format": "GPUtopia2 layer stack", "version": 2, "activeLayer": 1,
-//     "layers": [ { "name", "visible", "opacity", "blend", "linkedNavigation",
-//                   "fractal": { ...one fractal, as older .clf files hold it... } },
-//                 ... back to front ] }
+//   { "format": "GPUtopia2 layer stack", "version": 3, "activeLayer": 1,
+//     "layers": [
+//       { "name", "visible", "opacity", "blend", "linkedNavigation",
+//         "fractal": { ...one fractal, as older .clf files hold it... } },
+//       { "type": "group", "name", "visible", "opacity", "blend", "expanded",
+//         "layers": [ ...child layers back to front... ] },
+//       ... back to front ] }
 //
-// Files from before layers were saved hold a single fractal; they read as a
-// stack of one layer.
+// Version 2 files (without groups) and older single-fractal files are both
+// still read cleanly.
 namespace stackFile
 {
 	json toJson(AppState& app);
