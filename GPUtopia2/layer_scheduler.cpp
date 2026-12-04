@@ -93,6 +93,10 @@ namespace scheduler
 			job.frs = L.cf.frs;
 			L.tonemapPending = false; // the render tonemaps with the current settings
 			L.jobsInFlight++;
+			if (img.current_sample_count == 0)
+				L.renderTimer.start(img.target_sample_count);
+			else
+				L.renderTimer.resume();
 			logErr(LogLevel::Trace) << "[LAYERS] " << L.name << ": render samples "
 				<< job.sampleStart << " to " << job.sampleEnd << "\n";
 			app.gpu.submit(std::move(job));
@@ -110,6 +114,7 @@ namespace scheduler
 			job.frs = L.cf.frs;
 			L.tonemapPending = false;
 			L.jobsInFlight++;
+			L.renderTimer.pause();
 			logErr(LogLevel::Trace) << "[LAYERS] " << L.name << ": tonemap\n";
 			app.gpu.submit(std::move(job));
 		}
@@ -164,6 +169,7 @@ namespace scheduler
 					if (img.next_update_sample_count > img.target_sample_count)
 						img.next_update_sample_count = img.target_sample_count;
 					L.cf.status.done = img.current_sample_count >= img.target_sample_count;
+					L.renderTimer.onSamplesCompleted(img.current_sample_count, img.target_sample_count);
 				}
 				logErr(LogLevel::Trace) << "[LAYERS] " << L.name << ": image ready, samples="
 					<< r.samplesDone << "\n";
@@ -210,9 +216,19 @@ namespace scheduler
 			// Inserted this frame by addLayer/duplicateLayer: no CL code and no
 			// kernels yet, layers::beginFrame() builds them on the next frame.
 			if (li.needsStartup) continue;
-			if (!layers::isEffectivelyVisible(app, li)) continue;
-			if (li.jobsInFlight > 0 || !li.fractalKernelReady || !li.imgKernelReady || li.hasError())
+			if (!layers::isEffectivelyVisible(app, li))
+			{
+				if (li.jobsInFlight == 0)
+					li.renderTimer.pause();
 				continue;
+			}
+			if (li.jobsInFlight > 0)
+				continue;
+			if (!li.fractalKernelReady || !li.imgKernelReady || li.hasError())
+			{
+				li.renderTimer.pause();
+				continue;
+			}
 			const clFractalImage& img = li.cf.image;
 			// A pending tonemap goes first: it only re-uses the samples that
 			// are there, and continuing the render would delay it by a job.

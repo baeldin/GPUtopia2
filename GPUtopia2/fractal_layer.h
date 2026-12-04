@@ -10,6 +10,7 @@
 #include "cl_fractal.h"
 #include "color.h"
 #include "gpu_worker.h"
+#include "render_timer.h"
 
 // What an edit to a layer's fractal requires. Whoever makes the edit (a panel
 // widget, the mouse, a menu) marks it on the layer with markChanged(), and
@@ -139,6 +140,7 @@ struct FractalLayer {
     bool fractalKernelReady = false;
     bool imgKernelReady = false;
     bool tonemapPending = false; // re-run only the image kernel, e.g. after a brightness change
+    RenderTimer renderTimer;
     KernelBuildStatus fractalBuild;
     KernelBuildStatus imgBuild;
 
@@ -153,6 +155,7 @@ struct FractalLayer {
         cf.image.resetStatus();
         cf.status.done = false;
         cf.timings.clear();
+        renderTimer.reset();
         tonemapPending = false;
     }
 

@@ -134,6 +134,8 @@ int main()
 
 	std::printf("D tonemap-only change\n");
 	const size_t timingsBefore = L().cf.timings.size();
+	CHECK(L().renderTimer.finished && L().renderTimer.finalSeconds > 0.0);
+	const double finalTimeBefore = L().renderTimer.finalSeconds;
 	app.compositeDirty = false;
 	L().cf.frs.brightness = 7.f;
 	L().markChanged(Change::Tonemap);
@@ -141,6 +143,7 @@ int main()
 	for (int i = 0; i < 20 && !app.compositeDirty; i++) frame(app);
 	CHECK(app.compositeDirty);                        // a new image arrived
 	CHECK(L().cf.timings.size() == timingsBefore);    // without rendering again
+	CHECK(L().renderTimer.finished && L().renderTimer.finalSeconds == finalTimeBefore);
 
 	std::printf("E switch fractal fragment\n");
 	L().cf.fractalCLFragmentFile = "clFragments/fractalFormulas/burningship.cl";

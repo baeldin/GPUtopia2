@@ -214,6 +214,11 @@ if(GPUTOPIA2_BUILD_TESTS)
     add_test(NAME clipboard COMMAND clipboard_test
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2)
 
+    # Render timer elapsed, estimation, pause/resume, and duration formatting tests (needs no GPU)
+    add_executable(render_timer_test tests/render_timer_test.cpp)
+    target_link_libraries(render_timer_test PRIVATE GPUtopia2Core)
+    add_test(NAME render_timer COMMAND render_timer_test)
+
     add_custom_target(update-fragment-goldens
         COMMAND fragment_golden_test ${FRAGMENT_GOLDEN_DIR} --update
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2

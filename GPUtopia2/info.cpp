@@ -73,11 +73,39 @@ bool infoWindow(FractalLayer& L, fractalNavigationParameters& nav, ImFont* font_
 	clFractal& cf = L.cf;
 	//static ImGuiIO& io = ImGui::GetIO();
 	ImGui::Begin("Info");
-	// 1. Progress bar (execution progress)
+	// 1. Progress bar (execution progress) and render timer
 	{
-		float progress = static_cast<float>(      cf.image.current_sample_count ) / cf.image.target_sample_count;
-		ImGui::Text("Execution progress: %d / %d",cf.image.current_sample_count , cf.image.target_sample_count);
+		const float progress = (cf.image.target_sample_count > 0)
+			? static_cast<float>(cf.image.current_sample_count) / cf.image.target_sample_count
+			: 0.0f;
+		ImGui::Text("Execution progress: %u / %u", cf.image.current_sample_count, cf.image.target_sample_count);
 		ImGui::ProgressBar(progress, ImVec2(0.0f, 0.0f));
+
+		const RenderTimer& timer = L.renderTimer;
+		if (timer.finished)
+		{
+			const std::string totalStr = formatDuration(timer.finalSeconds);
+			ImGui::Text("Total: %s", totalStr.c_str());
+		}
+		else if (timer.started)
+		{
+			const auto now = RenderTimer::Clock::now();
+			const std::string elapsedStr = formatDuration(timer.elapsed(now));
+			const auto est = timer.estimatedTotal(now);
+			const std::string estStr = est ? formatDuration(*est) : "--";
+			if (timer.running)
+				ImGui::Text("Elapsed: %s  |  Est. total: %s", elapsedStr.c_str(), estStr.c_str());
+			else
+				ImGui::Text("Elapsed: %s (paused)  |  Est. total: %s", elapsedStr.c_str(), estStr.c_str());
+		}
+		else if (L.compiling())
+		{
+			ImGui::TextDisabled("Compiling kernel...");
+		}
+		else
+		{
+			ImGui::TextDisabled("Elapsed: --  |  Est. total: --");
+		}
 	}
 	{
 		bool traceLogging = (g_logLevel >= LogLevel::Trace);
