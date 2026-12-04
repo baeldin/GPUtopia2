@@ -54,7 +54,7 @@ namespace
 		focus.note(mappingSettingsWindow(L, app.paramExplorer), FocusPanel::Mapping);
 		focus.note(imageSettingsWindow(L), FocusPanel::None);
 		focus.note(flameRenderSettingsWindow(L), FocusPanel::None);
-		focus.note(infoWindow(L, app.nav, font_mono), FocusPanel::None);
+		focus.note(infoWindow(app, font_mono), FocusPanel::None);
 		focus.note(gradientWindow(L), FocusPanel::Gradient);
 		focus.note(layers::drawLayerWindow(app), FocusPanel::Layers);
 		focus.note(paramExplorer::drawExplorerWindow(app), FocusPanel::None);

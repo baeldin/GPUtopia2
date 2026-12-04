@@ -7,6 +7,7 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include "GLFW/glfw3.h"
+#include "app_state.h"
 #include "cl_handler.h"
 #include "gradient.h"
 #include "display.h"
@@ -16,4 +17,4 @@
 void ComputeStatistics(const std::vector<float> timings, float& average, float& median, float& stddev);
 std::vector<float> CreateBinnedHistogram(const std::vector<float> timings, int numBins, float& outMin, float& outMax);
 
-bool infoWindow(FractalLayer& L, fractalNavigationParameters& nav, ImFont* font_mono);
+bool infoWindow(AppState& app, ImFont* font_mono);

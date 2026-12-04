@@ -1,4 +1,5 @@
 #include "info.h"
+#include "layer_manager.h"
 #include "selectFile.h"
 #include "log.h"
 
@@ -68,43 +69,226 @@ std::vector<float> CreateBinnedHistogram(const std::vector<float> timings, int n
 	return bins;
 }
 
-bool infoWindow(FractalLayer& L, fractalNavigationParameters& nav, ImFont* font_mono)
+namespace
 {
-	clFractal& cf = L.cf;
-	//static ImGuiIO& io = ImGui::GetIO();
-	ImGui::Begin("Info");
-	// 1. Progress bar (execution progress) and render timer
+	bool isLayerInProgress(const FractalLayer& L, const bool effectivelyVisible)
 	{
-		const float progress = (cf.image.target_sample_count > 0)
-			? static_cast<float>(cf.image.current_sample_count) / cf.image.target_sample_count
-			: 0.0f;
-		ImGui::Text("Execution progress: %u / %u", cf.image.current_sample_count, cf.image.target_sample_count);
-		ImGui::ProgressBar(progress, ImVec2(0.0f, 0.0f));
+		if (L.pendingRemoval)
+			return false;
+		if (L.compiling())
+			return true;
+		if (L.hasError())
+			return false;
+		if (!effectivelyVisible)
+			return L.jobsInFlight > 0 && !L.renderTimer.finished;
+		if (L.needsStartup)
+			return true;
+		return L.cf.image.current_sample_count < L.cf.image.target_sample_count;
+	}
 
-		const RenderTimer& timer = L.renderTimer;
-		if (timer.finished)
+	void drawLayerProgressBar(const FractalLayer& li, const bool effectivelyVisible,
+		const bool isActive, const bool multiLayer, const RenderTimer::TimePoint now)
+	{
+		const clFractalImage& img = li.cf.image;
+		const RenderTimer& timer = li.renderTimer;
+		const float progress = (img.target_sample_count > 0)
+			? std::clamp(static_cast<float>(img.current_sample_count) / img.target_sample_count, 0.0f, 1.0f)
+			: 0.0f;
+
+		std::string overlay;
+		ImVec4 barColor(0.20f, 0.44f, 0.72f, 0.90f); // rendering: legible blue
+		if (li.compiling())
 		{
-			const std::string totalStr = formatDuration(timer.finalSeconds);
-			ImGui::Text("Total: %s", totalStr.c_str());
+			overlay = "Compiling...";
+			barColor = ImVec4(0.45f, 0.38f, 0.18f, 0.90f);
+		}
+		else if (li.hasError())
+		{
+			overlay = "Error";
+			barColor = ImVec4(0.62f, 0.20f, 0.20f, 0.90f);
+		}
+		else if (timer.finished)
+		{
+			overlay = std::to_string(img.current_sample_count) + "/" +
+				std::to_string(img.target_sample_count) + "  |  Total " +
+				formatDuration(timer.finalSeconds);
+			barColor = ImVec4(0.19f, 0.48f, 0.28f, 0.90f); // done: legible green
 		}
 		else if (timer.started)
 		{
-			const auto now = RenderTimer::Clock::now();
 			const std::string elapsedStr = formatDuration(timer.elapsed(now));
-			const auto est = timer.estimatedTotal(now);
-			const std::string estStr = est ? formatDuration(*est) : "--";
 			if (timer.running)
-				ImGui::Text("Elapsed: %s  |  Est. total: %s", elapsedStr.c_str(), estStr.c_str());
+			{
+				const auto est = timer.estimatedTotal(now);
+				const std::string estStr = est ? ("~" + formatDuration(*est)) : "--";
+				overlay = std::to_string(img.current_sample_count) + "/" +
+					std::to_string(img.target_sample_count) + "  |  " +
+					elapsedStr + " / " + estStr;
+			}
 			else
-				ImGui::Text("Elapsed: %s (paused)  |  Est. total: %s", elapsedStr.c_str(), estStr.c_str());
-		}
-		else if (L.compiling())
-		{
-			ImGui::TextDisabled("Compiling kernel...");
+			{
+				overlay = std::to_string(img.current_sample_count) + "/" +
+					std::to_string(img.target_sample_count) + "  |  " +
+					elapsedStr + " (paused)";
+				barColor = ImVec4(0.35f, 0.35f, 0.38f, 0.90f);
+			}
 		}
 		else
 		{
-			ImGui::TextDisabled("Elapsed: --  |  Est. total: --");
+			overlay = std::to_string(img.current_sample_count) + "/" +
+				std::to_string(img.target_sample_count) + "  |  " +
+				(effectivelyVisible ? "queued" : "hidden");
+			barColor = ImVec4(0.35f, 0.35f, 0.38f, 0.90f);
+		}
+
+		ImGui::PushStyleColor(ImGuiCol_PlotHistogram, barColor);
+		ImGui::ProgressBar(li.compiling() ? 0.0f : progress, ImVec2(-FLT_MIN, 0.0f), overlay.c_str());
+		ImGui::PopStyleColor();
+
+		if (ImGui::IsItemHovered())
+		{
+			ImGui::BeginTooltip();
+			if (multiLayer)
+				ImGui::Text("%s%s", li.name.c_str(), isActive ? " (active)" : "");
+			ImGui::Text("Samples: %u / %u (%.1f%%)",
+				img.current_sample_count, img.target_sample_count, progress * 100.0f);
+			if (li.compiling())
+				ImGui::TextUnformatted("Status: Compiling kernel...");
+			else if (li.hasError())
+				ImGui::TextUnformatted("Status: Error");
+			else if (timer.finished)
+				ImGui::Text("Total: %s", formatDuration(timer.finalSeconds).c_str());
+			else if (timer.started)
+			{
+				const auto est = timer.estimatedTotal(now);
+				ImGui::Text("Elapsed: %s%s", formatDuration(timer.elapsed(now)).c_str(),
+					timer.running ? "" : " (paused)");
+				ImGui::Text("Est. total: %s", est ? formatDuration(*est).c_str() : "--");
+			}
+			else
+				ImGui::Text("Status: %s", effectivelyVisible ? "Queued" : "Hidden");
+			ImGui::EndTooltip();
+		}
+	}
+
+	void drawLayerProgressList(AppState& app, const std::vector<int>& indices,
+		const char* tableId, const bool multiLayer, const RenderTimer::TimePoint now)
+	{
+		if (indices.empty())
+			return;
+		if (!multiLayer)
+		{
+			const int idx = indices.front();
+			const FractalLayer& li = *app.layers[idx];
+			drawLayerProgressBar(li, layers::isEffectivelyVisible(app, li), idx == app.activeLayer, false, now);
+			return;
+		}
+
+		float nameColWidth = 64.0f;
+		for (const int idx : indices)
+			nameColWidth = std::max(nameColWidth, ImGui::CalcTextSize(app.layers[idx]->name.c_str()).x + 12.0f);
+		nameColWidth = std::clamp(nameColWidth, 64.0f, 130.0f);
+
+		if (ImGui::BeginTable(tableId, 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoBordersInBody))
+		{
+			ImGui::TableSetupColumn("Layer", ImGuiTableColumnFlags_WidthFixed, nameColWidth);
+			ImGui::TableSetupColumn("Progress", ImGuiTableColumnFlags_WidthStretch);
+			for (const int idx : indices)
+			{
+				const FractalLayer& li = *app.layers[idx];
+				const bool isActive = (idx == app.activeLayer);
+				const bool effVis = layers::isEffectivelyVisible(app, li);
+				ImGui::PushID(static_cast<int>(li.id));
+				ImGui::TableNextRow();
+
+				ImGui::TableSetColumnIndex(0);
+				ImGui::AlignTextToFramePadding();
+				if (ImGui::Selectable(li.name.c_str(), isActive))
+				{
+					app.activeLayer = idx;
+					app.selectedGroupId = 0;
+				}
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("%s%s", li.name.c_str(), isActive ? " (active)" : " (click to select)");
+
+				ImGui::TableSetColumnIndex(1);
+				drawLayerProgressBar(li, effVis, isActive, true, now);
+				ImGui::PopID();
+			}
+			ImGui::EndTable();
+		}
+	}
+}
+
+bool infoWindow(AppState& app, ImFont* font_mono)
+{
+	FractalLayer& L = app.active();
+	fractalNavigationParameters& nav = app.nav;
+	clFractal& cf = L.cf;
+	//static ImGuiIO& io = ImGui::GetIO();
+	ImGui::Begin("Info");
+	// 1. Compact per-layer render progress and timers
+	{
+		const auto now = RenderTimer::Clock::now();
+		std::vector<int> inProgress;
+		std::vector<int> idle;
+		int liveLayerCount = 0;
+		for (int i = static_cast<int>(app.layers.size()) - 1; i >= 0; --i)
+		{
+			const FractalLayer& li = *app.layers[i];
+			if (li.pendingRemoval) continue;
+			liveLayerCount++;
+			const bool effVis = layers::isEffectivelyVisible(app, li);
+			if (isLayerInProgress(li, effVis))
+				inProgress.push_back(i);
+			else
+				idle.push_back(i);
+		}
+
+		const bool multiLayer = (liveLayerCount > 1);
+		if (!inProgress.empty())
+		{
+			drawLayerProgressList(app, inProgress, "##render_active", multiLayer, now);
+			if (!idle.empty())
+			{
+				char label[64];
+				std::snprintf(label, sizeof(label), "Idle / Completed (%zu)###idle_layers", idle.size());
+				if (ImGui::TreeNode(label))
+				{
+					drawLayerProgressList(app, idle, "##render_idle", multiLayer, now);
+					ImGui::TreePop();
+				}
+			}
+		}
+		else if (!idle.empty())
+		{
+			// Nothing is currently rendering: keep the active layer visible so its
+			// final render total stays on screen, and collapse any remaining layers.
+			std::vector<int> primary;
+			std::vector<int> others;
+			for (const int idx : idle)
+			{
+				if (idx == app.activeLayer)
+					primary.push_back(idx);
+				else
+					others.push_back(idx);
+			}
+			if (primary.empty())
+			{
+				primary.push_back(others.front());
+				others.erase(others.begin());
+			}
+			drawLayerProgressList(app, primary, "##render_primary", multiLayer, now);
+			if (!others.empty())
+			{
+				char label[64];
+				std::snprintf(label, sizeof(label), "Other layers (%zu)###idle_layers", others.size());
+				if (ImGui::TreeNode(label))
+				{
+					drawLayerProgressList(app, others, "##render_idle", multiLayer, now);
+					ImGui::TreePop();
+				}
+			}
 		}
 	}
 	{
