@@ -1,0 +1,122 @@
+{
+    "format": "GPUtopia2 layer stack",
+    "version": 2,
+    "activeLayer": 0,
+    "layers": [
+        {
+            "name": "Layer 0",
+            "visible": true,
+            "opacity": 1.0,
+            "blend": "Normal",
+            "linkedNavigation": true,
+            "fractal": {
+                "params": {
+                    "fractalParameterMaps": {
+                        "integerParameters": {},
+                        "boolParameters": {},
+                        "realParameters": {},
+                        "complexParameters": {
+                            "exponent": [
+                                {
+                                    "x": 2.0,
+                                    "y": 0.0
+                                },
+                                0
+                            ]
+                        },
+                        "enumParameters": {
+                            "test": [
+                                {
+                                    "value": 0,
+                                    "labels": [
+                                        "Two",
+                                        "Three",
+                                        "ExponentArgument"
+                                    ]
+                                },
+                                1
+                            ]
+                        }
+                    },
+                    "outsideColoringParameterMaps": {
+                        "integerParameters": {},
+                        "boolParameters": {},
+                        "realParameters": {
+                            "colorDensity": [
+                                1.0,
+                                3
+                            ]
+                        },
+                        "complexParameters": {},
+                        "enumParameters": {}
+                    },
+                    "insideColoringParameterMaps": {
+                        "integerParameters": {},
+                        "boolParameters": {},
+                        "realParameters": {
+                            "colorDensity": [
+                                1.0,
+                                2
+                            ]
+                        },
+                        "complexParameters": {},
+                        "enumParameters": {}
+                    }
+                },
+                "image": {
+                    "center": {
+                        "x": 0.0,
+                        "y": 0.0
+                    },
+                    "zoom": 1.0,
+                    "angle": 0.0,
+                    "size": {
+                        "x": 1280,
+                        "y": 720
+                    },
+                    "targetQuality": 19,
+                    "span": {
+                        "x": 4.0,
+                        "y": 2.25
+                    }
+                },
+                "fractalCLfragmentFile": "clFragments/fractalFormulas/mandelbrot.cl",
+                "outsideColoringCLfragmentFile": "clFragments/coloringAlgorithms/by_iteration.cl",
+                "insideColoringCLfragmentFile": "clFragments/coloringAlgorithms/gaussian_integer.cl",
+                "useDouble": false,
+                "mode": 0,
+                "maxIter": 100,
+                "bailout": 4.0,
+                "frs": {
+                    "brightness": 4.0,
+                    "gamma": 2.0,
+                    "vibrancy": 1.0
+                },
+                "flamePointSelection": 0,
+                "flameWarmup": 0,
+                "gradCont": {
+                    "name": "Unnamed Gradient",
+                    "length": 400,
+                    "colors": [
+                        16777197,
+                        13478226,
+                        0,
+                        591693,
+                        855453,
+                        5278714,
+                        12975604
+                    ],
+                    "indices": [
+                        0,
+                        33,
+                        122,
+                        152,
+                        199,
+                        286,
+                        376
+                    ]
+                }
+            }
+        }
+    ]
+}

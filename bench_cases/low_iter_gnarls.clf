@@ -1,0 +1,236 @@
+{
+    "format": "GPUtopia2 layer stack",
+    "version": 2,
+    "activeLayer": 0,
+    "layers": [
+        {
+            "name": "Layer 0",
+            "visible": true,
+            "opacity": 1.0,
+            "blend": "Normal",
+            "linkedNavigation": true,
+            "fractal": {
+                "params": {
+                    "fractalParameterMaps": {
+                        "integerParameters": {},
+                        "boolParameters": {},
+                        "realParameters": {
+                            "N1": [
+                                3.0,
+                                3
+                            ],
+                            "N2": [
+                                3.0,
+                                10
+                            ],
+                            "N3": [
+                                3.0,
+                                17
+                            ],
+                            "c1": [
+                                0.1,
+                                1
+                            ],
+                            "c2": [
+                                0.1,
+                                8
+                            ],
+                            "c3": [
+                                0.1,
+                                15
+                            ],
+                            "f1": [
+                                1.0,
+                                2
+                            ],
+                            "f2": [
+                                1.0,
+                                9
+                            ],
+                            "f3": [
+                                1.0,
+                                16
+                            ],
+                            "rot1": [
+                                0.0,
+                                5
+                            ],
+                            "rot2": [
+                                0.0,
+                                12
+                            ],
+                            "rot3": [
+                                0.0,
+                                19
+                            ],
+                            "roundShift1": [
+                                2.5,
+                                6
+                            ],
+                            "roundShift2": [
+                                2.5,
+                                13
+                            ],
+                            "roundShift3": [
+                                2.5,
+                                20
+                            ],
+                            "scale": [
+                                5.0,
+                                21
+                            ]
+                        },
+                        "complexParameters": {
+                            "shift1": [
+                                {
+                                    "x": 0.0,
+                                    "y": 0.0
+                                },
+                                4
+                            ],
+                            "shift2": [
+                                {
+                                    "x": 0.0,
+                                    "y": 0.0
+                                },
+                                11
+                            ],
+                            "shift3": [
+                                {
+                                    "x": 0.0,
+                                    "y": 0.0
+                                },
+                                18
+                            ]
+                        },
+                        "enumParameters": {
+                            "Type1": [
+                                {
+                                    "value": 0,
+                                    "labels": [
+                                        "Square",
+                                        "Trignarls",
+                                        "Pentarls",
+                                        "Round"
+                                    ]
+                                },
+                                0
+                            ],
+                            "Type2": [
+                                {
+                                    "value": 1,
+                                    "labels": [
+                                        "Square",
+                                        "Trignarls",
+                                        "Pentarls",
+                                        "Round"
+                                    ]
+                                },
+                                7
+                            ],
+                            "Type3": [
+                                {
+                                    "value": 2,
+                                    "labels": [
+                                        "Square",
+                                        "Trignarls",
+                                        "Pentarls",
+                                        "Round"
+                                    ]
+                                },
+                                14
+                            ],
+                            "numericalMethod": [
+                                {
+                                    "value": 0,
+                                    "labels": [
+                                        "Midpoint",
+                                        "RK4"
+                                    ]
+                                },
+                                22
+                            ]
+                        }
+                    },
+                    "outsideColoringParameterMaps": {
+                        "integerParameters": {},
+                        "boolParameters": {},
+                        "realParameters": {
+                            "colorDensity": [
+                                1.0,
+                                24
+                            ]
+                        },
+                        "complexParameters": {},
+                        "enumParameters": {}
+                    },
+                    "insideColoringParameterMaps": {
+                        "integerParameters": {},
+                        "boolParameters": {},
+                        "realParameters": {
+                            "colorDensity": [
+                                0.2,
+                                23
+                            ]
+                        },
+                        "complexParameters": {},
+                        "enumParameters": {}
+                    }
+                },
+                "image": {
+                    "center": {
+                        "x": 7.307422777428091,
+                        "y": -2.867469697471782
+                    },
+                    "zoom": 0.0632917657494545,
+                    "angle": 0.0,
+                    "size": {
+                        "x": 1280,
+                        "y": 720
+                    },
+                    "targetQuality": 13,
+                    "span": {
+                        "x": 63.19937439941744,
+                        "y": 35.54964809967231
+                    }
+                },
+                "fractalCLfragmentFile": "clFragments/fractalFormulas/gnarl_switch4scaleD.cl",
+                "outsideColoringCLfragmentFile": "clFragments/coloringAlgorithms/by_iteration.cl",
+                "insideColoringCLfragmentFile": "clFragments/coloringAlgorithms/dist.cl",
+                "useDouble": false,
+                "mode": 0,
+                "maxIter": 15,
+                "bailout": 4900.0,
+                "frs": {
+                    "brightness": 4.0,
+                    "gamma": 2.0,
+                    "vibrancy": 1.0
+                },
+                "flamePointSelection": 0,
+                "flameWarmup": 0,
+                "gradCont": {
+                    "name": "Unnamed Gradient",
+                    "length": 400,
+                    "colors": [
+                        16777197,
+                        13478226,
+                        0,
+                        591693,
+                        855453,
+                        5278714,
+                        12975604
+                    ],
+                    "indices": [
+                        0,
+                        33,
+                        122,
+                        152,
+                        199,
+                        286,
+                        376
+                    ]
+                }
+            }
+        }
+    ]
+}

@@ -373,6 +373,7 @@ FodyWeavers.xsd
 vcpkg_installed/
 /GPUtopia2/imgui.ini
 *.clf
+!bench_cases/*.clf
 /GPUtopia2/clFragments/fractalFormulas/wide pentarls
 
 /GPUtopia2/release alpha 1
