@@ -623,7 +623,12 @@ def main() -> int:
             cmd.append("--no-device-warmup")
         cmd.extend(str(c) for c in cases)
 
-        proc = subprocess.run(cmd, check=False)
+        bench_env = os.environ.copy()
+        if platform.system() == "Linux" and "RUSTICL_FEATURES" not in bench_env:
+            # Mesa's rusticl disables cl_khr_fp64 unless opted in; ignored by other ICDs.
+            bench_env["RUSTICL_FEATURES"] = "fp64"
+
+        proc = subprocess.run(cmd, env=bench_env, check=False)
         if proc.returncode == 77:
             print("Benchmark skipped: no usable OpenCL device available.", file=sys.stderr)
             return 77
