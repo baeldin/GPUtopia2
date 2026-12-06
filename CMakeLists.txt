@@ -224,3 +224,10 @@ if(GPUTOPIA2_BUILD_TESTS)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2
         VERBATIM)
 endif()
+
+# --- Benchmarks ---
+option(GPUTOPIA2_BUILD_BENCHMARKS "Build the headless benchmark runner" ON)
+if(GPUTOPIA2_BUILD_BENCHMARKS)
+    add_executable(fractal_bench benchmarks/fractal_bench.cpp)
+    target_link_libraries(fractal_bench PRIVATE GPUtopia2Core)
+endif()
