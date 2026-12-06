@@ -146,15 +146,10 @@ __constant real fVar_isqrt3 = 0.577350269189625764509148780501957455647601751270
 __constant real fVar_isqrt3x2 = 1.15470053837925152901829756100391491129520350254025375203720465296795534460;
 real2 fFunc_trignarl_func(const complex z)
 {
-    real fFunc_f = sin(fVar_isqrt3x2 * z.x);
-    real g = sin(fVar_isqrt3 * z.x + z.y);
-    real h = sin(fVar_isqrt3 * z.x - z.y);
-    real gy = cos(fVar_isqrt3 * z.x + z.y);
-    real hy = -cos(fVar_isqrt3 * z.x - z.y);
-    real fx = 2. * fVar_isqrt3 * cos(fVar_isqrt3x2 * z.x);
-    real gx = fVar_isqrt3 * cos(fVar_isqrt3 * z.x + z.y);
-    real hx = fVar_isqrt3 * cos(fVar_isqrt3 * z.x - z.y);
-    return (real2)(fFunc_f*gy*h + fFunc_f*g*hy, -(fx*g*h + fFunc_f*gx*h + fFunc_f*g*hx));
+    real cu, cv;
+    const real su = sincos(fVar_isqrt3x2 * z.x, &cu);
+    const real sv = sincos((real)2. * z.y, &cv);
+    return (real2)(-su * sv, fVar_isqrt3 * (cu * (cu - cv) - su * su));
 }
 complex fFunc_RK4_tri(complex v, real h)
 {

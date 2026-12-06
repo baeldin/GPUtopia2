@@ -80,11 +80,11 @@ real2 __attribute__((overloadable)) gaussian_tent(const real2 v) {
 }
 
 inline float2 gaussian_tent_f(const float2 v) {
-    const float fx = clamp(2.f * v.x - 1.f, -0.9999f, 0.9999f);
-    const float fy = clamp(2.f * v.y - 1.f, -0.9999f, 0.9999f);
-    return (float2)(
-        fx == 0.f ? 0.f : 1.41421356237f * erfinv_f(fx),
-        fy == 0.f ? 0.f : 1.41421356237f * erfinv_f(fy));
+    // Box-Muller transform: branchless exact 2D N(0, I) from uniform (v.x, v.y) in [0,1)^2.
+    // Clamping v.x >= 5e-4f matches the ~3.9-sigma truncation of erfinv_f clamp(±0.9999).
+    const float r = native_sqrt(-2.f * native_log(fmax(v.x, 5e-4f)));
+    const float phi = 6.28318530718f * v.y;
+    return (float2)(r * native_cos(phi), r * native_sin(phi));
 }
 
 // Hash function for 64 bit uint
