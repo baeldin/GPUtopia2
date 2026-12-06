@@ -56,6 +56,8 @@ void clCore::setQueue()
 std::string buildSpecializationFlags(const clFractal& cf)
 {
     std::string flags;
+    flags += " -DSPEC_FRACTAL_MODE=" + std::to_string(cf.mode);
+    flags += " -DSPEC_FLAME_POINT_SELECTION=" + std::to_string(cf.flamePointSelection);
     auto addEnums = [&](const char* prefix, const parameterMapEnum& m) {
         for (const auto& [name, entry] : m)
         {
@@ -66,15 +68,47 @@ std::string buildSpecializationFlags(const clFractal& cf)
             flags += std::to_string(entry.first.value);
         }
     };
+    // Specialize complex parameters when imag == 0: exact small integers 0..4
+    // let cpow() collapse to pure multiplication (no transcendental/FP64 bloat),
+    // and any real-only value drops the general complex-exponent branch.
+    // Non-real values share the unspecialized generic kernel so slider drags
+    // do not thrash the specialization cache.
+    auto addComplexSpecs = [&](const char* prefix, const parameterMapComplex& m) {
+        for (const auto& [name, entry] : m)
+        {
+            const Complex<double>& v = entry.first;
+            if (v.y != 0.0)
+                continue;
+            if (v.x >= 0.0 && v.x <= 4.0 && std::floor(v.x) == v.x)
+            {
+                flags += " -DSPEC_";
+                flags += prefix;
+                flags += name;
+                flags += "_INT=";
+                flags += std::to_string(static_cast<int>(v.x));
+            }
+            else
+            {
+                flags += " -DSPEC_";
+                flags += prefix;
+                flags += name;
+                flags += "_REAL";
+            }
+        }
+    };
     addEnums("fPar_", cf.params.fractalParameterMaps.enumParameters);
     addEnums("ciPar_", cf.params.insideColoringParameterMaps.enumParameters);
     addEnums("coPar_", cf.params.outsideColoringParameterMaps.enumParameters);
+    addComplexSpecs("fPar_", cf.params.fractalParameterMaps.complexParameters);
+    addComplexSpecs("ciPar_", cf.params.insideColoringParameterMaps.complexParameters);
+    addComplexSpecs("coPar_", cf.params.outsideColoringParameterMaps.complexParameters);
     for (size_t i = 0; i < cf.mappings.size(); ++i)
     {
         if (!cf.mappings[i].enabled)
             continue;
         const std::string prefix = "m" + std::to_string(i) + "Par_";
         addEnums(prefix.c_str(), cf.mappings[i].params.enumParameters);
+        addComplexSpecs(prefix.c_str(), cf.mappings[i].params.complexParameters);
     }
     return flags;
 }
@@ -89,8 +123,8 @@ cl_int clCore::compileNewKernel(clKernelContainer& kc, const std::string& fullCL
     // Avoid -cl-finite-math-only (and thus -cl-fast-relaxed-math) because
     // diverging orbits can produce Inf/NaN before bailout.
     std::string buildOpts = useDouble
-        ? "-cl-std=CL2.0 -cl-unsafe-math-optimizations"
-        : "-cl-std=CL2.0 -cl-unsafe-math-optimizations -cl-single-precision-constant";
+        ? "-cl-std=CL2.0 -cl-unsafe-math-optimizations -cl-denorms-are-zero"
+        : "-cl-std=CL2.0 -cl-unsafe-math-optimizations -cl-denorms-are-zero -cl-single-precision-constant";
     buildOpts += extraFlags;
     kc.errors.compileError = kc.program.build({ this->device }, buildOpts.c_str());
     if (kc.errors.compileError != CL_SUCCESS) {

@@ -8,7 +8,11 @@ real2 absf2(const real2 x) { return fabs(x); }
 real __attribute__((overloadable)) tent(real x) {
     x = (real)2.f * x - (real)1.f;
     if (x == (real)0.f) { return (real)0.f; }
+#ifdef USE_DOUBLE
     return copysign((real)1.f - sqrt(fabs(x)), -x);
+#else
+    return copysign(1.f - native_sqrt(fabs(x)), -x);
+#endif
 }
 
 real2 __attribute__((overloadable)) tent(const real2 v) {
@@ -31,7 +35,7 @@ real2 disc(const real2 v) {
 // Coefficients are single-precision; always compute in float to avoid slow
 // FP64 log/sqrt/polynomial ops during subpixel/Gaussian sample generation.
 float erfinv_f(float x) {
-    float w = -log((1.f - x) * (1.f + x));
+    float w = -native_log((1.f - x) * (1.f + x));
     float p;
     if (w < 5.f) {
         w = w - 2.5f;
@@ -45,7 +49,7 @@ float erfinv_f(float x) {
         p = 0.246640727f + p * w;
         p = 1.50140941f + p * w;
     } else {
-        w = sqrt(w) - 3.f;
+        w = native_sqrt(w) - 3.f;
         p = -0.000200214257f;
         p = 0.000100950558f + p * w;
         p = 0.00134934322f + p * w;

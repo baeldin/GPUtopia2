@@ -7,10 +7,10 @@ __loop:
 			if (iter >= flameWarmup)
 			{
 				int2 xy = revert_complex_coordinates_fast(z, complex_subplane.xy, rot_conj, inv_cz_scale, half_img_m1);
-				if (xy.x < image_size.x && xy.x >= 0 && xy.y < image_size.y && xy.y >= 0)
+				if ((uint)xy.x < (uint)image_size.x && (uint)xy.y < (uint)image_size.y)
 				{
 					int pixelIndex = (image_size.y - 1 - xy.y) * image_size.x + xy.x;
-					int4 col = getColor(gradient, @colorDensity * (float)iter / (float)maxIterations, nColors);
+					int4 col = getColor(gradient, @colorDensity * (float)iter * inv_max_iter, nColors);
 					setColor(colorsRGBA, col, pixelIndex);
 				}
 			}

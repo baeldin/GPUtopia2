@@ -102,15 +102,10 @@ real2 trignarl_func(const complex z)
 {
     const real isqrt3 = 0.577350269189625764509148780501957455;
     const real isqrt3x2 = 1.154700538379251529018297561003914911;
-    const real is3x = isqrt3 * z.x;
-    real cf, cg, ch;
-    const real f = sincos(isqrt3x2 * z.x, &cf);
-    const real g = sincos(is3x + z.y, &cg);
-    const real h = sincos(is3x - z.y, &ch);
-    const real fx = (real)2. * isqrt3 * cf;
-    const real gx = isqrt3 * cg;
-    const real hx = isqrt3 * ch;
-    return (real2)(f * (cg * h - g * ch), -(fx * g * h + f * (gx * h + g * hx)));
+    real cu, cv;
+    const real su = sincos(isqrt3x2 * z.x, &cu);
+    const real sv = sincos((real)2. * z.y, &cv);
+    return (real2)(-su * sv, isqrt3 * (cu * (cu - cv) - su * su));
 }
 complex RK4_tri(const complex v, const real h)
 {

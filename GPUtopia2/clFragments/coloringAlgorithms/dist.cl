@@ -7,7 +7,8 @@ __init:
 __loop:
 //=========| coloring loop
 			// empty for smooth mandelbrot
-			d += length(z - z_old);
+			complex dz = z - z_old;
+			d += sqrt(dot(dz, dz));
 			z_old = z;
 __final:
 //=====| coloring final

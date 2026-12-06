@@ -97,8 +97,11 @@ int2 revert_complex_coordinates(const real2 z, const int2 img_size, const real4 
 inline int2 revert_complex_coordinates_fast(const real2 z, const real2 center, const real2 rot_conj,
     const real2 inv_scale, const real2 half_img_m1)
 {
-    const complex z_tmp = cmul(z - center, rot_conj);
-    return convert_int2(floor(z_tmp * inv_scale + half_img_m1));
+    const float2 dz = convert_float2(z - center);
+    const float2 row0 = (float2)((float)(rot_conj.x * inv_scale.x), (float)(-rot_conj.y * inv_scale.x));
+    const float2 row1 = (float2)((float)(rot_conj.y * inv_scale.y), (float)(rot_conj.x * inv_scale.y));
+    const float2 hm = convert_float2(half_img_m1);
+    return convert_int2(floor((float2)(dot(dz, row0), dot(dz, row1)) + hm));
 }
 
 __kernel void computeLoop(
@@ -115,17 +118,35 @@ __kernel void computeLoop(
 #else
     __global uint* colorsRGBA,  // 8:  output R
 #endif
-    const int flamePointSelection,     // 9: discard points, used for flame
+    const int flamePointSelection_arg, // 9: discard points, used for flame
     const int flameWarmup,             // 10: warmup before splatting flame samples
-    const int mode,                    // 11: mode (0 = escape time, 1 = flame)
+    const int mode_arg,                // 11: mode (0 = escape time, 1 = flame)
     const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
-    const complex fPar_exponent,
+    const complex fPar_exponent_arg,
     const real ciPar_colorDensity,
     const real coPar_colorDensity)
 {
+#ifdef SPEC_FLAME_POINT_SELECTION
+    const int flamePointSelection = SPEC_FLAME_POINT_SELECTION;
+#else
+    const int flamePointSelection = flamePointSelection_arg;
+#endif
+#ifdef SPEC_FRACTAL_MODE
+    const int mode = SPEC_FRACTAL_MODE;
+#else
+    const int mode = mode_arg;
+#endif
+#ifdef SPEC_fPar_exponent_INT
+    const complex fPar_exponent = (complex)((real)(SPEC_fPar_exponent_INT), (real)0);
+#elif defined(SPEC_fPar_exponent_REAL)
+    const complex fPar_exponent = (complex)(fPar_exponent_arg.x, (real)0);
+#else
+    const complex fPar_exponent = fPar_exponent_arg;
+#endif
 
     const int sample_count = sampling.y - sampling.x;
     const int offset_fac = min(1, sampling.z - 1);
+    const float inv_max_iter = 1.f / (float)maxIterations;
     const real2 px_scale = (real2)(complex_subplane.z / (real)image_size.x, complex_subplane.w / (real)image_size.y);
     const real2 half_span = (real2)(complex_subplane.z * (real)0.5, complex_subplane.w * (real)0.5);
     const real2 rot_conj = conj(rot);
@@ -156,12 +177,16 @@ __kernel void computeLoop(
     barrier(CLK_LOCAL_MEM_FENCE);
 
     const ulong bandSlots = (ulong)(band_info.y << 3) * (ulong)image_size.x;
-    const ulong totalWork = bandSlots * (ulong)sample_count;
+    const int chunk_size = max(1, min(sample_count, 8));
+    const uint chunks_per_pixel = (uint)((sample_count + chunk_size - 1) / chunk_size);
+    const ulong totalChunks = bandSlots * (ulong)chunks_per_pixel;
     const ulong numGroups = (ulong)get_num_groups(0);
     const ulong gid = (ulong)get_group_id(0);
-    const ulong groupStart = (totalWork * gid) / numGroups;
-    const ulong groupEnd = (totalWork * (gid + 1ul)) / numGroups;
+    const ulong groupStart = (totalChunks * gid) / numGroups;
+    const ulong groupEnd = (totalChunks * (gid + 1ul)) / numGroups;
     const uint groupCount = (uint)(groupEnd - groupStart);
+    const int totalPixels = image_size.x * image_size.y;
+    const int bandBasePixel = (band_info.x << 3) * image_size.x;
 
     bool active = false;
     bool splatting = false;
@@ -170,11 +195,13 @@ __kernel void computeLoop(
     int pixelIdx = 0;
     int x = 0;
     int y = 0;
+    int s_cur = 0;
+    int s_end = 0;
+    ulong2 r2_state = (ulong2)(0ul, 0ul);
     real2 z0 = (real2)((real)0, (real)0);
     complex z;
 
     real ciVar_min_distance;
-    real ciVar_d;
 
 
 
@@ -183,79 +210,107 @@ __kernel void computeLoop(
         if (!active)
         {
             bool gotWork = false;
-            while (true)
+            if (s_cur < s_end)
             {
-                const uint localIdx = atomic_fetch_add_explicit(&wgNext, 1u, memory_order_relaxed, memory_scope_work_group);
-                if (localIdx >= groupCount)
-                    break;
-                const ulong workIdx = groupStart + (ulong)localIdx;
-                uint pSlot;
-                int s;
-                if (sample_count == 1)
-                {
-                    pSlot = (uint)workIdx;
-                    s = sampling.x;
-                }
-                else if (totalWork <= 0xFFFFFFFFul)
-                {
-                    const uint w32 = (uint)workIdx;
-                    pSlot = w32 / (uint)sample_count;
-                    s = sampling.x + (int)(w32 - pSlot * (uint)sample_count);
-                }
-                else
-                {
-                    const ulong p64 = workIdx / (ulong)sample_count;
-                    pSlot = (uint)p64;
-                    s = sampling.x + (int)(workIdx - p64 * (ulong)sample_count);
-                }
-                const int localY = (int)(pSlot / (uint)image_size.x);
-                x = (int)(pSlot - (uint)localY * (uint)image_size.x);
-                const int localTileRow = localY >> 3;
-                const int ty = localY & 7;
-                const int seqTileRow = band_info.x + localTileRow;
-                const int tileRow = (band_info.z == 1)
-                    ? seqTileRow
-                    : (int)(((uint)seqTileRow * (uint)band_info.z) % (uint)numTileRows);
-                const int row = (tileRow << 3) + ty;
-                if (row >= image_size.y)
-                    continue;
-                pixelIdx = row * image_size.x + x;
-                y = (image_size.y - 1) - row;
-                real2 sample_position;
-                if (need_r2)
-                {
-                    const real2 R2 = R2_offset((uint)pixelIdx, (uint)s);
-                    if (mode == 2)
-                        sample_position = image_center_px + gaussian_sigma * gaussian_tent(R2);
-                    else
-                        sample_position = (real2)(x, y) + (real2)(tent(R2.x), tent(R2.y));
-                }
-                else
-                {
-                    sample_position = (real2)(x, y);
-                }
-                z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
-                
-    z = z0;
-
-                if (flamePointSelection > 0)
-                {
-                    splatting = false;
-                }
-                else
-                {
-    ciVar_min_distance = 1e20;
-
-
-                    splatting = true;
-                }
-                iter = 0;
-                bailedOut = false;
                 gotWork = true;
-                break;
+            }
+            else
+            {
+                while (true)
+                {
+                    const uint localIdx = atomic_fetch_add_explicit(&wgNext, 1u, memory_order_relaxed, memory_scope_work_group);
+                    if (localIdx >= groupCount)
+                        break;
+                    const ulong chunkIdx = groupStart + (ulong)localIdx;
+                    uint pSlot;
+                    if (chunks_per_pixel == 1u)
+                    {
+                        pSlot = (uint)chunkIdx;
+                        s_cur = sampling.x;
+                        s_end = sampling.y;
+                    }
+                    else if (totalChunks <= 0xFFFFFFFFul)
+                    {
+                        const uint c32 = (uint)chunkIdx;
+                        pSlot = c32 / chunks_per_pixel;
+                        const int cIdx = (int)(c32 - pSlot * chunks_per_pixel);
+                        s_cur = sampling.x + cIdx * chunk_size;
+                        s_end = min(sampling.y, s_cur + chunk_size);
+                    }
+                    else
+                    {
+                        const ulong p64 = chunkIdx / (ulong)chunks_per_pixel;
+                        pSlot = (uint)p64;
+                        const int cIdx = (int)(chunkIdx - p64 * (ulong)chunks_per_pixel);
+                        s_cur = sampling.x + cIdx * chunk_size;
+                        s_end = min(sampling.y, s_cur + chunk_size);
+                    }
+                    if (band_info.z == 1)
+                    {
+                        pixelIdx = bandBasePixel + (int)pSlot;
+                        if (pixelIdx >= totalPixels)
+                            continue;
+                        if (mode != 2)
+                        {
+                            const int row = pixelIdx / image_size.x;
+                            x = pixelIdx - row * image_size.x;
+                            y = (image_size.y - 1) - row;
+                        }
+                    }
+                    else
+                    {
+                        const int localY = (int)(pSlot / (uint)image_size.x);
+                        x = (int)(pSlot - (uint)localY * (uint)image_size.x);
+                        const int localTileRow = localY >> 3;
+                        const int ty = localY & 7;
+                        const int seqTileRow = band_info.x + localTileRow;
+                        const int tileRow = (int)(((uint)seqTileRow * (uint)band_info.z) % (uint)numTileRows);
+                        const int row = (tileRow << 3) + ty;
+                        if (row >= image_size.y)
+                            continue;
+                        pixelIdx = row * image_size.x + x;
+                        y = (image_size.y - 1) - row;
+                    }
+                    if (need_r2)
+                        r2_state = R2_init((uint)pixelIdx, (uint)s_cur);
+                    gotWork = true;
+                    break;
+                }
             }
             if (!gotWork)
                 break;
+            s_cur++;
+            real2 sample_position;
+            if (need_r2)
+            {
+                const real2 R2 = R2_from_state(r2_state);
+                r2_state += (ulong2)(R2_STEP_X, R2_STEP_Y);
+                if (mode == 2)
+                    sample_position = image_center_px + gaussian_sigma * gaussian_tent(R2);
+                else
+                    sample_position = (real2)(x, y) + (real2)(tent(R2.x), tent(R2.y));
+            }
+            else
+            {
+                sample_position = (real2)(x, y);
+            }
+            z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
+            
+    z = z0;
+
+            if (flamePointSelection > 0)
+            {
+                splatting = false;
+            }
+            else
+            {
+    ciVar_min_distance = 1e20;
+
+
+                splatting = true;
+            }
+            iter = 0;
+            bailedOut = false;
             active = true;
         }
 
@@ -274,11 +329,9 @@ z = cpow(z, fPar_exponent) + z0;
                 {
                     //=========| coloring loop
 			// empty for smooth mandelbrot
-			ciVar_d = length(z - round(z));
-			if (ciVar_d < ciVar_min_distance)
-			{
-				ciVar_min_distance = ciVar_d;
-			}
+			complex ciVar_dz = z - rint(z);
+			real ciVar_d2 = dot(ciVar_dz, ciVar_dz);
+			ciVar_min_distance = fmin(ciVar_min_distance, ciVar_d2);
 			
 
                 }
@@ -299,7 +352,17 @@ bailedOut = (dot(z, z) > bailout);
         {
             if (!splatting)
             {
-                const bool keep = bailedOut ? (flamePointSelection == 1) : (flamePointSelection == 2);
+                const bool keep = bailedOut
+                    ? (flamePointSelection == 1
+#ifdef OUTSIDE_WARMUP_ONLY
+                        && iter > flameWarmup
+#endif
+                      )
+                    : (flamePointSelection == 2
+#ifdef INSIDE_WARMUP_ONLY
+                        && iter > flameWarmup
+#endif
+                      );
                 if (keep)
                 {
     z = z0;
@@ -338,7 +401,7 @@ bailedOut = (dot(z, z) > bailout);
 		// float c = 0.01f * ((float)iter + il * lp - il * log(0.5f * log(dot(z, z))));
 
 		// c = sqrt(c);
-		outColor += getColor(gradient, ciPar_colorDensity * ciVar_min_distance, nColors);
+		outColor += getColor(gradient, ciPar_colorDensity * (float)sqrt(ciVar_min_distance), nColors);
 
                 }
                 if (any(outColor != 0))
@@ -421,7 +484,17 @@ bailedOut = (dot(z, z) > bailout);
 
                     iter++;
                 }
-                use_point = bailedOut ? (flamePointSelection == 1) : (flamePointSelection == 2);
+                use_point = bailedOut
+                    ? (flamePointSelection == 1
+#ifdef OUTSIDE_WARMUP_ONLY
+                        && iter > flameWarmup
+#endif
+                      )
+                    : (flamePointSelection == 2
+#ifdef INSIDE_WARMUP_ONLY
+                        && iter > flameWarmup
+#endif
+                      );
             }
 #endif
             if (use_point)
@@ -432,7 +505,6 @@ complex z = z0;
 
                 //=====| coloring init
         real ciVar_min_distance = 1e20;
-	real ciVar_d;
 
                 //=====| coloring init 
 
@@ -452,11 +524,9 @@ z = cpow(z, fPar_exponent) + z0;
                     {
                         //=========| coloring loop
 			// empty for smooth mandelbrot
-			ciVar_d = length(z - round(z));
-			if (ciVar_d < ciVar_min_distance)
-			{
-				ciVar_min_distance = ciVar_d;
-			}
+			complex ciVar_dz = z - rint(z);
+			real ciVar_d2 = dot(ciVar_dz, ciVar_dz);
+			ciVar_min_distance = fmin(ciVar_min_distance, ciVar_d2);
 			
 
                     }
@@ -468,11 +538,9 @@ z = cpow(z, fPar_exponent) + z0;
 #else
                     //=========| coloring loop
 			// empty for smooth mandelbrot
-			ciVar_d = length(z - round(z));
-			if (ciVar_d < ciVar_min_distance)
-			{
-				ciVar_min_distance = ciVar_d;
-			}
+			complex ciVar_dz = z - rint(z);
+			real ciVar_d2 = dot(ciVar_dz, ciVar_dz);
+			ciVar_min_distance = fmin(ciVar_min_distance, ciVar_d2);
 			
 
                     //=========| coloring loop
@@ -503,7 +571,7 @@ bailedOut = (dot(z, z) > bailout);
 		// float c = 0.01f * ((float)iter + il * lp - il * log(0.5f * log(dot(z, z))));
 
 		// c = sqrt(c);
-		outColor += getColor(gradient, ciPar_colorDensity * ciVar_min_distance, nColors);
+		outColor += getColor(gradient, ciPar_colorDensity * (float)sqrt(ciVar_min_distance), nColors);
 
 		        }
             }

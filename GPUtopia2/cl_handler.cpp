@@ -58,11 +58,58 @@ namespace
 			text.replace(at, marker.size(), replacement);
 	}
 
+	// True if a coloring fragment has empty __init: and __final: sections and its
+	// entire __loop: body is a single `if (iter >= flameWarmup) { ... }` block.
+	// In that case, orbits that finish in <= flameWarmup iterations can skip the
+	// second (splatting) pass completely in flame point-selection mode.
+	bool coloringSkipsBeforeWarmup(const fragment::Result& col)
+	{
+		auto significantTokens = [](const std::string& code) {
+			std::vector<fragment::Token> sig;
+			for (const fragment::Token& t : fragment::tokenize(code))
+			{
+				if (t.kind != fragment::TokenKind::Whitespace &&
+					t.kind != fragment::TokenKind::Newline &&
+					t.kind != fragment::TokenKind::Comment)
+				{
+					sig.push_back(t);
+				}
+			}
+			return sig;
+		};
+		if (!significantTokens(col.sections.at("init")).empty())
+			return false;
+		if (!significantTokens(col.sections.at("final")).empty())
+			return false;
+		const std::vector<fragment::Token> loop = significantTokens(col.sections.at("loop"));
+		// Expect: if ( iter >= flameWarmup ) { ... } with nothing after the closing '}'.
+		if (loop.size() < 8)
+			return false;
+		if (loop[0].text != "if" || loop[1].text != "(" || loop[2].text != "iter" ||
+			loop[3].text != ">" || loop[4].text != "=" || loop[5].text != "flameWarmup" ||
+			loop[6].text != ")" || loop[7].text != "{")
+		{
+			return false;
+		}
+		int depth = 0;
+		for (size_t i = 7; i < loop.size(); ++i)
+		{
+			if (loop[i].text == "{") depth++;
+			else if (loop[i].text == "}")
+			{
+				depth--;
+				if (depth == 0)
+					return (i + 1 == loop.size());
+			}
+		}
+		return false;
+	}
+
 	// Add a fragment's parameters to its parameter maps and to the kernel's
 	// argument list. `index` counts kernel arguments over all three fragments.
-	// Enum parameters are bound via `<kernelName>_arg` and aliased at the top
-	// of computeLoop so the worker can specialize them at compile time with
-	// `-DSPEC_<kernelName>=<value>` without changing the kernel signature.
+	// Enum and complex parameters are bound via `<kernelName>_arg` and aliased
+	// at the top of computeLoop so the worker can specialize them at compile time
+	// with `-DSPEC_<kernelName>*` without changing the kernel signature.
 	void addParameters(const std::vector<fragment::Parameter>& parameters, parameterMaps& maps,
 		int& index, std::string& kernelArguments, std::string& enumSpecializations)
 	{
@@ -82,6 +129,14 @@ namespace
 			case fragment::ParameterType::Complex:
 				maps.complexParameters[p.name] = std::make_pair(Complex<double>(p.real, p.imag), index);
 				type = "complex";
+				argName = p.kernelName + "_arg";
+				enumSpecializations += "#ifdef SPEC_" + p.kernelName + "_INT\n"
+					"    const complex " + p.kernelName + " = (complex)((real)(SPEC_" + p.kernelName + "_INT), (real)0);\n"
+					"#elif defined(SPEC_" + p.kernelName + "_REAL)\n"
+					"    const complex " + p.kernelName + " = (complex)(" + argName + ".x, (real)0);\n"
+					"#else\n"
+					"    const complex " + p.kernelName + " = " + argName + ";\n"
+					"#endif\n";
 				break;
 			case fragment::ParameterType::Enum:
 				maps.enumParameters[p.name] = std::make_pair(enumParameter{ p.integer, p.labels }, index);
@@ -182,9 +237,19 @@ bool clFractal::makeCLCode(const bool newFiles)
 		replaceAll(code, "//@__DOUBLE", "#define USE_DOUBLE");
 	if (this->mode >= 1)
 		replaceAll(code, "//@__MODE", "#define FLAME");
+	std::string warmupFlags;
+	if (this->mode >= 1)
+	{
+		if (coloringSkipsBeforeWarmup(outside))
+			warmupFlags += "#define OUTSIDE_WARMUP_ONLY\n";
+		if (coloringSkipsBeforeWarmup(inside))
+			warmupFlags += "#define INSIDE_WARMUP_ONLY\n";
+	}
 	const bool useLaneRefill = (this->mode >= 1) && formula.initSplittable && inside.initSplittable && outside.initSplittable;
 	if (useLaneRefill)
-		replaceAll(code, "//@__LANE_REFILL", "#define USE_LANE_REFILL");
+		warmupFlags += "#define USE_LANE_REFILL";
+	if (!warmupFlags.empty())
+		replaceAll(code, "//@__LANE_REFILL", warmupFlags);
 	replaceAll(code, "//@__AA", readCLFragmentFromFile("clFragments/anti_aliasing.cl"));
 	replaceAll(code, "//@__COLORING", readCLFragmentFromFile("clFragments/colors.cl"));
 	replaceAll(code, "//@__COMPLEX", readCLFragmentFromFile("clFragments/complex.cl"));

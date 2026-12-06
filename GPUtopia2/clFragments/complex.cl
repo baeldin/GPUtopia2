@@ -7,7 +7,7 @@ typedef real2 complex;
 
 inline real re(const complex z) { return z.x; }
 inline real im(const complex z) { return z.y; }
-inline real abs(const complex z) { return length(z); }
+inline real abs(const complex z) { return sqrt(dot(z, z)); }
 inline real carg(const complex z) { return atan2(z.y, z.x); }
 inline real angle(const complex z) { return atan2(z.y, z.x); }
 inline complex flip(const complex z) { return (complex)(z.y, z.x); }
@@ -23,9 +23,13 @@ inline complex cmul(const complex z1, const complex z2)
 		z1.x * z2.x - z1.y * z2.y,
 		z1.x * z2.y + z1.y * z2.x);
 }
+inline complex csqr(const complex z)
+{
+	return (complex)(z.x * z.x - z.y * z.y, (z.x + z.x) * z.y);
+}
 inline complex cdiv(const complex z1, const complex z2)
 {
-	const real inv_denominator = 1.f / (z2.x * z2.x + z2.y * z2.y);
+	const real inv_denominator = (real)1 / dot(z2, z2);
 	return (complex)(
 		(z1.x * z2.x + z1.y * z2.y) * inv_denominator,
 		(z1.y * z2.x - z1.x * z2.y) * inv_denominator);
@@ -66,9 +70,9 @@ inline complex __attribute__((overloadable)) cpow(const real x, const complex z)
 }
 inline complex __attribute__((overloadable)) cpow(const complex z, const real x)
 {
-	if (x == (real)2) return cmul(z, z);
-	if (x == (real)3) return cmul(cmul(z, z), z);
-	if (x == (real)4) { const complex z2 = cmul(z, z); return cmul(z2, z2); }
+	if (x == (real)2) return csqr(z);
+	if (x == (real)3) return cmul(csqr(z), z);
+	if (x == (real)4) { const complex z2 = csqr(z); return csqr(z2); }
 	if (x == (real)1) return z;
 	if (x == (real)0) return (complex)((real)1, (real)0);
 	const real powxz = pow(dot(z, z), (real)0.5 * x);
