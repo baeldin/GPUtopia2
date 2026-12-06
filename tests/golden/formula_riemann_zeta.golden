@@ -83,6 +83,42 @@ typedef double4 real4;
 typedef float real;
 typedef float2 real2;
 typedef float4 real4;
+
+// Fast range-reduced FP32 transcendentals (~3 ULP for |x| <= 1e5, 0 branches):
+// avoids OpenCL's ~150-instruction Payne-Hanek software trig and IEEE sqrt
+// refinement in FP32 kernels while leaving FP64 mode untouched.
+inline float _fast_cw_reduce_f(const float x)
+{
+    const float k = rint(x * 0.15915494309189535f);
+    const float r = fma(k, -6.2831854820251465f, x);
+    return fma(k, 1.7484555314695172e-7f, r);
+}
+inline float __attribute__((overloadable)) _fast_sin_f(const float x) { return native_sin(_fast_cw_reduce_f(x)); }
+inline float2 __attribute__((overloadable)) _fast_sin_f(const float2 x) { return (float2)(_fast_sin_f(x.x), _fast_sin_f(x.y)); }
+inline float3 __attribute__((overloadable)) _fast_sin_f(const float3 x) { return (float3)(_fast_sin_f(x.x), _fast_sin_f(x.y), _fast_sin_f(x.z)); }
+inline float4 __attribute__((overloadable)) _fast_sin_f(const float4 x) { return (float4)(_fast_sin_f(x.x), _fast_sin_f(x.y), _fast_sin_f(x.z), _fast_sin_f(x.w)); }
+inline float __attribute__((overloadable)) _fast_cos_f(const float x) { return native_cos(_fast_cw_reduce_f(x)); }
+inline float2 __attribute__((overloadable)) _fast_cos_f(const float2 x) { return (float2)(_fast_cos_f(x.x), _fast_cos_f(x.y)); }
+inline float3 __attribute__((overloadable)) _fast_cos_f(const float3 x) { return (float3)(_fast_cos_f(x.x), _fast_cos_f(x.y), _fast_cos_f(x.z)); }
+inline float4 __attribute__((overloadable)) _fast_cos_f(const float4 x) { return (float4)(_fast_cos_f(x.x), _fast_cos_f(x.y), _fast_cos_f(x.z), _fast_cos_f(x.w)); }
+inline float __attribute__((overloadable)) _fast_sincos_f(const float x, float* c)
+{
+    const float r = _fast_cw_reduce_f(x);
+    *c = native_cos(r);
+    return native_sin(r);
+}
+inline float2 __attribute__((overloadable)) _fast_sincos_f(const float2 x, float2* c)
+{
+    float cx, cy;
+    const float sx = _fast_sincos_f(x.x, &cx);
+    const float sy = _fast_sincos_f(x.y, &cy);
+    *c = (float2)(cx, cy);
+    return (float2)(sx, sy);
+}
+#define sin(x) _fast_sin_f(x)
+#define cos(x) _fast_cos_f(x)
+#define sincos(x, c) _fast_sincos_f((x), (c))
+#define sqrt(x) native_sqrt(x)
 #endif
 
 <<included: clFragments/colors.cl>>
