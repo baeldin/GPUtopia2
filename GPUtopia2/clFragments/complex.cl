@@ -27,6 +27,10 @@ inline complex csqr(const complex z)
 {
 	return (complex)(z.x * z.x - z.y * z.y, (z.x + z.x) * z.y);
 }
+inline complex csqr_add(const complex z, const complex c)
+{
+	return (complex)(fma(z.x, z.x, fma(-z.y, z.y, c.x)), fma(z.x + z.x, z.y, c.y));
+}
 inline complex cdiv(const complex z1, const complex z2)
 {
 	const real inv_denominator = (real)1 / dot(z2, z2);

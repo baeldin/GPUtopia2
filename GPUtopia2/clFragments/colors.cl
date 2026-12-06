@@ -58,7 +58,8 @@ int4 getColor(__constant const float4* colors, const float idxIn, const int nCol
 	const int colorIndex1 = clamp((int)f, 0, nColors - 1);
 	const int colorIndex2 = (colorIndex1 + 1 < nColors) ? colorIndex1 + 1 : 0;
 	const float frac = scaled - f;
-	return convert_int4(mix(colors[colorIndex1], colors[colorIndex2], frac));
+	const float4 c = mix(colors[colorIndex1], colors[colorIndex2], frac);
+	return (int4)((int)c.x, (int)c.y, (int)c.z, (int)c.w);
 }
 
 #ifdef FLAME

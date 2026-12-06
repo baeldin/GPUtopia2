@@ -6,7 +6,9 @@ __init:
 __loop:
 //=========| fractal formula loop
             z = fabs(z);
-            z = cpow(z, @exponent) + z0;
+            z = (@exponent.y == (real)0 && @exponent.x == (real)2)
+                ? csqr_add(z, z0)
+                : (cpow(z, @exponent) + z0);
 __bailout:
 //=| factal bailout function
     // must always define bailedOut!!!

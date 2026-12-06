@@ -7,7 +7,7 @@ __init:
     __loop:
 //=========| fractal formula loop
              if (@test == 0)
-                 z = cmul(z, z) + z0;
+                 z = csqr_add(z, z0);
              else if (@test == 1)
                  z = cmul(cmul(z, z), z) + z0;
              else if (@test == 2)

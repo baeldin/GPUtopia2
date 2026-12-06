@@ -111,14 +111,20 @@ int2 revert_complex_coordinates(const real2 z, const int2 img_size, const real4 
         floor((z_tmp.y / cz.w + (real)0.5) * (img_size.y - 1)));
 }
 
-inline int2 revert_complex_coordinates_fast(const real2 z, const real2 center, const real2 rot_conj,
+inline float2 revert_complex_coordinates_f(const real2 z, const real2 center, const real2 rot_conj,
     const real2 inv_scale, const real2 half_img_m1)
 {
     const float2 dz = convert_float2(z - center);
     const float2 row0 = (float2)((float)(rot_conj.x * inv_scale.x), (float)(-rot_conj.y * inv_scale.x));
     const float2 row1 = (float2)((float)(rot_conj.y * inv_scale.y), (float)(rot_conj.x * inv_scale.y));
     const float2 hm = convert_float2(half_img_m1);
-    return convert_int2(floor((float2)(dot(dz, row0), dot(dz, row1)) + hm));
+    return floor((float2)(dot(dz, row0), dot(dz, row1)) + hm);
+}
+
+inline int2 revert_complex_coordinates_fast(const real2 z, const real2 center, const real2 rot_conj,
+    const real2 inv_scale, const real2 half_img_m1)
+{
+    return convert_int2(revert_complex_coordinates_f(z, center, rot_conj, inv_scale, half_img_m1));
 }
 
 __kernel void computeLoop(
@@ -182,6 +188,8 @@ __kernel void computeLoop(
     // since the pixel-to-complex scale is uniform)
     const real gaussian_sigma = sqrt((real)(image_size.x * image_size.x + image_size.y * image_size.y));
     const real2 image_center_px = (real2)(image_size.x * (real)0.5, image_size.y * (real)0.5);
+    const float2 gauss_col0 = (float2)((float)(gaussian_sigma * px_scale.x * rot.x), (float)(gaussian_sigma * px_scale.x * rot.y));
+    const float2 gauss_col1 = (float2)((float)(-gaussian_sigma * px_scale.y * rot.y), (float)(gaussian_sigma * px_scale.y * rot.x));
 #endif
     const bool need_r2 = (offset_fac != 0)
 #ifdef FLAME
@@ -305,21 +313,28 @@ __kernel void computeLoop(
             if (!gotWork)
                 break;
             s_cur++;
-            real2 sample_position;
-            if (need_r2)
+            if (mode == 2)
             {
-                const real2 R2 = R2_from_state(r2_state);
+                const float2 g = gaussian_tent_f(R2_from_state_f(r2_state));
                 r2_state += (ulong2)(R2_STEP_X, R2_STEP_Y);
-                if (mode == 2)
-                    sample_position = image_center_px + gaussian_sigma * gaussian_tent(R2);
-                else
-                    sample_position = (real2)(x, y) + (real2)(tent(R2.x), tent(R2.y));
+                const float2 off = gauss_col0 * g.x + gauss_col1 * g.y;
+                z0 = (real2)((real)off.x, (real)off.y) + complex_subplane.xy;
             }
             else
             {
-                sample_position = (real2)(x, y);
+                real2 sample_position;
+                if (need_r2)
+                {
+                    const real2 R2 = R2_from_state(r2_state);
+                    r2_state += (ulong2)(R2_STEP_X, R2_STEP_Y);
+                    sample_position = (real2)(x, y) + (real2)(tent(R2.x), tent(R2.y));
+                }
+                else
+                {
+                    sample_position = (real2)(x, y);
+                }
+                z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
             }
-            z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
             
     z = z0;
 
@@ -341,18 +356,39 @@ __kernel void computeLoop(
             active = true;
         }
 
-        if (iter < maxIterations)
+        if (!splatting)
         {
-            //=========| fractal formula loop
+            const int stepEnd = min(maxIterations, iter + 8);
+            while (!bailedOut && iter < stepEnd)
+            {
+                //=========| fractal formula loop
              if (fPar_test == 0)
-                 z = cmul(z, z) + z0;
+                 z = csqr_add(z, z0);
              else if (fPar_test == 1)
                  z = cmul(cmul(z, z), z) + z0;
              else if (fPar_test == 2)
                  z = cpow(z, fPar_exponent) + z0;
 
-            if (splatting)
+                //=| factal bailout function
+    // must always define bailedOut!!!
+    bailedOut = (dot(z, z) > bailout);
+
+                iter++;
+            }
+        }
+        else
+        {
+            const int stepEnd = min(maxIterations, iter + 4);
+            while (!bailedOut && iter < stepEnd)
             {
+                //=========| fractal formula loop
+             if (fPar_test == 0)
+                 z = csqr_add(z, z0);
+             else if (fPar_test == 1)
+                 z = cmul(cmul(z, z), z) + z0;
+             else if (fPar_test == 2)
+                 z = cpow(z, fPar_exponent) + z0;
+
                 if (flamePointSelection != 1)
                 {
                     //=========| coloring loop
@@ -376,12 +412,12 @@ __kernel void computeLoop(
                     //=========| coloring loop
 
                 }
-            }
-            //=| factal bailout function
+                //=| factal bailout function
     // must always define bailedOut!!!
     bailedOut = (dot(z, z) > bailout);
 
-            iter++;
+                iter++;
+            }
         }
 
         if (bailedOut || iter >= maxIterations)
@@ -473,31 +509,31 @@ __kernel void computeLoop(
         int4 outColor = { 0, 0, 0, 0 };
         for (int s = sampling.x; s < sampling.y; s++)
         {
-            real2 sample_position;
-            if (need_r2)
-            {
-                const real2 R2 = R2_from_state(r2_state);
-                r2_state += (ulong2)(R2_STEP_X, R2_STEP_Y);
+            real2 z0;
 #ifdef FLAME
-                if (mode == 2)
+            if (mode == 2)
+            {
+                const float2 g = gaussian_tent_f(R2_from_state_f(r2_state));
+                r2_state += (ulong2)(R2_STEP_X, R2_STEP_Y);
+                const float2 off = gauss_col0 * g.x + gauss_col1 * g.y;
+                z0 = (real2)((real)off.x, (real)off.y) + complex_subplane.xy;
+            }
+            else
+#endif
+            {
+                real2 sample_position;
+                if (need_r2)
                 {
-                    // Gaussian importance sampling: sample from a single gaussian
-                    // centered on the image, with sigma = image diagonal length
-                    sample_position = image_center_px + gaussian_sigma * gaussian_tent(R2);
+                    const real2 R2 = R2_from_state(r2_state);
+                    r2_state += (ulong2)(R2_STEP_X, R2_STEP_Y);
+                    sample_position = (real2)(x, y) + (real2)(tent(R2.x), tent(R2.y));
                 }
                 else
                 {
-                    sample_position = (real2)(x, y) + (real2)(tent(R2.x), tent(R2.y));
+                    sample_position = (real2)(x, y);
                 }
-#else
-                sample_position = (real2)(x, y) + (real2)(tent(R2.x), tent(R2.y));
-#endif
+                z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
             }
-            else
-            {
-                sample_position = (real2)(x, y);
-            }
-            real2 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
             
 #ifdef FLAME
             if (flamePointSelection > 0)
@@ -511,7 +547,7 @@ __kernel void computeLoop(
                 {
                     //=========| fractal formula loop
              if (fPar_test == 0)
-                 z = cmul(z, z) + z0;
+                 z = csqr_add(z, z0);
              else if (fPar_test == 1)
                  z = cmul(cmul(z, z), z) + z0;
              else if (fPar_test == 2)
@@ -555,7 +591,7 @@ __kernel void computeLoop(
                 {
                     //=========| fractal formula loop
              if (fPar_test == 0)
-                 z = cmul(z, z) + z0;
+                 z = csqr_add(z, z0);
              else if (fPar_test == 1)
                  z = cmul(cmul(z, z), z) + z0;
              else if (fPar_test == 2)

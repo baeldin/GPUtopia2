@@ -79,6 +79,14 @@ real2 __attribute__((overloadable)) gaussian_tent(const real2 v) {
     return (real2)(gaussian_tent(v.x), gaussian_tent(v.y));
 }
 
+inline float2 gaussian_tent_f(const float2 v) {
+    const float fx = clamp(2.f * v.x - 1.f, -0.9999f, 0.9999f);
+    const float fy = clamp(2.f * v.y - 1.f, -0.9999f, 0.9999f);
+    return (float2)(
+        fx == 0.f ? 0.f : 1.41421356237f * erfinv_f(fx),
+        fy == 0.f ? 0.f : 1.41421356237f * erfinv_f(fy));
+}
+
 // Hash function for 64 bit uint
 // Found here: https://gist.github.com/degski/6e2069d6035ae04d5d6f64981c995ec2
 ulong lowbias64(ulong x)
@@ -111,6 +119,12 @@ inline ulong2 R2_init(const uint idx, const uint s)
 inline real2 R2_from_state(const ulong2 state)
 {
     return (real2)((state.x >> bit_offset) * R2scale, (state.y >> bit_offset) * R2scale);
+}
+
+inline float2 R2_from_state_f(const ulong2 state)
+{
+    return (float2)((float)(uint)(state.x >> 40) * (1.0f / 16777216.0f),
+                    (float)(uint)(state.y >> 40) * (1.0f / 16777216.0f));
 }
 
 real2 R2_offset(const uint idx, const uint s)
