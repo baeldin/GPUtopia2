@@ -6,7 +6,7 @@
 #define  CL_TARGET_OPENCL_VERSION 210
 #define  CL_HPP_TARGET_OPENCL_VERSION 210
 
-#include "GL/glew.h"
+#include <glad/glad.h>
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
@@ -64,6 +64,8 @@ extern const std::size_t appIconPng_size;
 
 static void setWindowIcon(GLFWwindow* window)
 {
+    if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND)
+        return;
     int width, height, channels;
     unsigned char* pixels = stbi_load_from_memory(appIconPng, int(appIconPng_size), &width, &height, &channels, 4);
     if (!pixels)
@@ -132,10 +134,11 @@ int main(int, char**)
 #ifndef NDEBUG
     glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GL_TRUE);
 #endif
-    // WM_CLASS, which desktops use to find the window's .desktop entry and
-    // with it the icon for panels and task switchers (StartupWMClass there).
+    // WM_CLASS / Wayland app_id, which desktops use to find the window's .desktop
+    // entry and with it the icon for panels and task switchers.
     glfwWindowHintString(GLFW_X11_CLASS_NAME, "GPUtopia2");
     glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "gputopia2");
+    glfwWindowHintString(GLFW_WAYLAND_APP_ID, "gputopia2");
     GLFWwindow* window = glfwCreateWindow(1280, 720, reinterpret_cast<const char*>(u8"Lincatëa"), NULL, NULL);
     if (window == NULL)
         return 1;
@@ -143,11 +146,16 @@ int main(int, char**)
     setWindowIcon(window);
 
     glfwMakeContextCurrent(window);
-    glewInit();
+    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
+        fprintf(stderr, "Failed to initialize GLAD\n");
+        return 1;
+    }
 #ifndef NDEBUG
-    glEnable(GL_DEBUG_OUTPUT);
-    glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
-    glDebugMessageCallback(GLErrorCallback, 0);
+    if (glDebugMessageCallback) {
+        glEnable(GL_DEBUG_OUTPUT);
+        glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+        glDebugMessageCallback(GLErrorCallback, 0);
+    }
 #endif
     glfwSwapInterval(1); // Enable vsync
 
@@ -159,7 +167,9 @@ int main(int, char**)
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;       // Enable Keyboard Controls
     //io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;      // Enable Gamepad Controls
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;           // Enable Docking
-    io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;         // Enable Multi-Viewport / Platform Windows
+    if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) {
+        io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;     // Enable Multi-Viewport / Platform Windows
+    }
     //io.ConfigViewportsNoAutoMerge = true;
     //io.ConfigViewportsNoTaskBarIcon = true;
 
@@ -201,7 +211,6 @@ int main(int, char**)
     bool show_demo_window = false;
     ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
-    glewInit();
     // Main loop
     while (!glfwWindowShouldClose(window))
     {

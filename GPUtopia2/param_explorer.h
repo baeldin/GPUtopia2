@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "GL/glew.h"
+#include <glad/glad.h>
 #include "imgui.h"
 
 #include "cl_fractal.h"

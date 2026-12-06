@@ -2,8 +2,20 @@
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "name": "gputopia",
   "dependencies": [
-    "glew",
+    {
+      "name": "glad",
+      "features": [
+        "gl-api-43"
+      ]
+    },
     "glfw3",
+    {
+      "name": "glfw3",
+      "features": [
+        "wayland"
+      ],
+      "platform": "linux"
+    },
     {
       "name": "imgui",
       "features": [
@@ -17,14 +29,6 @@
     "tinyfiledialogs"
   ],
   "overrides": [
-    {
-      "name": "glew",
-      "version": "2.2.0"
-    },
-    {
-      "name": "glfw3",
-      "version": "3.3.9"
-    },
     {
       "name": "imgui",
       "version": "1.88"

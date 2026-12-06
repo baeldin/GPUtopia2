@@ -2,7 +2,7 @@
 
 #define CL_USE_DEPRECATED_OPENCL_2_2_APIS
 
-#include "GL/glew.h"
+#include <glad/glad.h>
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"

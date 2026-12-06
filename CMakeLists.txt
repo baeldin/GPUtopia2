@@ -23,7 +23,7 @@ find_package(OpenGL REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)
 find_package(OpenCL REQUIRED)
-find_package(GLEW REQUIRED)
+find_package(glad CONFIG REQUIRED)
 find_package(tinyfiledialogs CONFIG REQUIRED)
 find_package(Stb REQUIRED)
 
@@ -69,15 +69,12 @@ target_include_directories(GPUtopia2Core PUBLIC
     ${Stb_INCLUDE_DIR}
 )
 
-# GLEW includes GL/glu.h by default which may not be installed; we don't use GLU.
-target_compile_definitions(GPUtopia2Core PUBLIC GLEW_NO_GLU)
-
 target_link_libraries(GPUtopia2Core PUBLIC
     OpenGL::GL
     glfw
     imgui::imgui
     OpenCL::OpenCL
-    GLEW::GLEW
+    glad::glad
     tinyfiledialogs::tinyfiledialogs
 )
 

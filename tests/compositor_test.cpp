@@ -7,7 +7,7 @@
 //
 // Needs an OpenGL context; exits with 77 (skipped) if none can be created.
 #include <algorithm>
-#include <GL/glew.h>
+#include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <cmath>
 #include <cstdio>
@@ -158,7 +158,8 @@ int main(int argc, char** argv)
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     GLFWwindow* w = glfwCreateWindow(64, 64, "compositor_test", nullptr, nullptr);
     if (!w) { std::printf("SKIP: no OpenGL context\n"); return 77; }
-    glfwMakeContextCurrent(w); glewInit();
+    glfwMakeContextCurrent(w);
+    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) { std::printf("SKIP: failed to load OpenGL\n"); return 77; }
     AppState app;
     layers::beginFrame(app); // the default layer
     while (app.layers.size() < 4) app.layers.push_back(std::make_unique<FractalLayer>());
