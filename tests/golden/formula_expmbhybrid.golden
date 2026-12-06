@@ -52,39 +52,21 @@ typedef float real;
 typedef float2 real2;
 typedef float4 real4;
 
-// Fast range-reduced FP32 transcendentals (~3 ULP for |x| <= 1e5, 0 branches):
-// avoids OpenCL's ~150-instruction Payne-Hanek software trig and IEEE sqrt
-// refinement in FP32 kernels while leaving FP64 mode untouched.
-inline float _fast_cw_reduce_f(const float x)
-{
-    const float k = rint(x * 0.15915494309189535f);
-    const float r = fma(k, -6.2831854820251465f, x);
-    return fma(k, 1.7484555314695172e-7f, r);
-}
-inline float __attribute__((overloadable)) _fast_sin_f(const float x) { return native_sin(_fast_cw_reduce_f(x)); }
-inline float2 __attribute__((overloadable)) _fast_sin_f(const float2 x) { return (float2)(_fast_sin_f(x.x), _fast_sin_f(x.y)); }
-inline float3 __attribute__((overloadable)) _fast_sin_f(const float3 x) { return (float3)(_fast_sin_f(x.x), _fast_sin_f(x.y), _fast_sin_f(x.z)); }
-inline float4 __attribute__((overloadable)) _fast_sin_f(const float4 x) { return (float4)(_fast_sin_f(x.x), _fast_sin_f(x.y), _fast_sin_f(x.z), _fast_sin_f(x.w)); }
-inline float __attribute__((overloadable)) _fast_cos_f(const float x) { return native_cos(_fast_cw_reduce_f(x)); }
-inline float2 __attribute__((overloadable)) _fast_cos_f(const float2 x) { return (float2)(_fast_cos_f(x.x), _fast_cos_f(x.y)); }
-inline float3 __attribute__((overloadable)) _fast_cos_f(const float3 x) { return (float3)(_fast_cos_f(x.x), _fast_cos_f(x.y), _fast_cos_f(x.z)); }
-inline float4 __attribute__((overloadable)) _fast_cos_f(const float4 x) { return (float4)(_fast_cos_f(x.x), _fast_cos_f(x.y), _fast_cos_f(x.z), _fast_cos_f(x.w)); }
+// Fast hardware FP32 transcendentals (0 branches): avoids OpenCL's ~150-instruction
+// Payne-Hanek software trig and IEEE sqrt refinement in FP32 kernels while leaving
+// FP64 mode untouched.
 inline float __attribute__((overloadable)) _fast_sincos_f(const float x, float* c)
 {
-    const float r = _fast_cw_reduce_f(x);
-    *c = native_cos(r);
-    return native_sin(r);
+    *c = native_cos(x);
+    return native_sin(x);
 }
 inline float2 __attribute__((overloadable)) _fast_sincos_f(const float2 x, float2* c)
 {
-    float cx, cy;
-    const float sx = _fast_sincos_f(x.x, &cx);
-    const float sy = _fast_sincos_f(x.y, &cy);
-    *c = (float2)(cx, cy);
-    return (float2)(sx, sy);
+    *c = native_cos(x);
+    return native_sin(x);
 }
-#define sin(x) _fast_sin_f(x)
-#define cos(x) _fast_cos_f(x)
+#define sin(x) native_sin(x)
+#define cos(x) native_cos(x)
 #define sincos(x, c) _fast_sincos_f((x), (c))
 #define sqrt(x) native_sqrt(x)
 #endif
@@ -478,8 +460,11 @@ __kernel void computeLoop(
     const int pixelIdx = row * image_size.x + x;
     const int y = (image_size.y - 1) - row;
     bool use_point = true;
-    // Hoist the per-pixel R2 base hash out of the sample loop; skip entirely
-    // when single-sample escape time / non-gaussian flame needs no jitter.
+    // Hoist the per-pixel base coordinate, Jacobian columns, and R2 base hash
+    // out of the sample loop so each sample only adds the subpixel jitter delta.
+    const real2 pixel_center_z = get_complex_coordinates_fast((real2)(x, y), px_scale, half_span, complex_subplane.xy, rot);
+    const real2 dx_z = (real2)(px_scale.x * rot.x, px_scale.x * rot.y);
+    const real2 dy_z = (real2)(-px_scale.y * rot.y, px_scale.y * rot.x);
     ulong2 r2_state = need_r2 ? R2_init(pixelIdx, sampling.x) : (ulong2)(0ul, 0ul);
     // check if point is to be used
     {
@@ -498,18 +483,16 @@ __kernel void computeLoop(
             else
 #endif
             {
-                real2 sample_position;
                 if (need_r2)
                 {
                     const real2 R2 = R2_from_state(r2_state);
                     r2_state += (ulong2)(R2_STEP_X, R2_STEP_Y);
-                    sample_position = (real2)(x, y) + (real2)(tent(R2.x), tent(R2.y));
+                    z0 = pixel_center_z + dx_z * tent(R2.x) + dy_z * tent(R2.y);
                 }
                 else
                 {
-                    sample_position = (real2)(x, y);
+                    z0 = pixel_center_z;
                 }
-                z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
             }
             
 #ifdef FLAME

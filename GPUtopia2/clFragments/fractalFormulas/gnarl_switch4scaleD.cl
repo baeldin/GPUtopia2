@@ -26,68 +26,77 @@ __init:
 //=====| fractal formula init
         real2 z = z0;
         const real deg2rad = 0.017453292519943295769236907684886127;
-        real rot1rad = deg2rad * @rot1;
-        real rot2rad = deg2rad * @rot2;
-        real rot3rad = deg2rad * @rot3;
-        complex crot1 = (complex)(cos(rot1rad), sin(rot1rad));
-        complex crot2 = (complex)(cos(rot2rad), sin(rot2rad));
-        complex crot3 = (complex)(cos(rot3rad), sin(rot3rad));        
+        const real rot1rad = deg2rad * @rot1;
+        const real rot2rad = deg2rad * @rot2;
+        const real rot3rad = deg2rad * @rot3;
+        const complex frot1 = @f1 * (complex)(cos(rot1rad), sin(rot1rad));
+        const complex frot2 = @f2 * (complex)(cos(rot2rad), sin(rot2rad));
+        const complex frot3 = @f3 * (complex)(cos(rot3rad), sin(rot3rad));
+        const real sc1 = @scale * @c1;
+        const real sc2 = @scale * @c2;
+        const real sc3 = @scale * @c3;
 __loop:
 //=========| fractal formula loop
         if (@numericalMethod == 0)
         {
+            const complex v1 = gnarl_xform(z, frot1, @shift1, @rot1, @f1);
             if (@Type1 == 0)
-                z += @scale * @c1 * MP_square(@f1 * cmul(z, crot1) + @shift1, @scale * @c1);
+                z += sc1 * MP_square(v1, sc1);
             else if (@Type1 == 1)
-                z += @scale * @c1 * MP_tri(@f1 * cmul(z, crot1) + @shift1, @scale * @c1);
+                z += sc1 * MP_tri(v1, sc1);
             else if (@Type1 == 2)
-                z += @scale * @c1 * MP_pent(@f1 * cmul(z, crot1) + @shift1, @scale * @c1);
+                z += sc1 * MP_pent(v1, sc1);
             else if (@Type1 == 3)
-                z += @scale * @c1 * MP_round(@f1 * cmul(z, crot1) + @shift1, @N1, @roundShift1, @scale * @c1);
+                z += sc1 * MP_round(v1, @N1, @roundShift1, sc1);
+            const complex v2 = gnarl_xform(z, frot2, @shift2, @rot2, @f2);
             if (@Type2 == 0)
-                z += @scale * @c2 * MP_square(@f2 * cmul(z, crot2) + @shift2, @scale * @c2);
+                z += sc2 * MP_square(v2, sc2);
             else if (@Type2 == 1)
-                z += @scale * @c2 * MP_tri(@f2 * cmul(z, crot2) + @shift2, @scale * @c2);
+                z += sc2 * MP_tri(v2, sc2);
             else if (@Type2 == 2)
-                z += @scale * @c2 * MP_pent(@f2 * cmul(z, crot2) + @shift2, @scale * @c2);
+                z += sc2 * MP_pent(v2, sc2);
             else if (@Type2 == 3)
-                z += @scale * @c2 * MP_round(@f2 * cmul(z, crot2) + @shift2, @N2, @roundShift2, @scale * @c2);
+                z += sc2 * MP_round(v2, @N2, @roundShift2, sc2);
+            const complex v3 = gnarl_xform(z, frot3, @shift3, @rot3, @f3);
             if (@Type3 == 0)
-                z += @scale * @c3 * MP_square(@f3 * cmul(z, crot3) + @shift3, @scale * @c3);
+                z += sc3 * MP_square(v3, sc3);
             else if (@Type3 == 1)
-                z += @scale * @c3 * MP_tri(@f3 * cmul(z, crot3) + @shift3, @scale * @c3);
+                z += sc3 * MP_tri(v3, sc3);
             else if (@Type3 == 2)
-                z += @scale * @c3 * MP_pent(@f3 * cmul(z, crot3) + @shift3, @scale * @c3);
+                z += sc3 * MP_pent(v3, sc3);
             else if (@Type3 == 3)
-                z += @scale * @c3 * MP_round(@f3 * cmul(z, crot3) + @shift3, @N3, @roundShift3, @scale * @c3);
+                z += sc3 * MP_round(v3, @N3, @roundShift3, sc3);
         }
         else
         if (@numericalMethod == 1)
         {
+            const complex v1 = gnarl_xform(z, frot1, @shift1, @rot1, @f1);
             if (@Type1 == 0)
-                z += @scale * @c1 * RK4_square(@f1 * cmul(z, crot1) + @shift1, @scale * @c1);
+                z += sc1 * RK4_square(v1, sc1);
             else if (@Type1 == 1)
-                z += @scale * @c1 * RK4_tri(@f1 * cmul(z, crot1) + @shift1, @scale * @c1);
+                z += sc1 * RK4_tri(v1, sc1);
             else if (@Type1 == 2)
-                z += @scale * @c1 * RK4_pent(@f1 * cmul(z, crot1) + @shift1, @scale * @c1);
+                z += sc1 * RK4_pent(v1, sc1);
             else if (@Type1 == 3)
-                z += @scale * @c1 * RK4_round(@f1 * cmul(z, crot1) + @shift1, @N1, @roundShift1, @scale * @c1);
+                z += sc1 * RK4_round(v1, @N1, @roundShift1, sc1);
+            const complex v2 = gnarl_xform(z, frot2, @shift2, @rot2, @f2);
             if (@Type2 == 0)
-                z += @scale * @c2 * RK4_square(@f2 * cmul(z, crot2) + @shift2, @scale * @c2);
+                z += sc2 * RK4_square(v2, sc2);
             else if (@Type2 == 1)
-                z += @scale * @c2 * RK4_tri(@f2 * cmul(z, crot2) + @shift2, @scale * @c2);
+                z += sc2 * RK4_tri(v2, sc2);
             else if (@Type2 == 2)
-                z += @scale * @c2 * RK4_pent(@f2 * cmul(z, crot2) + @shift2, @scale * @c2);
+                z += sc2 * RK4_pent(v2, sc2);
             else if (@Type2 == 3)
-                z += @scale * @c2 * RK4_round(@f2 * cmul(z, crot2) + @shift2, @N2, @roundShift2, @scale * @c2);
+                z += sc2 * RK4_round(v2, @N2, @roundShift2, sc2);
+            const complex v3 = gnarl_xform(z, frot3, @shift3, @rot3, @f3);
             if (@Type3 == 0)
-                z += @scale * @c3 * RK4_square(@f3 * cmul(z, crot3) + @shift3, @scale * @c3);
+                z += sc3 * RK4_square(v3, sc3);
             else if (@Type3 == 1)
-                z += @scale * @c3 * RK4_tri(@f3 * cmul(z, crot3) + @shift3, @scale * @c3);
+                z += sc3 * RK4_tri(v3, sc3);
             else if (@Type3 == 2)
-                z += @scale * @c3 * RK4_pent(@f3 * cmul(z, crot3) + @shift3, @scale * @c3);
+                z += sc3 * RK4_pent(v3, sc3);
             else if (@Type3 == 3)
-                z += @scale * @c3 * RK4_round(@f3 * cmul(z, crot3) + @shift3, @N3, @roundShift3, @scale * @c3);
+                z += sc3 * RK4_round(v3, @N3, @roundShift3, sc3);
         }
 __bailout:
 //=| factal bailout function
@@ -96,6 +105,12 @@ __bailout:
 __functions:
 //=| functions which are usable in the init, loop, and bailout parts
 __constant real i6f = 1. / 6.;
+inline complex gnarl_xform(const complex z, const complex frot, const complex shift, const real rot, const real f)
+{
+    if (rot == (real)0)
+        return (f == (real)1) ? (z + shift) : (f * z + shift);
+    return cmul(z, frot) + shift;
+}
 // TRIGNARL CONSTANTS
 
 real2 trignarl_func(const complex z)

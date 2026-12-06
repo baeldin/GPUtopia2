@@ -186,39 +186,21 @@ typedef float real;
 typedef float2 real2;
 typedef float4 real4;
 
-// Fast range-reduced FP32 transcendentals (~3 ULP for |x| <= 1e5, 0 branches):
-// avoids OpenCL's ~150-instruction Payne-Hanek software trig and IEEE sqrt
-// refinement in FP32 kernels while leaving FP64 mode untouched.
-inline float _fast_cw_reduce_f(const float x)
-{
-    const float k = rint(x * 0.15915494309189535f);
-    const float r = fma(k, -6.2831854820251465f, x);
-    return fma(k, 1.7484555314695172e-7f, r);
-}
-inline float __attribute__((overloadable)) _fast_sin_f(const float x) { return native_sin(_fast_cw_reduce_f(x)); }
-inline float2 __attribute__((overloadable)) _fast_sin_f(const float2 x) { return (float2)(_fast_sin_f(x.x), _fast_sin_f(x.y)); }
-inline float3 __attribute__((overloadable)) _fast_sin_f(const float3 x) { return (float3)(_fast_sin_f(x.x), _fast_sin_f(x.y), _fast_sin_f(x.z)); }
-inline float4 __attribute__((overloadable)) _fast_sin_f(const float4 x) { return (float4)(_fast_sin_f(x.x), _fast_sin_f(x.y), _fast_sin_f(x.z), _fast_sin_f(x.w)); }
-inline float __attribute__((overloadable)) _fast_cos_f(const float x) { return native_cos(_fast_cw_reduce_f(x)); }
-inline float2 __attribute__((overloadable)) _fast_cos_f(const float2 x) { return (float2)(_fast_cos_f(x.x), _fast_cos_f(x.y)); }
-inline float3 __attribute__((overloadable)) _fast_cos_f(const float3 x) { return (float3)(_fast_cos_f(x.x), _fast_cos_f(x.y), _fast_cos_f(x.z)); }
-inline float4 __attribute__((overloadable)) _fast_cos_f(const float4 x) { return (float4)(_fast_cos_f(x.x), _fast_cos_f(x.y), _fast_cos_f(x.z), _fast_cos_f(x.w)); }
+// Fast hardware FP32 transcendentals (0 branches): avoids OpenCL's ~150-instruction
+// Payne-Hanek software trig and IEEE sqrt refinement in FP32 kernels while leaving
+// FP64 mode untouched.
 inline float __attribute__((overloadable)) _fast_sincos_f(const float x, float* c)
 {
-    const float r = _fast_cw_reduce_f(x);
-    *c = native_cos(r);
-    return native_sin(r);
+    *c = native_cos(x);
+    return native_sin(x);
 }
 inline float2 __attribute__((overloadable)) _fast_sincos_f(const float2 x, float2* c)
 {
-    float cx, cy;
-    const float sx = _fast_sincos_f(x.x, &cx);
-    const float sy = _fast_sincos_f(x.y, &cy);
-    *c = (float2)(cx, cy);
-    return (float2)(sx, sy);
+    *c = native_cos(x);
+    return native_sin(x);
 }
-#define sin(x) _fast_sin_f(x)
-#define cos(x) _fast_cos_f(x)
+#define sin(x) native_sin(x)
+#define cos(x) native_cos(x)
 #define sincos(x, c) _fast_sincos_f((x), (c))
 #define sqrt(x) native_sqrt(x)
 #endif
@@ -230,6 +212,12 @@ inline float2 __attribute__((overloadable)) _fast_sincos_f(const float2 x, float
 
 //=| functions which are usable in the init, loop, and bailout parts
 __constant real fVar_i6f = 1. / 6.;
+inline complex fFunc_gnarl_xform(const complex z, const complex frot, const complex shift, const real rot, const real fFunc_f)
+{
+    if (rot == (real)0)
+        return (fFunc_f == (real)1) ? (z + shift) : (fFunc_f * z + shift);
+    return cmul(z, frot) + shift;
+}
 // TRIGNARL CONSTANTS
 
 real2 fFunc_trignarl_func(const complex z)
@@ -535,9 +523,12 @@ __kernel void computeLoop(
     real fVar_rot1rad;
     real fVar_rot2rad;
     real fVar_rot3rad;
-    complex fVar_crot1;
-    complex fVar_crot2;
-    complex fVar_crot3;
+    complex fVar_frot1;
+    complex fVar_frot2;
+    complex fVar_frot3;
+    real fVar_sc1;
+    real fVar_sc2;
+    real fVar_sc3;
 
     real ciVar_min_distance;
 
@@ -646,9 +637,12 @@ __kernel void computeLoop(
     fVar_rot1rad = fVar_deg2rad * fPar_rot1;
     fVar_rot2rad = fVar_deg2rad * fPar_rot2;
     fVar_rot3rad = fVar_deg2rad * fPar_rot3;
-    fVar_crot1 = (complex)(cos(fVar_rot1rad), sin(fVar_rot1rad));
-    fVar_crot2 = (complex)(cos(fVar_rot2rad), sin(fVar_rot2rad));
-    fVar_crot3 = (complex)(cos(fVar_rot3rad), sin(fVar_rot3rad));
+    fVar_frot1 = fPar_f1 * (complex)(cos(fVar_rot1rad), sin(fVar_rot1rad));
+    fVar_frot2 = fPar_f2 * (complex)(cos(fVar_rot2rad), sin(fVar_rot2rad));
+    fVar_frot3 = fPar_f3 * (complex)(cos(fVar_rot3rad), sin(fVar_rot3rad));
+    fVar_sc1 = fPar_scale * fPar_c1;
+    fVar_sc2 = fPar_scale * fPar_c2;
+    fVar_sc3 = fPar_scale * fPar_c3;
 
             if (flamePointSelection > 0)
             {
@@ -674,58 +668,64 @@ __kernel void computeLoop(
                 //=========| fractal formula loop
         if (fPar_numericalMethod == 0)
         {
+            const complex fVar_v1 = fFunc_gnarl_xform(z, fVar_frot1, fPar_shift1, fPar_rot1, fPar_f1);
             if (fPar_Type1 == 0)
-                z += fPar_scale * fPar_c1 * fFunc_MP_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_square(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 1)
-                z += fPar_scale * fPar_c1 * fFunc_MP_tri(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_tri(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 2)
-                z += fPar_scale * fPar_c1 * fFunc_MP_pent(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_pent(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 3)
-                z += fPar_scale * fPar_c1 * fFunc_MP_round(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_N1, fPar_roundShift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_round(fVar_v1, fPar_N1, fPar_roundShift1, fVar_sc1);
+            const complex fVar_v2 = fFunc_gnarl_xform(z, fVar_frot2, fPar_shift2, fPar_rot2, fPar_f2);
             if (fPar_Type2 == 0)
-                z += fPar_scale * fPar_c2 * fFunc_MP_square(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_square(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 1)
-                z += fPar_scale * fPar_c2 * fFunc_MP_tri(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_tri(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 2)
-                z += fPar_scale * fPar_c2 * fFunc_MP_pent(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_pent(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 3)
-                z += fPar_scale * fPar_c2 * fFunc_MP_round(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_N2, fPar_roundShift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_round(fVar_v2, fPar_N2, fPar_roundShift2, fVar_sc2);
+            const complex fVar_v3 = fFunc_gnarl_xform(z, fVar_frot3, fPar_shift3, fPar_rot3, fPar_f3);
             if (fPar_Type3 == 0)
-                z += fPar_scale * fPar_c3 * fFunc_MP_square(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_square(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 1)
-                z += fPar_scale * fPar_c3 * fFunc_MP_tri(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_tri(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 2)
-                z += fPar_scale * fPar_c3 * fFunc_MP_pent(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_pent(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 3)
-                z += fPar_scale * fPar_c3 * fFunc_MP_round(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_N3, fPar_roundShift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_round(fVar_v3, fPar_N3, fPar_roundShift3, fVar_sc3);
         }
         else
         if (fPar_numericalMethod == 1)
         {
+            const complex fVar_v1 = fFunc_gnarl_xform(z, fVar_frot1, fPar_shift1, fPar_rot1, fPar_f1);
             if (fPar_Type1 == 0)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_square(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 1)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_tri(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_tri(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 2)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_pent(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_pent(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 3)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_round(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_N1, fPar_roundShift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_round(fVar_v1, fPar_N1, fPar_roundShift1, fVar_sc1);
+            const complex fVar_v2 = fFunc_gnarl_xform(z, fVar_frot2, fPar_shift2, fPar_rot2, fPar_f2);
             if (fPar_Type2 == 0)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_square(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_square(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 1)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_tri(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_tri(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 2)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_pent(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_pent(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 3)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_round(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_N2, fPar_roundShift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_round(fVar_v2, fPar_N2, fPar_roundShift2, fVar_sc2);
+            const complex fVar_v3 = fFunc_gnarl_xform(z, fVar_frot3, fPar_shift3, fPar_rot3, fPar_f3);
             if (fPar_Type3 == 0)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_square(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_square(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 1)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_tri(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_tri(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 2)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_pent(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_pent(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 3)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_round(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_N3, fPar_roundShift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_round(fVar_v3, fPar_N3, fPar_roundShift3, fVar_sc3);
         }
 
                 //=| factal bailout function
@@ -743,58 +743,64 @@ __kernel void computeLoop(
                 //=========| fractal formula loop
         if (fPar_numericalMethod == 0)
         {
+            const complex fVar_v1 = fFunc_gnarl_xform(z, fVar_frot1, fPar_shift1, fPar_rot1, fPar_f1);
             if (fPar_Type1 == 0)
-                z += fPar_scale * fPar_c1 * fFunc_MP_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_square(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 1)
-                z += fPar_scale * fPar_c1 * fFunc_MP_tri(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_tri(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 2)
-                z += fPar_scale * fPar_c1 * fFunc_MP_pent(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_pent(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 3)
-                z += fPar_scale * fPar_c1 * fFunc_MP_round(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_N1, fPar_roundShift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_round(fVar_v1, fPar_N1, fPar_roundShift1, fVar_sc1);
+            const complex fVar_v2 = fFunc_gnarl_xform(z, fVar_frot2, fPar_shift2, fPar_rot2, fPar_f2);
             if (fPar_Type2 == 0)
-                z += fPar_scale * fPar_c2 * fFunc_MP_square(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_square(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 1)
-                z += fPar_scale * fPar_c2 * fFunc_MP_tri(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_tri(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 2)
-                z += fPar_scale * fPar_c2 * fFunc_MP_pent(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_pent(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 3)
-                z += fPar_scale * fPar_c2 * fFunc_MP_round(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_N2, fPar_roundShift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_round(fVar_v2, fPar_N2, fPar_roundShift2, fVar_sc2);
+            const complex fVar_v3 = fFunc_gnarl_xform(z, fVar_frot3, fPar_shift3, fPar_rot3, fPar_f3);
             if (fPar_Type3 == 0)
-                z += fPar_scale * fPar_c3 * fFunc_MP_square(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_square(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 1)
-                z += fPar_scale * fPar_c3 * fFunc_MP_tri(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_tri(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 2)
-                z += fPar_scale * fPar_c3 * fFunc_MP_pent(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_pent(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 3)
-                z += fPar_scale * fPar_c3 * fFunc_MP_round(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_N3, fPar_roundShift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_round(fVar_v3, fPar_N3, fPar_roundShift3, fVar_sc3);
         }
         else
         if (fPar_numericalMethod == 1)
         {
+            const complex fVar_v1 = fFunc_gnarl_xform(z, fVar_frot1, fPar_shift1, fPar_rot1, fPar_f1);
             if (fPar_Type1 == 0)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_square(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 1)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_tri(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_tri(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 2)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_pent(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_pent(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 3)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_round(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_N1, fPar_roundShift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_round(fVar_v1, fPar_N1, fPar_roundShift1, fVar_sc1);
+            const complex fVar_v2 = fFunc_gnarl_xform(z, fVar_frot2, fPar_shift2, fPar_rot2, fPar_f2);
             if (fPar_Type2 == 0)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_square(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_square(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 1)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_tri(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_tri(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 2)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_pent(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_pent(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 3)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_round(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_N2, fPar_roundShift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_round(fVar_v2, fPar_N2, fPar_roundShift2, fVar_sc2);
+            const complex fVar_v3 = fFunc_gnarl_xform(z, fVar_frot3, fPar_shift3, fPar_rot3, fPar_f3);
             if (fPar_Type3 == 0)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_square(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_square(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 1)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_tri(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_tri(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 2)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_pent(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_pent(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 3)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_round(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_N3, fPar_roundShift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_round(fVar_v3, fPar_N3, fPar_roundShift3, fVar_sc3);
         }
 
                 if (flamePointSelection != 1)
@@ -842,9 +848,12 @@ __kernel void computeLoop(
     fVar_rot1rad = fVar_deg2rad * fPar_rot1;
     fVar_rot2rad = fVar_deg2rad * fPar_rot2;
     fVar_rot3rad = fVar_deg2rad * fPar_rot3;
-    fVar_crot1 = (complex)(cos(fVar_rot1rad), sin(fVar_rot1rad));
-    fVar_crot2 = (complex)(cos(fVar_rot2rad), sin(fVar_rot2rad));
-    fVar_crot3 = (complex)(cos(fVar_rot3rad), sin(fVar_rot3rad));
+    fVar_frot1 = fPar_f1 * (complex)(cos(fVar_rot1rad), sin(fVar_rot1rad));
+    fVar_frot2 = fPar_f2 * (complex)(cos(fVar_rot2rad), sin(fVar_rot2rad));
+    fVar_frot3 = fPar_f3 * (complex)(cos(fVar_rot3rad), sin(fVar_rot3rad));
+    fVar_sc1 = fPar_scale * fPar_c1;
+    fVar_sc2 = fPar_scale * fPar_c2;
+    fVar_sc3 = fPar_scale * fPar_c3;
 
     ciVar_min_distance = 1e20;
 
@@ -906,8 +915,11 @@ __kernel void computeLoop(
     const int pixelIdx = row * image_size.x + x;
     const int y = (image_size.y - 1) - row;
     bool use_point = true;
-    // Hoist the per-pixel R2 base hash out of the sample loop; skip entirely
-    // when single-sample escape time / non-gaussian flame needs no jitter.
+    // Hoist the per-pixel base coordinate, Jacobian columns, and R2 base hash
+    // out of the sample loop so each sample only adds the subpixel jitter delta.
+    const real2 pixel_center_z = get_complex_coordinates_fast((real2)(x, y), px_scale, half_span, complex_subplane.xy, rot);
+    const real2 dx_z = (real2)(px_scale.x * rot.x, px_scale.x * rot.y);
+    const real2 dy_z = (real2)(-px_scale.y * rot.y, px_scale.y * rot.x);
     ulong2 r2_state = need_r2 ? R2_init(pixelIdx, sampling.x) : (ulong2)(0ul, 0ul);
     // check if point is to be used
     {
@@ -926,18 +938,16 @@ __kernel void computeLoop(
             else
 #endif
             {
-                real2 sample_position;
                 if (need_r2)
                 {
                     const real2 R2 = R2_from_state(r2_state);
                     r2_state += (ulong2)(R2_STEP_X, R2_STEP_Y);
-                    sample_position = (real2)(x, y) + (real2)(tent(R2.x), tent(R2.y));
+                    z0 = pixel_center_z + dx_z * tent(R2.x) + dy_z * tent(R2.y);
                 }
                 else
                 {
-                    sample_position = (real2)(x, y);
+                    z0 = pixel_center_z;
                 }
-                z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
             }
             
 #ifdef FLAME
@@ -947,12 +957,15 @@ __kernel void computeLoop(
                 //=====| fractal formula init
         real2 z = z0;
         const real fVar_deg2rad = 0.017453292519943295769236907684886127;
-        real fVar_rot1rad = fVar_deg2rad * fPar_rot1;
-        real fVar_rot2rad = fVar_deg2rad * fPar_rot2;
-        real fVar_rot3rad = fVar_deg2rad * fPar_rot3;
-        complex fVar_crot1 = (complex)(cos(fVar_rot1rad), sin(fVar_rot1rad));
-        complex fVar_crot2 = (complex)(cos(fVar_rot2rad), sin(fVar_rot2rad));
-        complex fVar_crot3 = (complex)(cos(fVar_rot3rad), sin(fVar_rot3rad));        
+        const real fVar_rot1rad = fVar_deg2rad * fPar_rot1;
+        const real fVar_rot2rad = fVar_deg2rad * fPar_rot2;
+        const real fVar_rot3rad = fVar_deg2rad * fPar_rot3;
+        const complex fVar_frot1 = fPar_f1 * (complex)(cos(fVar_rot1rad), sin(fVar_rot1rad));
+        const complex fVar_frot2 = fPar_f2 * (complex)(cos(fVar_rot2rad), sin(fVar_rot2rad));
+        const complex fVar_frot3 = fPar_f3 * (complex)(cos(fVar_rot3rad), sin(fVar_rot3rad));
+        const real fVar_sc1 = fPar_scale * fPar_c1;
+        const real fVar_sc2 = fPar_scale * fPar_c2;
+        const real fVar_sc3 = fPar_scale * fPar_c3;
 
                 bool bailedOut = false;
                 while (!bailedOut && iter < maxIterations)
@@ -960,58 +973,64 @@ __kernel void computeLoop(
                     //=========| fractal formula loop
         if (fPar_numericalMethod == 0)
         {
+            const complex fVar_v1 = fFunc_gnarl_xform(z, fVar_frot1, fPar_shift1, fPar_rot1, fPar_f1);
             if (fPar_Type1 == 0)
-                z += fPar_scale * fPar_c1 * fFunc_MP_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_square(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 1)
-                z += fPar_scale * fPar_c1 * fFunc_MP_tri(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_tri(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 2)
-                z += fPar_scale * fPar_c1 * fFunc_MP_pent(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_pent(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 3)
-                z += fPar_scale * fPar_c1 * fFunc_MP_round(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_N1, fPar_roundShift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_round(fVar_v1, fPar_N1, fPar_roundShift1, fVar_sc1);
+            const complex fVar_v2 = fFunc_gnarl_xform(z, fVar_frot2, fPar_shift2, fPar_rot2, fPar_f2);
             if (fPar_Type2 == 0)
-                z += fPar_scale * fPar_c2 * fFunc_MP_square(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_square(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 1)
-                z += fPar_scale * fPar_c2 * fFunc_MP_tri(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_tri(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 2)
-                z += fPar_scale * fPar_c2 * fFunc_MP_pent(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_pent(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 3)
-                z += fPar_scale * fPar_c2 * fFunc_MP_round(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_N2, fPar_roundShift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_round(fVar_v2, fPar_N2, fPar_roundShift2, fVar_sc2);
+            const complex fVar_v3 = fFunc_gnarl_xform(z, fVar_frot3, fPar_shift3, fPar_rot3, fPar_f3);
             if (fPar_Type3 == 0)
-                z += fPar_scale * fPar_c3 * fFunc_MP_square(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_square(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 1)
-                z += fPar_scale * fPar_c3 * fFunc_MP_tri(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_tri(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 2)
-                z += fPar_scale * fPar_c3 * fFunc_MP_pent(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_pent(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 3)
-                z += fPar_scale * fPar_c3 * fFunc_MP_round(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_N3, fPar_roundShift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_round(fVar_v3, fPar_N3, fPar_roundShift3, fVar_sc3);
         }
         else
         if (fPar_numericalMethod == 1)
         {
+            const complex fVar_v1 = fFunc_gnarl_xform(z, fVar_frot1, fPar_shift1, fPar_rot1, fPar_f1);
             if (fPar_Type1 == 0)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_square(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 1)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_tri(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_tri(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 2)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_pent(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_pent(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 3)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_round(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_N1, fPar_roundShift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_round(fVar_v1, fPar_N1, fPar_roundShift1, fVar_sc1);
+            const complex fVar_v2 = fFunc_gnarl_xform(z, fVar_frot2, fPar_shift2, fPar_rot2, fPar_f2);
             if (fPar_Type2 == 0)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_square(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_square(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 1)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_tri(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_tri(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 2)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_pent(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_pent(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 3)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_round(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_N2, fPar_roundShift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_round(fVar_v2, fPar_N2, fPar_roundShift2, fVar_sc2);
+            const complex fVar_v3 = fFunc_gnarl_xform(z, fVar_frot3, fPar_shift3, fPar_rot3, fPar_f3);
             if (fPar_Type3 == 0)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_square(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_square(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 1)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_tri(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_tri(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 2)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_pent(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_pent(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 3)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_round(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_N3, fPar_roundShift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_round(fVar_v3, fPar_N3, fPar_roundShift3, fVar_sc3);
         }
 
                     //=| factal bailout function
@@ -1039,12 +1058,15 @@ __kernel void computeLoop(
                 //=====| fractal formula init
         real2 z = z0;
         const real fVar_deg2rad = 0.017453292519943295769236907684886127;
-        real fVar_rot1rad = fVar_deg2rad * fPar_rot1;
-        real fVar_rot2rad = fVar_deg2rad * fPar_rot2;
-        real fVar_rot3rad = fVar_deg2rad * fPar_rot3;
-        complex fVar_crot1 = (complex)(cos(fVar_rot1rad), sin(fVar_rot1rad));
-        complex fVar_crot2 = (complex)(cos(fVar_rot2rad), sin(fVar_rot2rad));
-        complex fVar_crot3 = (complex)(cos(fVar_rot3rad), sin(fVar_rot3rad));        
+        const real fVar_rot1rad = fVar_deg2rad * fPar_rot1;
+        const real fVar_rot2rad = fVar_deg2rad * fPar_rot2;
+        const real fVar_rot3rad = fVar_deg2rad * fPar_rot3;
+        const complex fVar_frot1 = fPar_f1 * (complex)(cos(fVar_rot1rad), sin(fVar_rot1rad));
+        const complex fVar_frot2 = fPar_f2 * (complex)(cos(fVar_rot2rad), sin(fVar_rot2rad));
+        const complex fVar_frot3 = fPar_f3 * (complex)(cos(fVar_rot3rad), sin(fVar_rot3rad));
+        const real fVar_sc1 = fPar_scale * fPar_c1;
+        const real fVar_sc2 = fPar_scale * fPar_c2;
+        const real fVar_sc3 = fPar_scale * fPar_c3;
 
                 //=====| coloring init
         real ciVar_min_distance = 1e20;
@@ -1058,58 +1080,64 @@ __kernel void computeLoop(
                     //=========| fractal formula loop
         if (fPar_numericalMethod == 0)
         {
+            const complex fVar_v1 = fFunc_gnarl_xform(z, fVar_frot1, fPar_shift1, fPar_rot1, fPar_f1);
             if (fPar_Type1 == 0)
-                z += fPar_scale * fPar_c1 * fFunc_MP_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_square(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 1)
-                z += fPar_scale * fPar_c1 * fFunc_MP_tri(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_tri(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 2)
-                z += fPar_scale * fPar_c1 * fFunc_MP_pent(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_pent(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 3)
-                z += fPar_scale * fPar_c1 * fFunc_MP_round(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_N1, fPar_roundShift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_MP_round(fVar_v1, fPar_N1, fPar_roundShift1, fVar_sc1);
+            const complex fVar_v2 = fFunc_gnarl_xform(z, fVar_frot2, fPar_shift2, fPar_rot2, fPar_f2);
             if (fPar_Type2 == 0)
-                z += fPar_scale * fPar_c2 * fFunc_MP_square(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_square(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 1)
-                z += fPar_scale * fPar_c2 * fFunc_MP_tri(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_tri(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 2)
-                z += fPar_scale * fPar_c2 * fFunc_MP_pent(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_pent(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 3)
-                z += fPar_scale * fPar_c2 * fFunc_MP_round(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_N2, fPar_roundShift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_MP_round(fVar_v2, fPar_N2, fPar_roundShift2, fVar_sc2);
+            const complex fVar_v3 = fFunc_gnarl_xform(z, fVar_frot3, fPar_shift3, fPar_rot3, fPar_f3);
             if (fPar_Type3 == 0)
-                z += fPar_scale * fPar_c3 * fFunc_MP_square(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_square(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 1)
-                z += fPar_scale * fPar_c3 * fFunc_MP_tri(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_tri(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 2)
-                z += fPar_scale * fPar_c3 * fFunc_MP_pent(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_pent(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 3)
-                z += fPar_scale * fPar_c3 * fFunc_MP_round(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_N3, fPar_roundShift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_MP_round(fVar_v3, fPar_N3, fPar_roundShift3, fVar_sc3);
         }
         else
         if (fPar_numericalMethod == 1)
         {
+            const complex fVar_v1 = fFunc_gnarl_xform(z, fVar_frot1, fPar_shift1, fPar_rot1, fPar_f1);
             if (fPar_Type1 == 0)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_square(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_square(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 1)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_tri(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_tri(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 2)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_pent(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_pent(fVar_v1, fVar_sc1);
             else if (fPar_Type1 == 3)
-                z += fPar_scale * fPar_c1 * fFunc_RK4_round(fPar_f1 * cmul(z, fVar_crot1) + fPar_shift1, fPar_N1, fPar_roundShift1, fPar_scale * fPar_c1);
+                z += fVar_sc1 * fFunc_RK4_round(fVar_v1, fPar_N1, fPar_roundShift1, fVar_sc1);
+            const complex fVar_v2 = fFunc_gnarl_xform(z, fVar_frot2, fPar_shift2, fPar_rot2, fPar_f2);
             if (fPar_Type2 == 0)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_square(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_square(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 1)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_tri(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_tri(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 2)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_pent(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_pent(fVar_v2, fVar_sc2);
             else if (fPar_Type2 == 3)
-                z += fPar_scale * fPar_c2 * fFunc_RK4_round(fPar_f2 * cmul(z, fVar_crot2) + fPar_shift2, fPar_N2, fPar_roundShift2, fPar_scale * fPar_c2);
+                z += fVar_sc2 * fFunc_RK4_round(fVar_v2, fPar_N2, fPar_roundShift2, fVar_sc2);
+            const complex fVar_v3 = fFunc_gnarl_xform(z, fVar_frot3, fPar_shift3, fPar_rot3, fPar_f3);
             if (fPar_Type3 == 0)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_square(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_square(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 1)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_tri(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_tri(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 2)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_pent(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_pent(fVar_v3, fVar_sc3);
             else if (fPar_Type3 == 3)
-                z += fPar_scale * fPar_c3 * fFunc_RK4_round(fPar_f3 * cmul(z, fVar_crot3) + fPar_shift3, fPar_N3, fPar_roundShift3, fPar_scale * fPar_c3);
+                z += fVar_sc3 * fFunc_RK4_round(fVar_v3, fPar_N3, fPar_roundShift3, fVar_sc3);
         }
 
 #ifdef FLAME
