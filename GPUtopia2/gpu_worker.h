@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <stop_token>
@@ -95,6 +96,11 @@ public:
 	void submitPriority(GpuJob job);
 	// Results finished since the last call, oldest first.
 	std::vector<GpuResult> takeResults();
+	// True when at least one finished result is waiting to be consumed.
+	bool hasPendingResults() const;
+	// Optional callback invoked on the worker thread whenever a result is
+	// queued (e.g. glfwPostEmptyEvent to wake an event-driven UI loop).
+	void setResultCallback(std::function<void()> cb);
 	// Return a previously delivered image buffer to avoid page-faulting fresh
 	// heap allocations on every preview update.
 	void recycleImage(std::vector<HalfColor>&& buf);
@@ -113,8 +119,9 @@ private:
 	std::condition_variable_any jobReady;
 	std::deque<GpuJob> jobs;
 
-	std::mutex resultMutex;
+	mutable std::mutex resultMutex;
 	std::vector<GpuResult> results;
+	std::function<void()> onResultReady;
 
 	std::mutex poolMutex;
 	std::vector<std::vector<HalfColor>> imagePool;

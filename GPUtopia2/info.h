@@ -14,7 +14,7 @@
 #include "fractal_layer.h"
 #include "fractal_navigation.h"
 
-void ComputeStatistics(const std::vector<float> timings, float& average, float& median, float& stddev);
-std::vector<float> CreateBinnedHistogram(const std::vector<float> timings, int numBins, float& outMin, float& outMax);
+void ComputeStatistics(const std::vector<float>& timings, float& average, float& median, float& stddev);
+std::vector<float> CreateBinnedHistogram(const std::vector<float>& timings, int numBins, float& outMin, float& outMax);
 
 bool infoWindow(AppState& app, ImFont* font_mono);

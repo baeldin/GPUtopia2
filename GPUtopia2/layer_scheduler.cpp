@@ -204,9 +204,11 @@ namespace scheduler
 		}
 	}
 
-	void step(AppState& app)
+	int step(AppState& app)
 	{
-		for (GpuResult& r : app.gpu.takeResults())
+		std::vector<GpuResult> finished = app.gpu.takeResults();
+		const int consumed = static_cast<int>(finished.size());
+		for (GpuResult& r : finished)
 			applyResult(app, r);
 
 		paramExplorer::stepPreview(app);
@@ -237,5 +239,6 @@ namespace scheduler
 			else if (img.current_sample_count < img.target_sample_count)
 				submitRender(app, li);
 		}
+		return consumed;
 	}
 }

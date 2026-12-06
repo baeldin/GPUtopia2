@@ -379,9 +379,31 @@ namespace
 bool gradientWindow(FractalLayer& L)
 {
 	clFractal& cf = L.cf;
-	ImGui::Begin("Gradient", nullptr);
-
 	static GradientEditorState state;
+
+	if (!ImGui::Begin("Gradient", nullptr))
+	{
+		// If the user somehow collapsed the panel mid-drag/slider, flush pending
+		// history once the mouse button is released.
+		if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+		{
+			if (state.dragChannel != -1)
+			{
+				if (state.dragModified)
+					L.historyDirty = true;
+				state.dragChannel = -1;
+				state.dragNode = -1;
+				state.dragModified = false;
+			}
+			if (state.sliderModified)
+			{
+				L.historyDirty = true;
+				state.sliderModified = false;
+			}
+		}
+		ImGui::End();
+		return false;
+	}
 
 	if (!state.initialized)
 	{

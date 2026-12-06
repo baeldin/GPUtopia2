@@ -4,7 +4,7 @@
 #include "log.h"
 
 // Helper function to compute statistics
-void ComputeStatistics(const std::vector<float> timings, float& average, float& median, float& stddev)
+void ComputeStatistics(const std::vector<float>& timings, float& average, float& median, float& stddev)
 {
 	if (timings.empty())
 	{
@@ -40,7 +40,7 @@ void ComputeStatistics(const std::vector<float> timings, float& average, float& 
 }
 
 // Helper function to create binned histogram data
-std::vector<float> CreateBinnedHistogram(const std::vector<float> timings, int numBins, float& outMin, float& outMax)
+std::vector<float> CreateBinnedHistogram(const std::vector<float>& timings, int numBins, float& outMin, float& outMax)
 {
 	std::vector<float> bins(numBins, 0.0f);
 	if (timings.empty())
@@ -222,11 +222,15 @@ namespace
 
 bool infoWindow(AppState& app, ImFont* font_mono)
 {
+	app.infoWindowVisible = ImGui::Begin("Info");
+	if (!app.infoWindowVisible)
+	{
+		ImGui::End();
+		return false;
+	}
 	FractalLayer& L = app.active();
 	fractalNavigationParameters& nav = app.nav;
 	clFractal& cf = L.cf;
-	//static ImGuiIO& io = ImGui::GetIO();
-	ImGui::Begin("Info");
 	// 1. Compact per-layer render progress and timers
 	{
 		const auto now = RenderTimer::Clock::now();
@@ -298,18 +302,50 @@ bool infoWindow(AppState& app, ImFont* font_mono)
 	}
 	if (ImGui::TreeNode("Benchmarking"))
 	{
+		// Cache derived timing statistics/histogram across frames until the
+		// active layer, render generation, or timing count changes.
+		struct BenchCache
+		{
+			uint64_t layerId = 0;
+			uint64_t generation = 0;
+			size_t count = 0;
+			float lastValue = 0.0f;
+			float maxTime = 0.0f;
+			float average = 0.0f;
+			float median = 0.0f;
+			float stddev = 0.0f;
+			float maxBinCount = 0.0f;
+			std::vector<float> histogramBins;
+		};
+		static BenchCache benchCache;
+
+		if (!cf.timings.empty())
+		{
+			const uint64_t gen = L.generation ? L.generation->load(std::memory_order_relaxed) : 0;
+			const float lastVal = cf.timings.back();
+			if (benchCache.layerId != L.id || benchCache.generation != gen ||
+				benchCache.count != cf.timings.size() || benchCache.lastValue != lastVal)
+			{
+				benchCache.layerId = L.id;
+				benchCache.generation = gen;
+				benchCache.count = cf.timings.size();
+				benchCache.lastValue = lastVal;
+				benchCache.maxTime = *std::max_element(cf.timings.begin(), cf.timings.end());
+				float dataMin = 0.0f, dataMax = 0.0f;
+				benchCache.histogramBins = CreateBinnedHistogram(cf.timings, 50, dataMin, dataMax);
+				benchCache.maxBinCount = benchCache.histogramBins.empty()
+					? 0.0f
+					: *std::max_element(benchCache.histogramBins.begin(), benchCache.histogramBins.end());
+				ComputeStatistics(cf.timings, benchCache.average, benchCache.median, benchCache.stddev);
+			}
+		}
+
 		// 2. Line plot for all timings
 		if (!cf.timings.empty())
 		{
-			// Compute min and max for a proper scale.
-			float min_time, max_time;
-			{
-				min_time = *std::min_element(cf.timings.begin(), cf.timings.end());
-				max_time = *std::max_element(cf.timings.begin(), cf.timings.end());
-			}
 			ImGui::Text("Line Plot of Timings:");
 			ImGui::PlotLines("Timings", (float*)cf.timings.data(), static_cast<int>(cf.timings.size()),
-				0, "Time (s)", 0.f, max_time, ImVec2(0, 100), sizeof(float));
+				0, "Time (s)", 0.f, benchCache.maxTime, ImVec2(0, 100), sizeof(float));
 		}
 		else
 		{
@@ -323,28 +359,16 @@ bool infoWindow(AppState& app, ImFont* font_mono)
 		// 3. Histogram of timings (binned frequency distribution)
 		if (!cf.timings.empty())
 		{
-			int numBins = 50;  // You can adjust the number of bins as needed
-			float dataMin = 0.0f, dataMax = 0.0f;
-			std::vector<float> histogramBins;
+			if (!benchCache.histogramBins.empty())
 			{
-				histogramBins = CreateBinnedHistogram(cf.timings, numBins, dataMin, dataMax);
-			}
-
-			// Find the maximum count for scaling
-			if (histogramBins.size() > 0)
-			{
-				float maxCount = *std::max_element(histogramBins.begin(), histogramBins.end());
 				ImGui::Text("Histogram of cf.timings (binned):");
-				ImGui::PlotHistogram("Timing Frequency", histogramBins.data(), static_cast<int>(histogramBins.size()),
-					0, "Frequency", 0, maxCount, ImVec2(0, 80), sizeof(float));
+				ImGui::PlotHistogram("Timing Frequency", benchCache.histogramBins.data(),
+					static_cast<int>(benchCache.histogramBins.size()),
+					0, "Frequency", 0, benchCache.maxBinCount, ImVec2(0, 80), sizeof(float));
 			}
-			float average = 0.0f, median = 0.0f, stddev = 0.0f;
-			{
-				ComputeStatistics(cf.timings, average, median, stddev);
-			}
-			ImGui::Text("Average: %.6f s", average);
-			ImGui::Text("Median: %.6f s", median);
-			ImGui::Text("Std. Dev.: %.6f s", stddev);
+			ImGui::Text("Average: %.6f s", benchCache.average);
+			ImGui::Text("Median: %.6f s", benchCache.median);
+			ImGui::Text("Std. Dev.: %.6f s", benchCache.stddev);
 		}
 		else
 		{

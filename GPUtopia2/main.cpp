@@ -11,8 +11,13 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include <stdio.h>
+#include <algorithm>
+#include <cfloat>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
+#include <thread>
+#include <vector>
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -29,6 +34,7 @@
 #endif
 #include <GLFW/glfw3.h> // Will drag system OpenGL headers
 #include "display.h"
+#include "frame_pacer.h"
 #include "param_explorer.h"
 
 // #define STB_IMAGE_IMPLEMENTATION
@@ -82,6 +88,155 @@ static void glfw_error_callback(int error, const char* description)
 {
     fprintf(stderr, "Glfw Error %d: %s\n", error, description);
 }
+
+struct MainWindowEvents
+{
+    bool anyEvent = false;
+    bool geometryChanged = false;
+};
+
+static MainWindowEvents g_winEvents;
+
+static void installWakeCallbacks(GLFWwindow* window)
+{
+    // Installed before ImGui_ImplGlfw_InitForOpenGL(window, true) so ImGui
+    // automatically chains to our input callbacks while leaving window-geometry
+    // and refresh callbacks intact.
+    glfwSetWindowPosCallback(window, [](GLFWwindow*, int, int) {
+        g_winEvents.anyEvent = true;
+        g_winEvents.geometryChanged = true;
+    });
+    glfwSetWindowSizeCallback(window, [](GLFWwindow*, int, int) {
+        g_winEvents.anyEvent = true;
+        g_winEvents.geometryChanged = true;
+    });
+    glfwSetFramebufferSizeCallback(window, [](GLFWwindow*, int, int) {
+        g_winEvents.anyEvent = true;
+        g_winEvents.geometryChanged = true;
+    });
+    glfwSetWindowRefreshCallback(window, [](GLFWwindow*) { g_winEvents.anyEvent = true; });
+    glfwSetWindowFocusCallback(window, [](GLFWwindow*, int) { g_winEvents.anyEvent = true; });
+    glfwSetWindowIconifyCallback(window, [](GLFWwindow*, int) { g_winEvents.anyEvent = true; });
+    glfwSetCursorPosCallback(window, [](GLFWwindow*, double, double) { g_winEvents.anyEvent = true; });
+    glfwSetCursorEnterCallback(window, [](GLFWwindow*, int) { g_winEvents.anyEvent = true; });
+    glfwSetMouseButtonCallback(window, [](GLFWwindow*, int, int, int) { g_winEvents.anyEvent = true; });
+    glfwSetScrollCallback(window, [](GLFWwindow*, double, double) { g_winEvents.anyEvent = true; });
+    glfwSetKeyCallback(window, [](GLFWwindow*, int, int, int, int) { g_winEvents.anyEvent = true; });
+    glfwSetCharCallback(window, [](GLFWwindow*, unsigned int) { g_winEvents.anyEvent = true; });
+    glfwSetDropCallback(window, [](GLFWwindow*, int, const char**) { g_winEvents.anyEvent = true; });
+}
+
+static double queryWindowMonitorRefreshHz(GLFWwindow* window)
+{
+    GLFWmonitor* bestMonitor = glfwGetWindowMonitor(window);
+    if (!bestMonitor && glfwGetPlatform() != GLFW_PLATFORM_WAYLAND)
+    {
+        int wx = 0, wy = 0, ww = 0, wh = 0;
+        glfwGetWindowPos(window, &wx, &wy);
+        glfwGetWindowSize(window, &ww, &wh);
+        int count = 0;
+        GLFWmonitor** monitors = glfwGetMonitors(&count);
+        int bestArea = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            int mx = 0, my = 0;
+            glfwGetMonitorPos(monitors[i], &mx, &my);
+            const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
+            if (!mode)
+                continue;
+            const int ox = std::max(0, std::min(wx + ww, mx + mode->width) - std::max(wx, mx));
+            const int oy = std::max(0, std::min(wy + wh, my + mode->height) - std::max(wy, my));
+            const int area = ox * oy;
+            if (area > bestArea)
+            {
+                bestArea = area;
+                bestMonitor = monitors[i];
+            }
+        }
+    }
+    if (!bestMonitor)
+        bestMonitor = glfwGetPrimaryMonitor();
+    if (bestMonitor)
+    {
+        if (const GLFWvidmode* mode = glfwGetVideoMode(bestMonitor))
+            if (mode->refreshRate > 0)
+                return static_cast<double>(mode->refreshRate);
+    }
+    return 60.0;
+}
+
+// Tracks cross-viewport ImGui input and platform-window geometry changes so
+// detached multi-viewport windows wake and settle identically to the main window.
+struct ImGuiActivityTracker
+{
+    ImVec2 prevMousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+    struct ViewportRect { ImGuiID id; float x, y, w, h; };
+    std::vector<ViewportRect> prevViewports;
+
+    bool detectActivity(const ImGuiIO& io)
+    {
+        bool active = false;
+        if (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f ||
+            io.MousePos.x != prevMousePos.x || io.MousePos.y != prevMousePos.y)
+        {
+            active = true;
+        }
+        prevMousePos = io.MousePos;
+
+        if (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f || io.InputQueueCharacters.Size > 0)
+            active = true;
+
+        for (int b = 0; b < IM_ARRAYSIZE(io.MouseDown); ++b)
+        {
+            if (io.MouseDown[b] || io.MouseClicked[b] || io.MouseReleased[b])
+            {
+                active = true;
+                break;
+            }
+        }
+
+        if (!active)
+        {
+            for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k)
+            {
+                const ImGuiKey key = static_cast<ImGuiKey>(k);
+                if (ImGui::IsKeyPressed(key) || ImGui::IsKeyReleased(key))
+                {
+                    active = true;
+                    break;
+                }
+            }
+        }
+
+        const ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+        if (static_cast<size_t>(pio.Viewports.Size) != prevViewports.size())
+        {
+            active = true;
+        }
+        else
+        {
+            for (int i = 0; i < pio.Viewports.Size; ++i)
+            {
+                const ImGuiViewport* vp = pio.Viewports[i];
+                const ViewportRect& prev = prevViewports[static_cast<size_t>(i)];
+                if (vp->ID != prev.id || vp->Pos.x != prev.x || vp->Pos.y != prev.y ||
+                    vp->Size.x != prev.w || vp->Size.y != prev.h)
+                {
+                    active = true;
+                    break;
+                }
+            }
+        }
+        prevViewports.resize(static_cast<size_t>(pio.Viewports.Size));
+        for (int i = 0; i < pio.Viewports.Size; ++i)
+        {
+            const ImGuiViewport* vp = pio.Viewports[i];
+            prevViewports[static_cast<size_t>(i)] = { vp->ID, vp->Pos.x, vp->Pos.y, vp->Size.x, vp->Size.y };
+        }
+
+        return active;
+    }
+};
 
 int main(int, char**)
 {
@@ -186,6 +341,7 @@ int main(int, char**)
     }
 
     // Setup Platform/Renderer backends
+    installWakeCallbacks(window);
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
 
@@ -211,15 +367,49 @@ int main(int, char**)
     bool show_demo_window = false;
     ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
+    FramePacer pacer;
+    pacer.setMonitorRefreshHz(queryWindowMonitorRefreshHz(window));
+    ImGuiActivityTracker activityTracker;
+    FrameWaitAction nextWait{ FrameWaitKind::PollNow, 0.0 };
+
+    // Wake glfwWaitEvents*() immediately whenever a background GPU job finishes.
+    mainView::setGpuWakeCallback([] { glfwPostEmptyEvent(); });
+
     // Main loop
     while (!glfwWindowShouldClose(window))
     {
-        // Poll and handle events (inputs, window resize, etc.)
-        // You can read the io.WantCaptureMouse, io.WantCaptureKeyboard flags to tell if dear imgui wants to use your inputs.
-        // - When io.WantCaptureMouse is true, do not dispatch mouse input data to your main application, or clear/overwrite your copy of the mouse data.
-        // - When io.WantCaptureKeyboard is true, do not dispatch keyboard input data to your main application, or clear/overwrite your copy of the keyboard data.
-        // Generally you may always pass all inputs to dear imgui, and hide them from your application based on those two flags.
-        glfwPollEvents();
+        bool wokeFromIndefiniteWait = false;
+        switch (nextWait.kind)
+        {
+        case FrameWaitKind::PollNow:
+            glfwPollEvents();
+            break;
+        case FrameWaitKind::SleepThenPoll:
+            if (nextWait.seconds > 0.0)
+                std::this_thread::sleep_for(std::chrono::duration<double>(nextWait.seconds));
+            glfwPollEvents();
+            break;
+        case FrameWaitKind::WaitEventsTimeout:
+            glfwWaitEventsTimeout(nextWait.seconds);
+            break;
+        case FrameWaitKind::WaitEventsIndefinitely:
+            glfwWaitEvents();
+            wokeFromIndefiniteWait = true;
+            break;
+        }
+
+        if (glfwWindowShouldClose(window))
+            break;
+
+        const auto frameStart = std::chrono::steady_clock::now();
+
+        if (g_winEvents.geometryChanged)
+        {
+            g_winEvents.geometryChanged = false;
+            pacer.setMonitorRefreshHz(queryWindowMonitorRefreshHz(window));
+        }
+        const bool hadGlfwEvent = g_winEvents.anyEvent;
+        g_winEvents.anyEvent = false;
 
         // Start the Dear ImGui frame
         ImGui_ImplOpenGL3_NewFrame();
@@ -230,30 +420,60 @@ int main(int, char**)
         if (show_demo_window)
             ImGui::ShowDemoWindow(&show_demo_window);
 
-        mainView::mainViewPort(font_mono);
+        const FrameRefreshHint refreshHint = mainView::mainViewPort(font_mono);
+        const bool hadImGuiActivity = activityTracker.detectActivity(io);
+        const bool anyMouseDown = ImGui::IsAnyMouseDown();
 
         // Rendering
         ImGui::Render();
-        int display_w, display_h;
+        int display_w = 0, display_h = 0;
         glfwGetFramebufferSize(window, &display_w, &display_h);
-        glViewport(0, 0, display_w, display_h);
-        glClearColor(clear_color.x * clear_color.w, clear_color.y * clear_color.w, clear_color.z * clear_color.w, clear_color.w);
-        glClear(GL_COLOR_BUFFER_BIT);
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-    	
+        const bool mainVisible = !glfwGetWindowAttrib(window, GLFW_ICONIFIED) && display_w > 0 && display_h > 0;
+        if (mainVisible)
+        {
+            glViewport(0, 0, display_w, display_h);
+            glClearColor(clear_color.x * clear_color.w, clear_color.y * clear_color.w, clear_color.z * clear_color.w, clear_color.w);
+            glClear(GL_COLOR_BUFFER_BIT);
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        }
+
         // Update and Render additional Platform Windows
         // (Platform functions may change the current OpenGL context, so we save/restore it to make it easier to paste this code elsewhere.
         //  For this specific demo app we could also call glfwMakeContextCurrent(window) directly)
+        bool hasSecondaryViewports = false;
         if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
         {
+            hasSecondaryViewports = (ImGui::GetPlatformIO().Viewports.Size > 1);
             GLFWwindow* backup_current_context = glfwGetCurrentContext();
             ImGui::UpdatePlatformWindows();
             ImGui::RenderPlatformWindowsDefault();
             glfwMakeContextCurrent(backup_current_context);
         }
 
-        glfwSwapBuffers(window);
+        double swapDurationSec = 0.0;
+        if (mainVisible)
+        {
+            const auto swapStart = std::chrono::steady_clock::now();
+            glfwSwapBuffers(window);
+            swapDurationSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - swapStart).count();
+        }
+
+        const double frameDurationSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - frameStart).count();
+        const bool hadActivity = hadGlfwEvent || hadImGuiActivity || wokeFromIndefiniteWait;
+        const bool minimized = !mainVisible && !hasSecondaryViewports;
+        nextWait = pacer.finishFrame(
+            frameDurationSec,
+            swapDurationSec,
+            mainVisible,
+            hadActivity,
+            refreshHint,
+            anyMouseDown,
+            minimized);
     }
+
+    // Disarm the GPU wake callback before tearing down GLFW so the worker thread
+    // cannot call glfwPostEmptyEvent() after glfwTerminate().
+    mainView::setGpuWakeCallback({});
 
     // Cleanup
     ImGui_ImplOpenGL3_Shutdown();

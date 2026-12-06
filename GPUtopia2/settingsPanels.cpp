@@ -17,16 +17,16 @@ namespace
 {
 	// Window header shared by all fragment panels: title, "load fragment" dialog,
 	// the name of the fragment currently in use, and the reload button.
-	// The caller continues drawing into the window and closes it with End().
-	// Returns true when the user picked a new fragment file.
+	// Returns true when the window is visible/expanded and the caller should
+	// draw its body before calling ImGui::End().
 	bool beginFragmentPanel(const char* windowTitle, const char* loadButtonLabel,
 		std::string& fragmentFile, FractalLayer& L)
 	{
-		ImGui::Begin(windowTitle);
+		if (!ImGui::Begin(windowTitle))
+			return false;
 		std::string fragmentName = fragmentFile.empty()
 			? "(None)"
 			: std::filesystem::path(fragmentFile).stem().string();
-		bool loaded = false;
 		if (ImGui::Button(loadButtonLabel))
 		{
 			bool success = false;
@@ -36,13 +36,12 @@ namespace
 			{
 				fragmentFile = newFragment;
 				L.markChanged(Change::Fragments);
-				loaded = true;
 			}
 		}
 		ImGui::TextUnformatted(fragmentName.c_str());
 		if (ImGui::Button("Reload CL Fragments"))
 			L.markChanged(Change::Code);
-		return loaded;
+		return true;
 	}
 
 	// One widget per parameter, grouped by type: int, real, complex, enum.
@@ -104,23 +103,26 @@ namespace
 bool formulaSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
 	clFractal& cf = L.cf;
-	beginFragmentPanel("Formulas", "Load Formula", cf.fractalCLFragmentFile, L);
-	ImGui::SameLine();
-	if (ImGui::Button("Load AA diag"))
+	bool focused = false;
+	if (beginFragmentPanel("Formulas", "Load Formula", cf.fractalCLFragmentFile, L))
 	{
-		cf.fractalCLFragmentFile = "clFragments/diag_AA.cl";
-		cf.insideColoringCLFragmentFile = "clFragments/diag_AA_col.cl";
-		cf.outsideColoringCLFragmentFile = "clFragments/diag_AA_col.cl";
-		L.markChanged(Change::Fragments);
+		ImGui::SameLine();
+		if (ImGui::Button("Load AA diag"))
+		{
+			cf.fractalCLFragmentFile = "clFragments/diag_AA.cl";
+			cf.insideColoringCLFragmentFile = "clFragments/diag_AA_col.cl";
+			cf.outsideColoringCLFragmentFile = "clFragments/diag_AA_col.cl";
+			L.markChanged(Change::Fragments);
+		}
+		if (ImGui::Checkbox("Double Precision", &cf.useDouble))
+			L.markChanged(Change::Code);
+		if (ImGui::DragFloat("Bailout", &cf.bailout, 4., 20000.))
+			L.markChanged(Change::Render);
+		ImGui::Text("Formula Parameters:");
+		if (drawParameterWidgets(L, ParamSection::Formula, cf.params.fractalParameterMaps, explorer))
+			L.markChanged(Change::Render);
+		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	}
-	if (ImGui::Checkbox("Double Precision", &cf.useDouble))
-		L.markChanged(Change::Code);
-	if (ImGui::DragFloat("Bailout", &cf.bailout, 4., 20000.))
-		L.markChanged(Change::Render);
-	ImGui::Text("Formula Parameters:");
-	if (drawParameterWidgets(L, ParamSection::Formula, cf.params.fractalParameterMaps, explorer))
-		L.markChanged(Change::Render);
-	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	ImGui::End();
 	return focused;
 }
@@ -128,12 +130,15 @@ bool formulaSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 bool insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
 	clFractal& cf = L.cf;
-	beginFragmentPanel("Inside", "Load Coloring Algorithm", cf.insideColoringCLFragmentFile, L);
-	ImGui::SameLine();
-	ImGui::Text("Parameters");
-	if (drawParameterWidgets(L, ParamSection::Inside, cf.params.insideColoringParameterMaps, explorer))
-		L.markChanged(Change::Render);
-	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+	bool focused = false;
+	if (beginFragmentPanel("Inside", "Load Coloring Algorithm", cf.insideColoringCLFragmentFile, L))
+	{
+		ImGui::SameLine();
+		ImGui::Text("Parameters");
+		if (drawParameterWidgets(L, ParamSection::Inside, cf.params.insideColoringParameterMaps, explorer))
+			L.markChanged(Change::Render);
+		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+	}
 	ImGui::End();
 	return focused;
 }
@@ -141,18 +146,27 @@ bool insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 bool outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
 	clFractal& cf = L.cf;
-	beginFragmentPanel("Outside", "Load Coloring Algorithm", cf.outsideColoringCLFragmentFile, L);
-	ImGui::SameLine();
-	ImGui::Text("Parameters");
-	if (drawParameterWidgets(L, ParamSection::Outside, cf.params.outsideColoringParameterMaps, explorer))
-		L.markChanged(Change::Render);
-	const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+	bool focused = false;
+	if (beginFragmentPanel("Outside", "Load Coloring Algorithm", cf.outsideColoringCLFragmentFile, L))
+	{
+		ImGui::SameLine();
+		ImGui::Text("Parameters");
+		if (drawParameterWidgets(L, ParamSection::Outside, cf.params.outsideColoringParameterMaps, explorer))
+			L.markChanged(Change::Render);
+		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+	}
 	ImGui::End();
 	return focused;
 }
 
 bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
+	if (!ImGui::Begin("Mapping"))
+	{
+		ImGui::End();
+		return false;
+	}
+
 	clFractal& cf = L.cf;
 	auto& mappings = cf.mappings;
 	int& selected = L.selectedMapping;
@@ -174,8 +188,6 @@ bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 	MappingOp op = MappingOp::None;
 	int opIndex = -1;
 	static clipboardOps::ContentKind cachedClipKind = clipboardOps::ContentKind::None;
-
-	ImGui::Begin("Mapping");
 
 	// --- toolbar (mirrors the Layers panel) ---
 	if (ImGui::Button("Add"))

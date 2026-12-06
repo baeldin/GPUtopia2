@@ -64,6 +64,15 @@ namespace compositor
 		GLuint viewport = 0; // RGBA8, sRGB-encoded composite: what the main view shows
 		GLuint preview = 0;  // RGBA8, the viewport moved by a navigation drag
 		bool showPreview = false;
+		// Cached transform of the currently rendered navigation preview so
+		// stationary drags do not re-run the preview shader every frame.
+		int lastPreviewKind = -1;
+		float lastPreviewOffsetX = 0.f;
+		float lastPreviewOffsetY = 0.f;
+		float lastPreviewZoomCenterX = 0.f;
+		float lastPreviewZoomCenterY = 0.f;
+		float lastPreviewZoomFactor = 1.f;
+		float lastPreviewAngle = 0.f;
 		int width = 0;
 		int height = 0;
 		struct LayerTexture
@@ -611,20 +620,45 @@ void main()
 	{
 		GpuState& s = state(app);
 		if (s.failed || s.viewport == 0) return;
-		const SavedGLState saved;
 		const fractalNavigationParameters& nav = app.nav;
+		const int kind = static_cast<int>(preview);
+		const float offX = static_cast<float>(nav.dragOffset.x);
+		const float offY = static_cast<float>(nav.dragOffset.y);
+		const float zcX = static_cast<float>(nav.dragStart.x);
+		const float zcY = static_cast<float>(nav.dragStart.y);
+		const float zf = static_cast<float>(nav.dragZoomFactor);
+		const float angle = static_cast<float>(nav.dragAngle);
+		if (s.showPreview &&
+			s.lastPreviewKind == kind &&
+			s.lastPreviewOffsetX == offX &&
+			s.lastPreviewOffsetY == offY &&
+			s.lastPreviewZoomCenterX == zcX &&
+			s.lastPreviewZoomCenterY == zcY &&
+			s.lastPreviewZoomFactor == zf &&
+			s.lastPreviewAngle == angle)
+		{
+			return;
+		}
+		const SavedGLState saved;
 		glUseProgram(s.previewProgram);
 		glUniform1i(s.uPrevImage, 0);
-		glUniform1i(s.uPrevKind, static_cast<int>(preview));
-		glUniform2f(s.uPrevOffset, (float)nav.dragOffset.x, (float)nav.dragOffset.y);
-		glUniform2f(s.uPrevZoomCenter, (float)nav.dragStart.x, (float)nav.dragStart.y);
-		glUniform1f(s.uPrevZoomFactor, (float)nav.dragZoomFactor);
-		glUniform2f(s.uPrevRotation, std::cos((float)nav.dragAngle), -std::sin((float)nav.dragAngle));
+		glUniform1i(s.uPrevKind, kind);
+		glUniform2f(s.uPrevOffset, offX, offY);
+		glUniform2f(s.uPrevZoomCenter, zcX, zcY);
+		glUniform1f(s.uPrevZoomFactor, zf);
+		glUniform2f(s.uPrevRotation, std::cos(angle), -std::sin(angle));
 		glUniform2f(s.uPrevSize, (float)s.width, (float)s.height);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, s.viewport);
 		drawInto(s, s.preview);
 		s.showPreview = true;
+		s.lastPreviewKind = kind;
+		s.lastPreviewOffsetX = offX;
+		s.lastPreviewOffsetY = offY;
+		s.lastPreviewZoomCenterX = zcX;
+		s.lastPreviewZoomCenterY = zcY;
+		s.lastPreviewZoomFactor = zf;
+		s.lastPreviewAngle = angle;
 	}
 
 	GLuint viewportTexture(const AppState& app)

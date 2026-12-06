@@ -216,6 +216,11 @@ if(GPUTOPIA2_BUILD_TESTS)
     target_link_libraries(render_timer_test PRIVATE GPUtopia2Core)
     add_test(NAME render_timer COMMAND render_timer_test)
 
+    # Event-driven frame pacer and VSync fallback tests (needs no GPU)
+    add_executable(frame_pacer_test tests/frame_pacer_test.cpp)
+    target_link_libraries(frame_pacer_test PRIVATE GPUtopia2Core)
+    add_test(NAME frame_pacer COMMAND frame_pacer_test)
+
     add_custom_target(update-fragment-goldens
         COMMAND fragment_golden_test ${FRAGMENT_GOLDEN_DIR} --update
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2

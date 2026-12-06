@@ -130,6 +130,7 @@ struct AppState
 	ParamExplorerState paramExplorer;
 	bool viewportHovered = false;  // the mouse was over the fractal image last frame
 	bool dragFromViewport = false; // the current left-button press started on it
+	bool infoWindowVisible = false; // Info window was expanded/visible this frame
 	bool showErrorWindow = true;
 	FocusPanel focusedPanel = FocusPanel::None;
 

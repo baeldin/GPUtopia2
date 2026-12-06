@@ -21,5 +21,6 @@ namespace scheduler
 	// Apply finished GPU work to the layers, then give every visible layer
 	// that is idle its next job. Each layer has at most one render or tonemap
 	// job in flight; the GpuWorker runs the jobs of all layers in order.
-	void step(AppState& app);
+	// Returns the number of finished GPU results consumed this frame.
+	int step(AppState& app);
 }

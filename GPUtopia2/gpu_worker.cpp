@@ -120,6 +120,18 @@ std::vector<GpuResult> GpuWorker::takeResults()
 	return out;
 }
 
+bool GpuWorker::hasPendingResults() const
+{
+	std::lock_guard lock(resultMutex);
+	return !results.empty();
+}
+
+void GpuWorker::setResultCallback(std::function<void()> cb)
+{
+	std::lock_guard lock(resultMutex);
+	onResultReady = std::move(cb);
+}
+
 void GpuWorker::recycleImage(std::vector<HalfColor>&& buf)
 {
 	if (buf.capacity() == 0) return;
@@ -173,8 +185,14 @@ void GpuWorker::run(std::stop_token stop)
 		result.generation = job.generation;
 		result.compileSeq = job.compileSeq;
 		execute(job, result);
-		std::lock_guard lock(resultMutex);
-		results.push_back(std::move(result));
+		std::function<void()> wake;
+		{
+			std::lock_guard lock(resultMutex);
+			results.push_back(std::move(result));
+			wake = onResultReady;
+		}
+		if (wake)
+			wake();
 	}
 }
 

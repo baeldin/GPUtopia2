@@ -1044,6 +1044,12 @@ namespace layers
 
 	bool drawLayerWindow(AppState& app)
 	{
+		if (!ImGui::Begin("Layers"))
+		{
+			ImGui::End();
+			return false;
+		}
+
 		auto& layerVec = app.layers;
 		int& activeLayer = app.activeLayer;
 
@@ -1056,7 +1062,7 @@ namespace layers
 
 		PendingOp op;
 
-		const std::vector<TopLevelItem> topLevel = buildTopLevel(app);
+		std::vector<TopLevelItem> topLevel = buildTopLevel(app);
 
 		// Compute toolbar enabled states for the current selection (group or layer).
 		bool canRemove = false;
@@ -1092,7 +1098,7 @@ namespace layers
 			}
 		}
 
-		ImGui::Begin("Layers");
+		bool topLevelMutated = false;
 
 		// --- toolbar -------------------------------------------------------
 		if (ImGui::Button("Add"))
@@ -1105,6 +1111,7 @@ namespace layers
 			else
 			{
 				activeLayer = addLayer(app, activeLayer);
+				topLevelMutated = true;
 			}
 		}
 		if (ImGui::IsItemHovered())
@@ -1114,6 +1121,7 @@ namespace layers
 		{
 			addGroup(app);
 			renamingId = 0;
+			topLevelMutated = true;
 		}
 		if (ImGui::IsItemHovered())
 			ImGui::SetTooltip("Add an empty layer group above the selected item");
@@ -1188,8 +1196,10 @@ namespace layers
 			ImGui::SetTooltip("Move the selected layer or group towards the back");
 		ImGui::EndDisabled();
 
-		// Re-query topLevel if Add/Add Group mutated it above.
-		const std::vector<TopLevelItem> drawTop = buildTopLevel(app);
+		// Re-query topLevel only when Add / Add Group mutated it above.
+		if (topLevelMutated)
+			topLevel = buildTopLevel(app);
+		const std::vector<TopLevelItem>& drawTop = topLevel;
 
 		// Visual bounds for full-row drag-and-drop insertion lines.
 		const float tableMinX = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMin().x;
