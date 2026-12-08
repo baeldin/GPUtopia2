@@ -25,11 +25,61 @@ namespace
 		return (a >= 0) ? (a / b) : -((-a + b - 1) / b);
 	}
 
+	void sanitizeGroups(Gradient& g)
+	{
+		g.nodeGroups.resize(g.nodeCount, 0);
+		for (int& gid : g.nodeGroups)
+		{
+			if (gid < 0)
+				gid = 0;
+		}
+
+		// Deduplicate and drop non-positive group IDs.
+		std::vector<GradientNodeGroup> validGroups;
+		validGroups.reserve(g.groups.size());
+		for (const auto& grp : g.groups)
+		{
+			if (grp.id <= 0)
+				continue;
+			const bool dup = std::any_of(validGroups.begin(), validGroups.end(),
+				[&](const GradientNodeGroup& existing) { return existing.id == grp.id; });
+			if (!dup)
+			{
+				GradientNodeGroup copy = grp;
+				if (copy.name.empty())
+					copy.name = "Group " + std::to_string(copy.id);
+				validGroups.push_back(std::move(copy));
+			}
+		}
+
+		// Ensure every positive node group ID has a corresponding group entry.
+		for (int gid : g.nodeGroups)
+		{
+			if (gid <= 0)
+				continue;
+			const bool exists = std::any_of(validGroups.begin(), validGroups.end(),
+				[&](const GradientNodeGroup& grp) { return grp.id == gid; });
+			if (!exists)
+				validGroups.push_back(GradientNodeGroup{ gid, "Group " + std::to_string(gid) });
+		}
+
+		// Prune groups that have no member nodes.
+		validGroups.erase(
+			std::remove_if(validGroups.begin(), validGroups.end(), [&](const GradientNodeGroup& grp) {
+				return std::none_of(g.nodeGroups.begin(), g.nodeGroups.end(),
+					[&](int gid) { return gid == grp.id; });
+			}),
+			validGroups.end());
+
+		g.groups = std::move(validGroups);
+	}
+
 	void syncIdentityIndices(Gradient& g)
 	{
 		g.nodeCount = static_cast<int>(g.nodeLocations.size());
 		g.nodeIndex.resize(g.nodeCount);
 		g.fillOrder.resize(g.nodeCount);
+		g.nodeGroups.resize(g.nodeCount, 0);
 		for (int i = 0; i < g.nodeCount; ++i)
 		{
 			g.nodeIndex[i] = i;
@@ -42,11 +92,12 @@ namespace
 			g.nodeHighlight = std::clamp(g.nodeHighlight, 0, g.nodeCount - 1);
 	}
 
-	void sortNodesByLocation(Gradient& g)
+	void sortNodesByLocation(Gradient& g, std::vector<int>* remapOut = nullptr)
 	{
 		const size_t n = std::min(g.nodeColors.size(), g.nodeLocations.size());
 		g.nodeColors.resize(n);
 		g.nodeLocations.resize(n);
+		g.nodeGroups.resize(n, 0);
 		std::vector<size_t> perm(n);
 		std::iota(perm.begin(), perm.end(), 0);
 		std::stable_sort(perm.begin(), perm.end(), [&](size_t a, size_t b) {
@@ -54,14 +105,32 @@ namespace
 		});
 		std::vector<int> sortedLocs(n);
 		std::vector<color> sortedCols(n);
+		std::vector<int> sortedGroups(n);
+		std::vector<int> oldToNew(n);
 		for (size_t i = 0; i < n; ++i)
 		{
 			sortedLocs[i] = clampLocation(g.nodeLocations[perm[i]], g.length);
 			sortedCols[i] = clampColor(g.nodeColors[perm[i]]);
+			sortedGroups[i] = g.nodeGroups[perm[i]];
+			oldToNew[perm[i]] = static_cast<int>(i);
 		}
+		if (g.nodeHighlight >= 0 && g.nodeHighlight < static_cast<int>(n))
+			g.nodeHighlight = oldToNew[g.nodeHighlight];
 		g.nodeLocations = std::move(sortedLocs);
 		g.nodeColors = std::move(sortedCols);
+		g.nodeGroups = std::move(sortedGroups);
 		syncIdentityIndices(g);
+		sanitizeGroups(g);
+		if (remapOut)
+			*remapOut = std::move(oldToNew);
+	}
+
+	void fillIdentityRemap(std::vector<int>* remapOut, int count)
+	{
+		if (!remapOut)
+			return;
+		remapOut->resize(static_cast<size_t>(std::max(0, count)));
+		std::iota(remapOut->begin(), remapOut->end(), 0);
 	}
 }
 
@@ -93,11 +162,15 @@ Gradient::Gradient(const gradientContainer& gc)
 	const size_t n = std::min(gc.colors.size(), gc.indices.size());
 	nodeColors.reserve(n);
 	nodeLocations.reserve(n);
+	nodeGroups.assign(n, 0);
 	for (size_t ii = 0; ii < n; ii++)
 	{
 		nodeColors.push_back(color(static_cast<uint32_t>(gc.colors[ii])));
 		nodeLocations.push_back(gc.indices[ii]);
+		if (ii < gc.nodeGroups.size())
+			nodeGroups[ii] = gc.nodeGroups[ii];
 	}
+	groups = gc.groups;
 	sortNodesByLocation(*this);
 	fill();
 }
@@ -120,11 +193,15 @@ void Gradient::fill()
 {
 	fine_indices.resize(fineLength);
 	fineColors.resize(fineLength);
-	const float invFine = (fineLength > 0) ? (1.f / static_cast<float>(fineLength)) : 0.f;
+	fineColorsEnd.resize(fineLength);
+	const float scale = (fineLength > 0) ? (static_cast<float>(length) / static_cast<float>(fineLength)) : 0.f;
 	for (int ii = 0; ii < fineLength; ii++)
 	{
 		fine_indices[ii] = ii;
-		fineColors[ii] = get_color_cubic(static_cast<float>(ii) * invFine);
+		const float xStart = static_cast<float>(ii) * scale;
+		const float xEnd = (ii + 1 == fineLength) ? static_cast<float>(length) : (static_cast<float>(ii + 1) * scale);
+		fineColors[ii] = get_color_cubic_at(xStart, false);
+		fineColorsEnd[ii] = get_color_cubic_at(xEnd, true);
 	}
 }
 
@@ -132,10 +209,12 @@ int Gradient::addNode(int location, const color& col)
 {
 	location = clampLocation(location, length);
 	const color c = clampColor(col);
+	nodeGroups.resize(nodeLocations.size(), 0);
 	auto it = std::upper_bound(nodeLocations.begin(), nodeLocations.end(), location);
 	const int insertIdx = static_cast<int>(it - nodeLocations.begin());
 	nodeLocations.insert(it, location);
 	nodeColors.insert(nodeColors.begin() + insertIdx, c);
+	nodeGroups.insert(nodeGroups.begin() + insertIdx, 0);
 	if (nodeHighlight >= insertIdx)
 		nodeHighlight++;
 	syncIdentityIndices(*this);
@@ -147,48 +226,296 @@ bool Gradient::removeNode(int index)
 {
 	if (nodeCount <= 1 || index < 0 || index >= nodeCount)
 		return false;
+	nodeGroups.resize(nodeCount, 0);
 	nodeLocations.erase(nodeLocations.begin() + index);
 	nodeColors.erase(nodeColors.begin() + index);
+	nodeGroups.erase(nodeGroups.begin() + index);
 	if (nodeHighlight == index)
 		nodeHighlight = std::min(index, nodeCount - 2);
 	else if (nodeHighlight > index)
 		nodeHighlight--;
 	syncIdentityIndices(*this);
+	sanitizeGroups(*this);
 	fill();
 	return true;
 }
 
-int Gradient::moveNode(int index, int newLocation, const color& newColor)
+int Gradient::moveNode(int index, int newLocation, const color& newColor, std::vector<int>* remapOut)
 {
 	if (index < 0 || index >= nodeCount)
+	{
+		fillIdentityRemap(remapOut, nodeCount);
 		return index;
-	nodeLocations[index] = clampLocation(newLocation, length);
+	}
+	nodeGroups.resize(nodeCount, 0);
 	nodeColors[index] = clampColor(newColor);
 
-	int cur = index;
-	while (cur > 0 && nodeLocations[cur] < nodeLocations[cur - 1])
+	const int gid = nodeGroups[index];
+	if (gid <= 0)
 	{
-		std::swap(nodeLocations[cur], nodeLocations[cur - 1]);
-		std::swap(nodeColors[cur], nodeColors[cur - 1]);
-		if (nodeHighlight == cur)
-			nodeHighlight = cur - 1;
-		else if (nodeHighlight == cur - 1)
-			nodeHighlight = cur;
-		--cur;
+		nodeLocations[index] = clampLocation(newLocation, length);
 	}
-	while (cur + 1 < nodeCount && nodeLocations[cur] > nodeLocations[cur + 1])
+	else
 	{
-		std::swap(nodeLocations[cur], nodeLocations[cur + 1]);
-		std::swap(nodeColors[cur], nodeColors[cur + 1]);
-		if (nodeHighlight == cur)
-			nodeHighlight = cur + 1;
-		else if (nodeHighlight == cur + 1)
-			nodeHighlight = cur;
-		++cur;
+		int minLoc = 0;
+		int maxLoc = 0;
+		if (groupBounds(gid, minLoc, maxLoc))
+		{
+			const int maxAllowed = std::max(0, length - 1);
+			const int delta = std::clamp(newLocation - nodeLocations[index], -minLoc, maxAllowed - maxLoc);
+			if (delta != 0)
+			{
+				for (int i = 0; i < nodeCount; ++i)
+				{
+					if (nodeGroups[i] == gid)
+						nodeLocations[i] += delta;
+				}
+			}
+		}
 	}
-	nodeLocationsOld = nodeLocations;
+
+	int movedIndex = index;
+	if (!std::is_sorted(nodeLocations.begin(), nodeLocations.end()))
+	{
+		std::vector<int> oldToNew;
+		sortNodesByLocation(*this, &oldToNew);
+		movedIndex = oldToNew[index];
+		if (remapOut)
+			*remapOut = std::move(oldToNew);
+	}
+	else
+	{
+		fillIdentityRemap(remapOut, nodeCount);
+		nodeLocationsOld = nodeLocations;
+	}
 	fill();
-	return cur;
+	return movedIndex;
+}
+
+int Gradient::groupOfNode(int index) const
+{
+	if (index < 0 || index >= nodeCount || index >= static_cast<int>(nodeGroups.size()))
+		return 0;
+	return nodeGroups[index];
+}
+
+const GradientNodeGroup* Gradient::findGroup(int groupId) const
+{
+	if (groupId <= 0)
+		return nullptr;
+	for (const auto& grp : groups)
+	{
+		if (grp.id == groupId)
+			return &grp;
+	}
+	return nullptr;
+}
+
+GradientNodeGroup* Gradient::findGroup(int groupId)
+{
+	if (groupId <= 0)
+		return nullptr;
+	for (auto& grp : groups)
+	{
+		if (grp.id == groupId)
+			return &grp;
+	}
+	return nullptr;
+}
+
+std::vector<int> Gradient::groupMembers(int groupId) const
+{
+	std::vector<int> members;
+	if (groupId <= 0)
+		return members;
+	const int n = std::min(nodeCount, static_cast<int>(nodeGroups.size()));
+	for (int i = 0; i < n; ++i)
+	{
+		if (nodeGroups[i] == groupId)
+			members.push_back(i);
+	}
+	return members;
+}
+
+bool Gradient::groupBounds(int groupId, int& minLoc, int& maxLoc) const
+{
+	if (groupId <= 0)
+		return false;
+	const int n = std::min(nodeCount, static_cast<int>(nodeGroups.size()));
+	bool found = false;
+	for (int i = 0; i < n; ++i)
+	{
+		if (nodeGroups[i] != groupId)
+			continue;
+		const int loc = nodeLocations[i];
+		if (!found)
+		{
+			minLoc = loc;
+			maxLoc = loc;
+			found = true;
+		}
+		else
+		{
+			minLoc = std::min(minLoc, loc);
+			maxLoc = std::max(maxLoc, loc);
+		}
+	}
+	return found;
+}
+
+int Gradient::createGroup(const std::vector<int>& nodeIndices, const std::string& groupName)
+{
+	nodeGroups.resize(nodeCount, 0);
+	std::vector<int> uniqueValid;
+	uniqueValid.reserve(nodeIndices.size());
+	for (int idx : nodeIndices)
+	{
+		if (idx >= 0 && idx < nodeCount)
+			uniqueValid.push_back(idx);
+	}
+	std::sort(uniqueValid.begin(), uniqueValid.end());
+	uniqueValid.erase(std::unique(uniqueValid.begin(), uniqueValid.end()), uniqueValid.end());
+	if (uniqueValid.size() < 2)
+		return 0;
+
+	int nextId = 1;
+	for (const auto& grp : groups)
+		nextId = std::max(nextId, grp.id + 1);
+	for (int gid : nodeGroups)
+		nextId = std::max(nextId, gid + 1);
+
+	const std::string resolvedName = groupName.empty()
+		? ("Group " + std::to_string(nextId))
+		: groupName;
+	groups.push_back(GradientNodeGroup{ nextId, resolvedName });
+	for (int idx : uniqueValid)
+		nodeGroups[idx] = nextId;
+	sanitizeGroups(*this);
+	return nextId;
+}
+
+bool Gradient::addNodesToGroup(int groupId, const std::vector<int>& nodeIndices)
+{
+	if (!findGroup(groupId))
+		return false;
+	nodeGroups.resize(nodeCount, 0);
+	bool changed = false;
+	for (int idx : nodeIndices)
+	{
+		if (idx >= 0 && idx < nodeCount && nodeGroups[idx] != groupId)
+		{
+			nodeGroups[idx] = groupId;
+			changed = true;
+		}
+	}
+	if (changed)
+		sanitizeGroups(*this);
+	return changed;
+}
+
+bool Gradient::ungroupNodes(const std::vector<int>& nodeIndices)
+{
+	nodeGroups.resize(nodeCount, 0);
+	bool changed = false;
+	for (int idx : nodeIndices)
+	{
+		if (idx >= 0 && idx < nodeCount && nodeGroups[idx] != 0)
+		{
+			nodeGroups[idx] = 0;
+			changed = true;
+		}
+	}
+	if (changed)
+		sanitizeGroups(*this);
+	return changed;
+}
+
+bool Gradient::deleteGroup(int groupId)
+{
+	if (groupId <= 0)
+		return false;
+	nodeGroups.resize(nodeCount, 0);
+	bool found = false;
+	for (int& gid : nodeGroups)
+	{
+		if (gid == groupId)
+		{
+			gid = 0;
+			found = true;
+		}
+	}
+	const size_t before = groups.size();
+	groups.erase(
+		std::remove_if(groups.begin(), groups.end(),
+			[&](const GradientNodeGroup& grp) { return grp.id == groupId; }),
+		groups.end());
+	return found || groups.size() != before;
+}
+
+bool Gradient::renameGroup(int groupId, const std::string& newName)
+{
+	GradientNodeGroup* grp = findGroup(groupId);
+	if (!grp)
+		return false;
+	const std::string resolved = newName.empty()
+		? ("Group " + std::to_string(groupId))
+		: newName;
+	if (grp->name == resolved)
+		return false;
+	grp->name = resolved;
+	return true;
+}
+
+void Gradient::clearGroups()
+{
+	nodeGroups.assign(nodeCount, 0);
+	groups.clear();
+}
+
+bool Gradient::moveGroup(int groupId, int delta, std::vector<int>* remapOut)
+{
+	int minLoc = 0;
+	int maxLoc = 0;
+	if (!groupBounds(groupId, minLoc, maxLoc))
+	{
+		fillIdentityRemap(remapOut, nodeCount);
+		return false;
+	}
+	const int maxAllowed = std::max(0, length - 1);
+	const int clampedDelta = std::clamp(delta, -minLoc, maxAllowed - maxLoc);
+	if (clampedDelta == 0)
+	{
+		fillIdentityRemap(remapOut, nodeCount);
+		return false;
+	}
+	for (int i = 0; i < nodeCount; ++i)
+	{
+		if (nodeGroups[i] == groupId)
+			nodeLocations[i] += clampedDelta;
+	}
+	if (!std::is_sorted(nodeLocations.begin(), nodeLocations.end()))
+	{
+		sortNodesByLocation(*this, remapOut);
+	}
+	else
+	{
+		fillIdentityRemap(remapOut, nodeCount);
+		nodeLocationsOld = nodeLocations;
+	}
+	fill();
+	return true;
+}
+
+bool Gradient::setGroupStartLocation(int groupId, int newMinLocation, std::vector<int>* remapOut)
+{
+	int minLoc = 0;
+	int maxLoc = 0;
+	if (!groupBounds(groupId, minLoc, maxLoc))
+	{
+		fillIdentityRemap(remapOut, nodeCount);
+		return false;
+	}
+	return moveGroup(groupId, newMinLocation - minLoc, remapOut);
 }
 
 void Gradient::invert()
@@ -213,6 +540,8 @@ void Gradient::reverse()
 		nodeLocations[i] = std::clamp(maxLoc - nodeLocations[i], 0, maxLoc);
 	std::reverse(nodeLocations.begin(), nodeLocations.end());
 	std::reverse(nodeColors.begin(), nodeColors.end());
+	nodeGroups.resize(nodeCount, 0);
+	std::reverse(nodeGroups.begin(), nodeGroups.end());
 	if (nodeHighlight >= 0 && nodeHighlight < nodeCount)
 		nodeHighlight = (nodeCount - 1) - nodeHighlight;
 	syncIdentityIndices(*this);
@@ -393,11 +722,13 @@ color Gradient::get_color(float xidx) const
 	if (xidx >= 1.f || xidx < 0.f)
 		xidx = 0.f;
 	const float scaled = xidx * static_cast<float>(n);
-	const int i0 = static_cast<int>(std::floor(scaled)) % n;
-	const int i1 = (i0 + 1) % n;
-	const float frac = scaled - std::floor(scaled);
+	const float f = std::floor(scaled);
+	const int i0 = std::clamp(static_cast<int>(f), 0, n - 1);
+	const float frac = scaled - f;
 	const color& c0 = fineColors[i0];
-	const color& c1 = fineColors[i1];
+	const color& c1 = (static_cast<int>(fineColorsEnd.size()) == n)
+		? fineColorsEnd[i0]
+		: fineColors[(i0 + 1) % n];
 	return color(
 		c0.r + frac * (c1.r - c0.r),
 		c0.g + frac * (c1.g - c0.g),
@@ -412,21 +743,40 @@ color Gradient::get_color(float xidx, const float density, const float offset, c
 	return get_color(xidx);
 }
 
-color Gradient::get_color_cubic(float xidx) const
+color Gradient::get_color_cubic_at(float x, bool fromLeft) const
 {
 	if (nodeCount <= 0 || nodeLocations.empty() || nodeColors.empty())
 		return color(0.f, 0.f, 0.f);
 	if (nodeCount == 1 || length <= 0)
 		return clampColor(nodeColors[0]);
 
-	xidx -= std::floor(xidx);
-	if (xidx >= 1.f || xidx < 0.f)
-		xidx = 0.f;
+	const float lenF = static_cast<float>(length);
+	if (fromLeft)
+	{
+		// Map x into (0, length] so approaching length- evaluates the left-hand limit at 0-.
+		x = std::fmod(x, lenF);
+		if (x <= 0.f)
+			x += lenF;
+		if (x > lenF)
+			x = lenF;
+	}
+	else
+	{
+		x = std::fmod(x, lenF);
+		if (x < 0.f)
+			x += lenF;
+		if (x >= lenF)
+			x = 0.f;
+	}
 
-	const float x = static_cast<float>(length) * xidx;
 	// nodeLocations is kept sorted ascending in [0, length - 1].
-	// Find the first node strictly to the right of x.
-	auto it = std::upper_bound(nodeLocations.begin(), nodeLocations.end(), static_cast<int>(std::floor(x)));
+	// For fromLeft == false: find the first node strictly greater than x so x1 <= x < x2
+	//   (at a sharp cut L, x1 is the LAST node at L -> right-hand limit c(L+)).
+	// For fromLeft == true:  find the first node >= x so x1 < x <= x2
+	//   (at a sharp cut L, x2 is the FIRST node at L -> left-hand limit c(L-)).
+	const auto it = fromLeft
+		? std::lower_bound(nodeLocations.begin(), nodeLocations.end(), static_cast<int>(std::ceil(x)))
+		: std::upper_bound(nodeLocations.begin(), nodeLocations.end(), static_cast<int>(std::floor(x)));
 	const int nextIdx = static_cast<int>(it - nodeLocations.begin());
 
 	float sx[4];
@@ -440,6 +790,20 @@ color Gradient::get_color_cubic(float xidx) const
 		sc[k] = nodeColors[idx];
 	}
 	return splined_color(sx, sc, x);
+}
+
+color Gradient::get_color_cubic(float xidx) const
+{
+	if (nodeCount <= 0 || nodeLocations.empty() || nodeColors.empty())
+		return color(0.f, 0.f, 0.f);
+	if (nodeCount == 1 || length <= 0)
+		return clampColor(nodeColors[0]);
+
+	xidx -= std::floor(xidx);
+	if (xidx >= 1.f || xidx < 0.f)
+		xidx = 0.f;
+
+	return get_color_cubic_at(static_cast<float>(length) * xidx, false);
 }
 
 std::vector<color> Gradient::getGradientImg(const int width, const int height)
@@ -456,6 +820,13 @@ gradientContainer Gradient::toExport() const
 	{
 		gc.colors.push_back(nodeColors[ii].toUFint());
 		gc.indices.push_back(nodeLocations[ii]);
+	}
+	if (!groups.empty())
+	{
+		gc.groups = groups;
+		gc.nodeGroups.resize(nodeCount, 0);
+		for (int ii = 0; ii < nodeCount && ii < static_cast<int>(nodeGroups.size()); ii++)
+			gc.nodeGroups[ii] = nodeGroups[ii];
 	}
 	return gc;
 }

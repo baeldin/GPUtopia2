@@ -14,6 +14,23 @@ using json = nlohmann::ordered_json;
 
 bool pixelInImage(const int x, const int y, const int sizeX, const int sizeY); 
 
+struct GradientNodeGroup
+{
+	int id = 0;
+	std::string name;
+	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(GradientNodeGroup, id, name);
+};
+
+inline bool operator==(const GradientNodeGroup& lhs, const GradientNodeGroup& rhs)
+{
+	return lhs.id == rhs.id && lhs.name == rhs.name;
+}
+
+inline bool operator!=(const GradientNodeGroup& lhs, const GradientNodeGroup& rhs)
+{
+	return !(lhs == rhs);
+}
+
 class gradientContainer
 {
 public:
@@ -21,9 +38,11 @@ public:
 	int length = 400;
 	std::vector<int> colors;
 	std::vector<int> indices;
+	std::vector<int> nodeGroups;
+	std::vector<GradientNodeGroup> groups;
 	gradientContainer() {}
-	NLOHMANN_DEFINE_TYPE_INTRUSIVE(gradientContainer,
-		name, length, colors, indices);
+	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(gradientContainer,
+		name, length, colors, indices, nodeGroups, groups);
 };
 
 class Gradient
@@ -34,8 +53,14 @@ public:
 	std::vector<color> nodeColors; // = { color(0,0,0), color(1, 0,0), color(1,1,1), color(0.5f,0.5f,0.9f) };
 	std::vector<int> nodeIndex; // = { 1, 2, 3, 4 };
 	std::vector<int> nodeLocations; // = { 0, 10, 20, 30 };
+	std::vector<int> nodeGroups; // parallel to nodeLocations; 0 = ungrouped, > 0 = group id
+	std::vector<GradientNodeGroup> groups;
 	int fineLength = 400;
+	// Per-segment start color c(i+) and end color c((i+1)-) for segment i in [0, fineLength).
+	// For continuous boundaries fineColorsEnd[i] == fineColors[(i + 1) % fineLength];
+	// for coincident nodes at an integer boundary they differ, giving an exact sharp cut.
 	std::vector<color> fineColors;
+	std::vector<color> fineColorsEnd;
 	std::vector<int> fine_indices;
 	std::vector<int> nodeLocationsOld;
 	// very basic function, assumes that K will always be found
@@ -66,7 +91,20 @@ public:
 	void fill();
 	int addNode(int location, const color& col);
 	bool removeNode(int index);
-	int moveNode(int index, int newLocation, const color& newColor);
+	int moveNode(int index, int newLocation, const color& newColor, std::vector<int>* remapOut = nullptr);
+	int groupOfNode(int index) const;
+	const GradientNodeGroup* findGroup(int groupId) const;
+	GradientNodeGroup* findGroup(int groupId);
+	std::vector<int> groupMembers(int groupId) const;
+	bool groupBounds(int groupId, int& minLoc, int& maxLoc) const;
+	int createGroup(const std::vector<int>& nodeIndices, const std::string& groupName = "");
+	bool addNodesToGroup(int groupId, const std::vector<int>& nodeIndices);
+	bool ungroupNodes(const std::vector<int>& nodeIndices);
+	bool deleteGroup(int groupId);
+	bool renameGroup(int groupId, const std::string& newName);
+	void clearGroups();
+	bool moveGroup(int groupId, int delta, std::vector<int>* remapOut = nullptr);
+	bool setGroupStartLocation(int groupId, int newMinLocation, std::vector<int>* remapOut = nullptr);
 	void invert();
 	void reverse();
 	void print() const;
@@ -115,8 +153,12 @@ public:
 	//}
 	void drawRline(const int sizeX, const int sizeY, std::vector<color> gradientImg) const;
 	color get_color(float xidx) const;
-	// ONLY USED FOR INTIAL FILL
+	// Analytical cubic evaluation at normalized xidx in [0, 1).
 	color get_color_cubic(float xidx) const;
+	// Exact directional limits in gradient coordinate x in [0, length]:
+	// fromLeft == false: right-hand limit c(x+) (for x in [0, length))
+	// fromLeft == true:  left-hand limit  c(x-) (for x in (0, length])
+	color get_color_cubic_at(float x, bool fromLeft) const;
 	std::vector<color> getGradientImg(const int width, const int height);
 	gradientContainer toExport() const;
 	// NLOHMANN_DEFINE_TYPE_INTRUSIVE(Gradient, 
@@ -128,7 +170,9 @@ inline bool operator==(const Gradient& lhs, const Gradient& rhs)
 	return (
 		lhs.length == rhs.length &&
 		lhs.nodeColors == rhs.nodeColors &&
-		lhs.nodeLocations == rhs.nodeLocations);
+		lhs.nodeLocations == rhs.nodeLocations &&
+		lhs.nodeGroups == rhs.nodeGroups &&
+		lhs.groups == rhs.groups);
 }
 
 inline bool operator!=(const Gradient& lhs, const Gradient& rhs)

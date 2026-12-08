@@ -204,22 +204,34 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::GRADIENT_LENGTH), cf.gradient.fineLength, "gradient_length", cf.verbosity);
     // Reuse the device gradient buffer and only upload when the gradient changes.
     // Pre-convert from sRGB to linear light and pre-scale by 256 on the host so
-    // getColor() avoids per-lookup pow() calls on the GPU.
-    if (!ls.gradientBuffer() || ls.uploadedGradient != cf.gradient.fineColors)
+    // getColor() avoids per-lookup pow() calls on the GPU. Each segment stores
+    // its start (i+) and end ((i+1)-) color as an adjacent pair so coincident
+    // nodes produce an exact step discontinuity without any blend bleed.
+    if (!ls.gradientBuffer() ||
+        ls.uploadedGradient != cf.gradient.fineColors ||
+        ls.uploadedGradientEnd != cf.gradient.fineColorsEnd)
     {
         const size_t nColors = static_cast<size_t>(cf.gradient.fineLength);
-        ls.linearGradientStaging.resize(nColors);
+        const bool hasEnd = (cf.gradient.fineColorsEnd.size() == nColors);
+        ls.linearGradientStaging.resize(2 * nColors);
         for (size_t i = 0; i < nColors; ++i)
         {
-            const color& c = cf.gradient.fineColors[i];
-            ls.linearGradientStaging[i] = {
-                256.f * sRGBtoLinear(c.r),
-                256.f * sRGBtoLinear(c.g),
-                256.f * sRGBtoLinear(c.b),
-                256.f * clamp(c.a)
+            const color& c0 = cf.gradient.fineColors[i];
+            const color& c1 = hasEnd ? cf.gradient.fineColorsEnd[i] : cf.gradient.fineColors[(i + 1) % nColors];
+            ls.linearGradientStaging[2 * i] = {
+                256.f * sRGBtoLinear(c0.r),
+                256.f * sRGBtoLinear(c0.g),
+                256.f * sRGBtoLinear(c0.b),
+                256.f * clamp(c0.a)
+            };
+            ls.linearGradientStaging[2 * i + 1] = {
+                256.f * sRGBtoLinear(c1.r),
+                256.f * sRGBtoLinear(c1.g),
+                256.f * sRGBtoLinear(c1.b),
+                256.f * clamp(c1.a)
             };
         }
-        const size_t bytes = sizeof(cl_float4) * nColors;
+        const size_t bytes = sizeof(cl_float4) * 2 * nColors;
         if (!ls.gradientBuffer() || ls.uploadedGradient.size() != nColors)
         {
             ls.gradientBuffer = cl::Buffer(this->context, CL_MEM_READ_ONLY, bytes, nullptr, &err);
@@ -228,6 +240,7 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
         err = this->queue.enqueueWriteBuffer(ls.gradientBuffer, CL_FALSE, 0, bytes, ls.linearGradientStaging.data());
         checkError(err, "Uploading gradient buffer", cf.verbosity);
         ls.uploadedGradient = cf.gradient.fineColors;
+        ls.uploadedGradientEnd = cf.gradient.fineColorsEnd;
     }
     setReusedBufferArgument(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::GRADIENT_COLORS), ls.gradientBuffer, "gradient_colors", cf.verbosity);
     setReusedBufferArgument(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::IMG_INT_RGBA), ls.imgIntRGBABuffer, "img", cf.verbosity);

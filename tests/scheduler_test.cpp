@@ -815,6 +815,59 @@ int main()
 		CHECK(loadedLegacy.layers[0].fractal->mappings.empty());
 	}
 
+	std::printf("XII GPU gradient full cycle and sharp cut on coincident nodes\n");
+	{
+		newCLF(app);
+		runUntilIdle(app);
+		L().cf.insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_z.x.cl";
+		L().cf.maxIter = 0; // every pixel stays inside so by_z.x colors directly by z0.x
+		L().cf.image.size = clSize(200, 16);
+		L().cf.image.center = Complex<double>(0.5, 0.0);
+		L().cf.image.zoom = 4.0; // span.x = 4 / zoom = 1.0 -> x in [0.0, 1.0]
+		L().cf.image.updateComplexSubplane();
+		L().cf.image.targetQuality = 2;
+		L().cf.image.resetStatus();
+		L().cf.gradient = Gradient(400,
+			{ color(1.f, 0.f, 0.f), color(0.f, 1.f, 0.f), color(0.f, 0.f, 1.f), color(1.f, 1.f, 1.f) },
+			{ 0, 100, 200, 300 });
+		L().markChanged(Change::Fragments | Change::Size);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			const int row = 8;
+			const color c00 = img[row * 200 + 2];   // x ~= 0.01 (red)
+			const color c25 = img[row * 200 + 50];  // x ~= 0.25 (green)
+			const color c50 = img[row * 200 + 100]; // x ~= 0.50 (blue)
+			const color c75 = img[row * 200 + 150]; // x ~= 0.75 (white - second half of gradient)
+			CHECK(c00.r > 0.8f && c00.g < 0.1f && c00.b < 0.1f);
+			CHECK(c25.g > 0.8f && c25.r < 0.1f && c25.b < 0.1f);
+			CHECK(c50.b > 0.8f && c50.r < 0.1f && c50.g < 0.1f);
+			CHECK(c75.r > 0.8f && c75.g > 0.8f && c75.b > 0.8f);
+		}
+
+		// Sharp cut at index 200 (x = 0.5): pure white on [0, 200), pure black on [200, 400).
+		// Zoom so 1 gradient unit (1/400 = 0.0025) spans 50 pixels; a blurred cut would
+		// create a 50-pixel gray ramp, whereas a sharp cut flips within ~1 AA pixel.
+		L().cf.gradient = Gradient(400,
+			{ color(0.f, 0.f, 0.f), color(1.f, 1.f, 1.f), color(1.f, 1.f, 1.f), color(0.f, 0.f, 0.f) },
+			{ 0, 0, 200, 200 });
+		L().cf.image.center = Complex<double>(0.5, 0.0);
+		L().cf.image.zoom = 400.0; // span.x = 0.01 -> 200 px across [0.495, 0.505]
+		L().cf.image.updateComplexSubplane();
+		L().markChanged(Change::Render | Change::Navigation);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			const int row = 8;
+			const color leftNear  = img[row * 200 + 97];  // 3 px left of x=0.5 (x = 0.49985)
+			const color rightNear = img[row * 200 + 102]; // 2 px right of x=0.5 (x = 0.50010)
+			CHECK(leftNear.r > 0.95f && leftNear.g > 0.95f && leftNear.b > 0.95f);
+			CHECK(rightNear.r < 0.05f && rightNear.g < 0.05f && rightNear.b < 0.05f);
+		}
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }

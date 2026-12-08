@@ -277,6 +277,19 @@ namespace
 		CHECK(dst.cf.gradient.isNew == true);
 		CHECK((dst.pendingChanges & Change::Render) != 0);
 
+		// Gradient with node groups survives clipboard serialize/paste round-trip.
+		Gradient grouped = uf_default;
+		const int g1 = grouped.createGroup({ 0, 1 }, "Edges");
+		CHECK(g1 > 0);
+		const json wrappedGrouped = clipboardOps::serializeGradient(grouped);
+		CHECK(clipboardOps::classifyJson(wrappedGrouped) == clipboardOps::ContentKind::Gradient);
+		clipboardOps::applyGradientJson(dst, wrappedGrouped);
+		CHECK(dst.cf.gradient == Gradient(grouped.toExport()));
+		CHECK(dst.cf.gradient.groups.size() == 1);
+		CHECK(dst.cf.gradient.findGroup(g1) != nullptr);
+		CHECK(dst.cf.gradient.findGroup(g1)->name == "Edges");
+		CHECK(dst.cf.gradient.groupOfNode(0) == g1 && dst.cf.gradient.groupOfNode(1) == g1);
+
 		// Empty gradient (0 nodes) is rejected.
 		gradientContainer emptyGc;
 		json badGrad;

@@ -19,10 +19,11 @@ namespace
 		const float dx1 = x2 - x0;
 		const float dx2 = x3 - x1;
 		float s1 = 0.f;
-		if (dx1 > 0.f && !((y1 >= y0 && y1 >= y2) || (y1 <= y0 && y1 <= y2)))
+		// Do not differentiate across a coincident-node discontinuity (x0 == x1 or x2 == x3).
+		if (x1 > x0 && dx1 > 0.f && !((y1 >= y0 && y1 >= y2) || (y1 <= y0 && y1 <= y2)))
 			s1 = (y2 - y0) / dx1;
 		float s2 = 0.f;
-		if (dx2 > 0.f && !((y2 >= y1 && y2 >= y3) || (y2 <= y1 && y2 <= y3)))
+		if (x3 > x2 && dx2 > 0.f && !((y2 >= y1 && y2 >= y3) || (y2 <= y1 && y2 <= y3)))
 			s2 = (y3 - y1) / dx2;
 
 		const float t = (x - x1) / h;
@@ -89,9 +90,9 @@ std::vector<double> calculate_spline_coefficients(std::vector<float> x, std::vec
 {
 	const float dx1 = x[2] - x[0];
 	const float dx2 = x[3] - x[1];
-	const float s1 = (dx1 <= 0.f || (y[1] >= y[0] && y[1] >= y[2]) || (y[1] <= y[0] && y[1] <= y[2]))
+	const float s1 = (x[1] <= x[0] || dx1 <= 0.f || (y[1] >= y[0] && y[1] >= y[2]) || (y[1] <= y[0] && y[1] <= y[2]))
 		? 0.f : (y[2] - y[0]) / dx1;
-	const float s2 = (dx2 <= 0.f || (y[2] >= y[1] && y[2] >= y[3]) || (y[2] <= y[1] && y[2] <= y[3]))
+	const float s2 = (x[3] <= x[2] || dx2 <= 0.f || (y[2] >= y[1] && y[2] >= y[3]) || (y[2] <= y[1] && y[2] <= y[3]))
 		? 0.f : (y[3] - y[1]) / dx2;
 	std::vector<double> M = {
 			std::pow(x[1], 3), std::pow(x[1], 2), x[1], 1.0,

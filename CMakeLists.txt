@@ -118,8 +118,18 @@ foreach(ASSET ${ASSET_FILES})
     configure_file(${ASSET} ${CMAKE_CURRENT_BINARY_DIR}/${ASSET_NAME} COPYONLY)
 endforeach()
 
-# Copy clFragments directory to build directory
+# Keep clFragments in the build directory in sync on every build (not just at
+# configure time) so edits to OpenCL helper/kernel/coloring fragments take
+# effect immediately for both the app and tests.
 file(COPY GPUtopia2/clFragments DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+add_custom_target(sync_cl_fragments ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2/clFragments
+        ${CMAKE_CURRENT_BINARY_DIR}/clFragments
+    COMMENT "Syncing clFragments to build directory"
+    VERBATIM
+)
+add_dependencies(GPUtopia2Core sync_cl_fragments)
 
 # --- Desktop entry (Linux) ---
 # An ELF file has no icon of its own: panels, menus and file managers take it

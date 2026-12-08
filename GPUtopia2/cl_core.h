@@ -105,6 +105,7 @@ struct clLayerState {
     clKernelContainer imgKernel;
     cl::Buffer gradientBuffer;
     std::vector<color> uploadedGradient;
+    std::vector<color> uploadedGradientEnd;
     // Backing store kept alive for async enqueueWriteBuffer into gradientBuffer.
     std::vector<cl_float4> linearGradientStaging;
     cl::Buffer imgIntRGBABuffer;

@@ -51,14 +51,19 @@ int4 toIntColor(const float4 color)
 }
 
 // get a color from a pre-linearized, 256x-scaled gradient via linear interpolation
+// Each segment i in [0, nColors) stores two endpoints: colors[2*i] = c(i+) and
+// colors[2*i+1] = c((i+1)-), allowing exact sharp cuts at coincident nodes.
 int4 getColor(__constant const float4* colors, const float idxIn, const int nColors)
 {
-	const float scaled = (idxIn - floor(idxIn)) * (float)nColors;
+	float t = idxIn - floor(idxIn);
+	// Guard against tiny negative idxIn rounding to 1.0f in FP32.
+	if (t >= 1.f || t < 0.f)
+		t = 0.f;
+	const float scaled = t * (float)nColors;
 	const float f = floor(scaled);
-	const int colorIndex1 = clamp((int)f, 0, nColors - 1);
-	const int colorIndex2 = (colorIndex1 + 1 < nColors) ? colorIndex1 + 1 : 0;
+	const int seg = clamp((int)f, 0, nColors - 1);
 	const float frac = scaled - f;
-	const float4 c = mix(colors[colorIndex1], colors[colorIndex2], frac);
+	const float4 c = mix(colors[2 * seg], colors[2 * seg + 1], frac);
 	return (int4)((int)c.x, (int)c.y, (int)c.z, (int)c.w);
 }
 
