@@ -47,7 +47,8 @@ namespace compositor
 		GLuint encodeProgram = 0;
 		GLuint previewProgram = 0;
 		// Cached uniform locations (resolved once at shader link time).
-		GLint uBlendBackdrop = -1, uBlendLayer = -1, uBlendMode = -1, uBlendOpacity = -1, uBlendSrcPremultiplied = -1;
+		GLint uBlendBackdrop = -1, uBlendLayer = -1, uBlendMask = -1;
+		GLint uBlendMode = -1, uBlendOpacity = -1, uBlendSrcPremultiplied = -1, uBlendHasMask = -1;
 		GLint uEncodeComposite = -1;
 		GLint uPrevImage = -1, uPrevKind = -1, uPrevOffset = -1, uPrevZoomCenter = -1;
 		GLint uPrevZoomFactor = -1, uPrevRotation = -1, uPrevSize = -1;
@@ -61,6 +62,10 @@ namespace compositor
 		GLuint groupAccum[2] = { 0, 0 };
 		int groupAccumWidth = 0;
 		int groupAccumHeight = 0;
+		// scratch accumulators for multiplying 2+ consecutive mask layers; lazy-allocated
+		GLuint maskAccum[2] = { 0, 0 };
+		int maskAccumWidth = 0;
+		int maskAccumHeight = 0;
 		GLuint viewport = 0; // RGBA8, sRGB-encoded composite: what the main view shows
 		GLuint preview = 0;  // RGBA8, the viewport moved by a navigation drag
 		bool showPreview = false;
@@ -110,9 +115,11 @@ void main()
 		const char* const blendFragmentShader = R"(#version 130
 uniform sampler2D backdrop;
 uniform sampler2D layer;
-uniform int mode;             // BlendMode (0..13), or -1 to lerp premultiplied backdrop -> layer
+uniform sampler2D mask;
+uniform int mode;             // BlendMode (0..13), -1 to lerp premultiplied backdrop -> layer, -2 to multiply mask alphas
 uniform float opacity;
 uniform int srcPremultiplied; // 0 for straight layer textures, 1 for premultiplied group accumulators
+uniform int hasMask;          // 1 when `mask` texture's alpha modulates this layer/group's coverage
 out vec4 fragColor;
 
 float sat(float x) { return clamp(x, 0.0, 1.0); }
@@ -145,19 +152,26 @@ void main()
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec4 dst = texelFetch(backdrop, p, 0);
     vec4 src = texelFetch(layer, p, 0);
-    // Pass Through group with opacity < 1: fade linearly between the
+    // Combine two stacked mask layers by multiplying their alphas.
+    if (mode == -2)
+    {
+        fragColor = vec4(0.0, 0.0, 0.0, sat(dst.a) * sat(src.a));
+        return;
+    }
+    float maskAlpha = (hasMask != 0) ? sat(texelFetch(mask, p, 0).a) : 1.0;
+    // Pass Through group with opacity < 1 or a mask: fade linearly between the
     // premultiplied backdrop before the group and the premultiplied result
     // after compositing the group's children onto it.
     if (mode < 0)
     {
-        fragColor = mix(dst, src, opacity);
+        fragColor = mix(dst, src, opacity * maskAlpha);
         return;
     }
     vec3 srcRgb = (srcPremultiplied != 0) ? ((src.a > 0.0) ? src.rgb / src.a : vec3(0.0)) : src.rgb;
-    // Coverage is the layer's own alpha scaled by its opacity; using opacity
-    // alone would let transparent parts of a flame layer occlude everything
-    // underneath. Clamped: a coverage above 1 would subtract the backdrop.
-    float as = sat(src.a) * opacity;
+    // Coverage is the layer's own alpha scaled by its opacity and mask alpha;
+    // using opacity alone would let transparent parts of a flame layer occlude
+    // everything underneath. Clamped: a coverage above 1 would subtract the backdrop.
+    float as = sat(src.a) * opacity * maskAlpha;
     if (mode == 0)
     {
         fragColor = vec4(srcRgb * as + dst.rgb * (1.0 - as), as + dst.a * (1.0 - as));
@@ -313,9 +327,11 @@ void main()
 				{
 					s.uBlendBackdrop = glGetUniformLocation(s.blendProgram, "backdrop");
 					s.uBlendLayer = glGetUniformLocation(s.blendProgram, "layer");
+					s.uBlendMask = glGetUniformLocation(s.blendProgram, "mask");
 					s.uBlendMode = glGetUniformLocation(s.blendProgram, "mode");
 					s.uBlendOpacity = glGetUniformLocation(s.blendProgram, "opacity");
 					s.uBlendSrcPremultiplied = glGetUniformLocation(s.blendProgram, "srcPremultiplied");
+					s.uBlendHasMask = glGetUniformLocation(s.blendProgram, "hasMask");
 					s.uEncodeComposite = glGetUniformLocation(s.encodeProgram, "composite");
 					s.uPrevImage = glGetUniformLocation(s.previewProgram, "image");
 					s.uPrevKind = glGetUniformLocation(s.previewProgram, "kind");
@@ -336,7 +352,7 @@ void main()
 		// frame later and main() clears the default framebuffer.
 		struct SavedGLState
 		{
-			GLint framebuffer, program, vertexArray, texture0, texture1, activeTexture, unpackPBO;
+			GLint framebuffer, program, vertexArray, texture0, texture1, texture2, activeTexture, unpackPBO;
 			GLint viewport[4];
 			GLboolean blend, scissor, depth, cull;
 			SavedGLState()
@@ -346,6 +362,8 @@ void main()
 				glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vertexArray);
 				glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpackPBO);
 				glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
+				glActiveTexture(GL_TEXTURE2);
+				glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture2);
 				glActiveTexture(GL_TEXTURE1);
 				glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture1);
 				glActiveTexture(GL_TEXTURE0);
@@ -367,6 +385,8 @@ void main()
 				glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
 				glUseProgram(program);
 				glBindVertexArray(vertexArray);
+				glActiveTexture(GL_TEXTURE2);
+				glBindTexture(GL_TEXTURE_2D, texture2);
 				glActiveTexture(GL_TEXTURE1);
 				glBindTexture(GL_TEXTURE_2D, texture1);
 				glActiveTexture(GL_TEXTURE0);
@@ -409,17 +429,50 @@ void main()
 			s.groupAccumHeight = s.height;
 		}
 
+		void ensureMaskAccumulators(GpuState& s)
+		{
+			if (s.maskAccum[0] != 0 && s.maskAccumWidth == s.width && s.maskAccumHeight == s.height)
+				return;
+			allocateTexture(s.maskAccum[0], GL_RGBA32F, s.width, s.height);
+			allocateTexture(s.maskAccum[1], GL_RGBA32F, s.width, s.height);
+			s.maskAccumWidth = s.width;
+			s.maskAccumHeight = s.height;
+		}
+
 		void blendPass(GpuState& s, const GLuint backdropTex, const GLuint srcTex,
-			const int mode, const float opacity, const int srcPremultiplied, const GLuint targetTex)
+			const int mode, const float opacity, const int srcPremultiplied, const GLuint targetTex,
+			const GLuint maskTex = 0)
 		{
 			glUniform1i(s.uBlendMode, mode);
 			glUniform1f(s.uBlendOpacity, opacity);
 			glUniform1i(s.uBlendSrcPremultiplied, srcPremultiplied);
+			glUniform1i(s.uBlendHasMask, maskTex != 0 ? 1 : 0);
 			glActiveTexture(GL_TEXTURE0);
 			glBindTexture(GL_TEXTURE_2D, backdropTex);
 			glActiveTexture(GL_TEXTURE1);
 			glBindTexture(GL_TEXTURE_2D, srcTex);
+			if (maskTex != 0)
+			{
+				glActiveTexture(GL_TEXTURE2);
+				glBindTexture(GL_TEXTURE_2D, maskTex);
+			}
 			drawInto(s, targetTex);
+		}
+
+		GLuint resolveMaskTexture(GpuState& s, const std::vector<GLuint>& masks)
+		{
+			if (masks.empty()) return 0;
+			if (masks.size() == 1) return masks[0];
+			ensureMaskAccumulators(s);
+			GLuint curTex = masks[0];
+			int dstSlot = 0;
+			for (size_t i = 1; i < masks.size(); ++i)
+			{
+				blendPass(s, curTex, masks[i], -2, 1.f, 0, s.maskAccum[dstSlot], 0);
+				curTex = s.maskAccum[dstSlot];
+				dstSlot = 1 - dstSlot;
+			}
+			return curTex;
 		}
 	}
 
@@ -523,69 +576,105 @@ void main()
 		glUseProgram(s.blendProgram);
 		glUniform1i(s.uBlendBackdrop, 0);
 		glUniform1i(s.uBlendLayer, 1);
+		glUniform1i(s.uBlendMask, 2);
 
 		auto hasReadyImage = [pixels](const FractalLayer& L) {
 			return L.visible && (L.layerImageHalf.size() == pixels || L.layerImageLinear.size() == pixels);
 		};
 
+		struct ReadyLayerEntry
+		{
+			const FractalLayer* layer = nullptr;
+			std::vector<GLuint> masks;
+		};
+
+		std::vector<GLuint> pendingMasks;
 		const std::vector<layers::TopLevelItem> topLevel = layers::buildTopLevel(app);
 		for (const layers::TopLevelItem& item : topLevel)
 		{
 			if (!item.isGroup)
 			{
 				const FractalLayer& L = *app.layers[item.layerIndex];
+				if (L.isMask)
+				{
+					if (hasReadyImage(L))
+						pendingMasks.push_back(s.layers[L.id].texture);
+					continue;
+				}
+				std::vector<GLuint> itemMasks = std::move(pendingMasks);
+				pendingMasks.clear();
 				if (!hasReadyImage(L)) continue;
+				const GLuint maskTex = resolveMaskTexture(s, itemMasks);
 				blendPass(s, s.accumulator[current], s.layers[L.id].texture,
-					static_cast<int>(L.blend), L.opacity, 0, s.accumulator[1 - current]);
+					static_cast<int>(L.blend), L.opacity, 0, s.accumulator[1 - current], maskTex);
 				current = 1 - current;
 				continue;
 			}
 
+			// A group consumes any top-level mask layers directly below it.
+			std::vector<GLuint> groupMasks = std::move(pendingMasks);
+			pendingMasks.clear();
+
 			const LayerGroup& G = app.groups[item.groupIndex];
 			if (!G.visible || G.opacity <= 0.f) continue;
 
-			// Collect visible rendered children first so empty/unrendered groups
-			// do not allocate scratch buffers or run redundant passes.
-			std::vector<const FractalLayer*> visibleChildren;
+			// Collect visible rendered children (and any internal mask layers)
+			// first so empty/unrendered groups do not allocate scratch buffers.
+			std::vector<ReadyLayerEntry> visibleChildren;
 			visibleChildren.reserve(item.childLayers.size());
+			std::vector<GLuint> childMasks;
 			for (const int childIdx : item.childLayers)
 			{
 				const FractalLayer& L = *app.layers[childIdx];
+				if (L.isMask)
+				{
+					if (hasReadyImage(L))
+						childMasks.push_back(s.layers[L.id].texture);
+					continue;
+				}
+				std::vector<GLuint> masksForChild = std::move(childMasks);
+				childMasks.clear();
 				if (hasReadyImage(L))
-					visibleChildren.push_back(&L);
+					visibleChildren.push_back({ &L, std::move(masksForChild) });
 			}
 			if (visibleChildren.empty()) continue;
 
+			const bool hasGroupMask = !groupMasks.empty();
 			if (G.blend == BlendMode::PassThrough)
 			{
-				if (G.opacity >= 1.f)
+				if (G.opacity >= 1.f && !hasGroupMask)
 				{
-					// Pass Through at full opacity: identical to ungrouped layers.
-					for (const FractalLayer* L : visibleChildren)
+					// Pass Through at full opacity and unmasked: identical to ungrouped layers.
+					for (const ReadyLayerEntry& entry : visibleChildren)
 					{
-						blendPass(s, s.accumulator[current], s.layers[L->id].texture,
-							static_cast<int>(L->blend), L->opacity, 0, s.accumulator[1 - current]);
+						const GLuint childMaskTex = resolveMaskTexture(s, entry.masks);
+						blendPass(s, s.accumulator[current], s.layers[entry.layer->id].texture,
+							static_cast<int>(entry.layer->blend), entry.layer->opacity, 0,
+							s.accumulator[1 - current], childMaskTex);
 						current = 1 - current;
 					}
 				}
 				else
 				{
-					// Pass Through with opacity < 1: keep pre-group backdrop in
-					// accumulator[current], composite children onto it in
-					// groupAccum, then fade between backdrop and result.
+					// Pass Through with opacity < 1 or a group mask: keep pre-group backdrop
+					// in accumulator[current], composite children onto it in groupAccum,
+					// then fade between backdrop and result using G.opacity * maskAlpha.
 					ensureGroupAccumulators(s);
 					const GLuint preGroupBackdrop = s.accumulator[current];
 					int gCur = -1;
-					for (const FractalLayer* L : visibleChildren)
+					for (const ReadyLayerEntry& entry : visibleChildren)
 					{
 						const GLuint srcBackdrop = (gCur < 0) ? preGroupBackdrop : s.groupAccum[gCur];
 						const int nextG = (gCur < 0) ? 0 : (1 - gCur);
-						blendPass(s, srcBackdrop, s.layers[L->id].texture,
-							static_cast<int>(L->blend), L->opacity, 0, s.groupAccum[nextG]);
+						const GLuint childMaskTex = resolveMaskTexture(s, entry.masks);
+						blendPass(s, srcBackdrop, s.layers[entry.layer->id].texture,
+							static_cast<int>(entry.layer->blend), entry.layer->opacity, 0,
+							s.groupAccum[nextG], childMaskTex);
 						gCur = nextG;
 					}
+					const GLuint groupMaskTex = resolveMaskTexture(s, groupMasks);
 					blendPass(s, preGroupBackdrop, s.groupAccum[gCur],
-						-1, G.opacity, 0, s.accumulator[1 - current]);
+						-1, G.opacity, 0, s.accumulator[1 - current], groupMaskTex);
 					current = 1 - current;
 				}
 			}
@@ -596,14 +685,17 @@ void main()
 				ensureGroupAccumulators(s);
 				int gCur = 0;
 				clearTexture(s, s.groupAccum[gCur]);
-				for (const FractalLayer* L : visibleChildren)
+				for (const ReadyLayerEntry& entry : visibleChildren)
 				{
-					blendPass(s, s.groupAccum[gCur], s.layers[L->id].texture,
-						static_cast<int>(L->blend), L->opacity, 0, s.groupAccum[1 - gCur]);
+					const GLuint childMaskTex = resolveMaskTexture(s, entry.masks);
+					blendPass(s, s.groupAccum[gCur], s.layers[entry.layer->id].texture,
+						static_cast<int>(entry.layer->blend), entry.layer->opacity, 0,
+						s.groupAccum[1 - gCur], childMaskTex);
 					gCur = 1 - gCur;
 				}
+				const GLuint groupMaskTex = resolveMaskTexture(s, groupMasks);
 				blendPass(s, s.accumulator[current], s.groupAccum[gCur],
-					static_cast<int>(G.blend), G.opacity, 1, s.accumulator[1 - current]);
+					static_cast<int>(G.blend), G.opacity, 1, s.accumulator[1 - current], groupMaskTex);
 				current = 1 - current;
 			}
 		}

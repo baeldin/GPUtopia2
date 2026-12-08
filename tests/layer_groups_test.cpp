@@ -319,6 +319,81 @@ namespace
 		CHECK(app.groups[1].blend == BlendMode::Multiply);
 		CHECK(app.groups[1].opacity == 0.75f);
 	}
+
+	void testLayerMasks()
+	{
+		AppState app; initApp(app, 3); // L0, L1, L2
+		app.history.recordRequested = true;
+		recordHistoryStep(app);
+
+		// Top-most layer L2 cannot be used as mask (no target above it).
+		CHECK(!layers::canUseAsMask(app, 2));
+		layers::setLayerMask(app, 2, true);
+		CHECK(!app.layers[2]->isMask);
+
+		// L1 has L2 above it -> can be used as mask.
+		CHECK(layers::canUseAsMask(app, 1));
+		layers::setLayerMask(app, 1, true);
+		CHECK(app.layers[1]->isMask);
+		recordHistoryStep(app);
+
+		// L0 still has non-mask L2 above it (through mask L1) -> can also be used as mask.
+		CHECK(layers::canUseAsMask(app, 0));
+		layers::setLayerMask(app, 0, true);
+		CHECK(app.layers[0]->isMask);
+
+		// Move L1 above L2 -> L1 is now at top (orphaned), cannot re-enable mask if turned off,
+		// and CAN be turned off while orphaned.
+		layers::setLayerMask(app, 0, false);
+		layers::moveLayer(app, 1, +1); // L0, L2, L1(mask)
+		CHECK(app.layers[2]->name == "L1" && app.layers[2]->isMask);
+		CHECK(!layers::canUseAsMask(app, 2));
+		layers::setLayerMask(app, 2, false); // turning off always succeeds
+		CHECK(!app.layers[2]->isMask);
+
+		// Mask below a group: [L0(mask), Group 0[L2, L1]]
+		const uint64_t g0 = layers::wrapLayerInGroup(app, indexByName(app, "L2"));
+		layers::moveLayerToGroup(app, indexByName(app, "L1"), g0, true);
+		CHECK(layers::canUseAsMask(app, indexByName(app, "L0")));
+		layers::setLayerMask(app, indexByName(app, "L0"), true);
+		CHECK(app.layers[indexByName(app, "L0")]->isMask);
+
+		// Mask inside a group: L2 can mask L1, L1 (top of group) cannot mask.
+		CHECK(layers::canUseAsMask(app, indexByName(app, "L2")));
+		CHECK(!layers::canUseAsMask(app, indexByName(app, "L1")));
+		layers::setLayerMask(app, indexByName(app, "L2"), true);
+		CHECK(app.layers[indexByName(app, "L2")]->isMask);
+		recordHistoryStep(app);
+
+		// Duplicate group preserves internal mask flag.
+		const uint64_t gCopy = layers::duplicateGroup(app, g0);
+		CHECK(gCopy != 0);
+		CHECK(app.layers[indexByName(app, "L2 copy")]->isMask);
+		CHECK(!app.layers[indexByName(app, "L1 copy")]->isMask);
+		recordHistoryStep(app);
+
+		// JSON save/load & import preserve isMask; missing field defaults to false.
+		const json saved = stackFile::toJson(app);
+		const StackSnapshot loaded = stackFile::fromJson(saved, "fallback");
+		AppState restored;
+		setLayerStack(restored, loaded, loaded.activeKey);
+		CHECK(restored.layers[indexByName(restored, "L0")]->isMask);
+		CHECK(restored.layers[indexByName(restored, "L2")]->isMask);
+		CHECK(!restored.layers[indexByName(restored, "L1")]->isMask);
+		CHECK(restored.layers[indexByName(restored, "L2 copy")]->isMask);
+
+		// Undo reverts duplicateGroup, then redo restores it cleanly.
+		undo(app);
+		applyRequestedHistorySteps(app);
+		CHECK(indexByName(app, "L2 copy") == -1);
+		CHECK(app.layers[indexByName(app, "L0")]->isMask);
+		CHECK(app.layers[indexByName(app, "L2")]->isMask);
+
+		redo(app);
+		applyRequestedHistorySteps(app);
+		CHECK(indexByName(app, "L2 copy") != -1);
+		CHECK(app.layers[indexByName(app, "L2 copy")]->isMask);
+	}
 }
 
 int main()
@@ -330,6 +405,7 @@ int main()
 		testMoveDuplicateUngroupRemove();
 		testDragAndDrop();
 		testHistoryAndSerialization();
+		testLayerMasks();
 	}
 	catch (const std::exception& e)
 	{

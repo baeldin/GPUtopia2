@@ -290,6 +290,18 @@ namespace
 		CHECK(dst.cf.gradient.findGroup(g1)->name == "Edges");
 		CHECK(dst.cf.gradient.groupOfNode(0) == g1 && dst.cf.gradient.groupOfNode(1) == g1);
 
+		// Gradient with non-opaque alpha survives clipboard serialize/paste round-trip.
+		Gradient alphaGrad(400,
+			{ color(1.f, 0.f, 0.f, 0.f), color(0.f, 1.f, 0.f, 0.4f), color(0.f, 0.f, 1.f, 1.f) },
+			{ 0, 200, 399 });
+		const json wrappedAlpha = clipboardOps::serializeGradient(alphaGrad);
+		CHECK(clipboardOps::classifyJson(wrappedAlpha) == clipboardOps::ContentKind::Gradient);
+		clipboardOps::applyGradientJson(dst, wrappedAlpha);
+		CHECK(dst.cf.gradient.nodeCount == 3);
+		CHECK(dst.cf.gradient.nodeColors[0].a == 0.f);
+		CHECK(dst.cf.gradient.nodeColors[1].a > 0.39f && dst.cf.gradient.nodeColors[1].a < 0.41f);
+		CHECK(dst.cf.gradient.nodeColors[2].a == 1.f);
+
 		// Empty gradient (0 nodes) is rejected.
 		gradientContainer emptyGc;
 		json badGrad;
@@ -397,12 +409,18 @@ namespace
 		app.layers[1]->opacity = 0.6f;
 		app.layers[1]->linkedNavigation = false;
 		app.layers[1]->cf.bailout = 77.f;
+		app.layers[0]->isMask = true;
 
 		// Record initial history step so undo can revert pastes.
 		app.history.recordRequested = true;
 		recordHistoryStep(app);
 
 		// 1. Copy and paste a single layer while top-level L0 is selected -> inserts above L0.
+		const json maskLayerJson = clipboardOps::serializeLayer(*app.layers[0]);
+		CHECK(clipboardOps::classifyJson(maskLayerJson) == clipboardOps::ContentKind::Layer);
+		const LayerSnapshot parsedMask = stackFile::layerFromJson(maskLayerJson.at("layer"), "Fallback");
+		CHECK(parsedMask.isMask == true);
+		app.layers[0]->isMask = false;
 		const json layerJson = clipboardOps::serializeLayer(*app.layers[1]);
 		CHECK(clipboardOps::classifyJson(layerJson) == clipboardOps::ContentKind::Layer);
 

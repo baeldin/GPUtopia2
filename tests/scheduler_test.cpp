@@ -866,6 +866,24 @@ int main()
 			CHECK(leftNear.r > 0.95f && leftNear.g > 0.95f && leftNear.b > 0.95f);
 			CHECK(rightNear.r < 0.05f && rightNear.g < 0.05f && rightNear.b < 0.05f);
 		}
+
+		// Gradient alpha channel on GPU: red with alpha 0.5 on [0, 200), sharp cut to alpha 0.0 on [200, 400).
+		// Verify straight RGB is recovered without dark premultiply attenuation, and alpha cuts crisply.
+		L().cf.gradient = Gradient(400,
+			{ color(0.f, 0.f, 1.f, 0.f), color(1.f, 0.f, 0.f, 0.5f), color(1.f, 0.f, 0.f, 0.5f), color(0.f, 0.f, 1.f, 0.f) },
+			{ 0, 0, 200, 200 });
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			const int row = 8;
+			const color leftNear  = img[row * 200 + 97];
+			const color rightNear = img[row * 200 + 102];
+			CHECK(leftNear.r > 0.95f && leftNear.g < 0.05f && leftNear.b < 0.05f);
+			CHECK(std::fabs(leftNear.a - 0.5f) < 0.03f);
+			CHECK(rightNear.a < 0.03f);
+		}
 	}
 
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);

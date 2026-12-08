@@ -37,6 +37,8 @@ namespace stackFile
 		layer["opacity"] = L.opacity;
 		layer["blend"] = blendModeName(L.blend);
 		layer["linkedNavigation"] = L.linkedNavigation;
+		if (L.isMask)
+			layer["isMask"] = true;
 		layer["fractal"] = L.cf.toExport();
 		return layer;
 	}
@@ -52,6 +54,7 @@ namespace stackFile
 		layer.blend = blendFromName(l.value("blend", std::string("Normal")));
 		layer.linkedNavigation = l.value("linkedNavigation", true);
 		layer.groupId = groupId;
+		layer.isMask = l.value("isMask", false);
 		return layer;
 	}
 
@@ -268,6 +271,7 @@ namespace stackFile
 				L->opacity = snapshot.opacity;
 				L->blend = snapshot.blend;
 				L->linkedNavigation = snapshot.linkedNavigation;
+				L->isMask = snapshot.isMask;
 				if (snapshot.groupId != 0)
 				{
 					auto it = remappedGroups.find(snapshot.groupId);

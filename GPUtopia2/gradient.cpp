@@ -17,7 +17,7 @@ namespace
 			std::clamp(c.r, 0.f, 1.f),
 			std::clamp(c.g, 0.f, 1.f),
 			std::clamp(c.b, 0.f, 1.f),
-			1.f);
+			std::clamp(c.a, 0.f, 1.f));
 	}
 
 	inline int floorDiv(int a, int b)
@@ -165,7 +165,10 @@ Gradient::Gradient(const gradientContainer& gc)
 	nodeGroups.assign(n, 0);
 	for (size_t ii = 0; ii < n; ii++)
 	{
-		nodeColors.push_back(color(static_cast<uint32_t>(gc.colors[ii])));
+		color c(static_cast<uint32_t>(gc.colors[ii]));
+		if (ii < gc.alphas.size())
+			c.a = std::clamp(gc.alphas[ii], 0.f, 1.f);
+		nodeColors.push_back(c);
 		nodeLocations.push_back(gc.indices[ii]);
 		if (ii < gc.nodeGroups.size())
 			nodeGroups[ii] = gc.nodeGroups[ii];
@@ -526,7 +529,26 @@ void Gradient::invert()
 			1.f - std::clamp(nodeColors[i].r, 0.f, 1.f),
 			1.f - std::clamp(nodeColors[i].g, 0.f, 1.f),
 			1.f - std::clamp(nodeColors[i].b, 0.f, 1.f),
-			1.f);
+			std::clamp(nodeColors[i].a, 0.f, 1.f));
+	}
+	fill();
+}
+
+void Gradient::invertAlpha()
+{
+	for (int i = 0; i < nodeCount; ++i)
+	{
+		nodeColors[i].a = 1.f - std::clamp(nodeColors[i].a, 0.f, 1.f);
+	}
+	fill();
+}
+
+void Gradient::resetAlpha(float alpha)
+{
+	const float a = std::clamp(alpha, 0.f, 1.f);
+	for (int i = 0; i < nodeCount; ++i)
+	{
+		nodeColors[i].a = a;
 	}
 	fill();
 }
@@ -552,11 +574,11 @@ void Gradient::print() const
 {
 	std::cout << "Printing gradient indices and colors:\n";
 	std::cout << "=====================================\n";
-	std::cout << "Index, Location, (r, g, b)\n";
+	std::cout << "Index, Location, (r, g, b, a)\n";
 	for (int ii = 0; ii < nodeCount; ii++)
 	{
 		std::cout << ii << ", " << nodeLocations[ii] << ", ("
-			<< nodeColors[ii].r << ", " << nodeColors[ii].g << ", " << nodeColors[ii].b << ")\n";
+			<< nodeColors[ii].r << ", " << nodeColors[ii].g << ", " << nodeColors[ii].b << ", " << nodeColors[ii].a << ")\n";
 	}
 	std::cout << "=====================================\n";
 }
@@ -567,7 +589,7 @@ void Gradient::print_fine() const
 	std::cout << "=====================================\n";
 	for (size_t ii = 0; ii < fine_indices.size(); ++ii)
 	{
-		std::cout << fine_indices[ii] << ": (" << fineColors[ii].r << ", " << fineColors[ii].g << ", " << fineColors[ii].b << ")\n";
+		std::cout << fine_indices[ii] << ": (" << fineColors[ii].r << ", " << fineColors[ii].g << ", " << fineColors[ii].b << ", " << fineColors[ii].a << ")\n";
 	}
 	std::cout << "=====================================\n";
 }
@@ -732,7 +754,8 @@ color Gradient::get_color(float xidx) const
 	return color(
 		c0.r + frac * (c1.r - c0.r),
 		c0.g + frac * (c1.g - c0.g),
-		c0.b + frac * (c1.b - c0.b));
+		c0.b + frac * (c1.b - c0.b),
+		c0.a + frac * (c1.a - c0.a));
 }
 
 color Gradient::get_color(float xidx, const float density, const float offset, const bool repeat) const
@@ -816,10 +839,19 @@ gradientContainer Gradient::toExport() const
 	gradientContainer gc;
 	gc.name = name;
 	gc.length = length;
+	bool hasNonOpaqueAlpha = false;
 	for (int ii = 0; ii < nodeCount; ii++)
 	{
 		gc.colors.push_back(nodeColors[ii].toUFint());
 		gc.indices.push_back(nodeLocations[ii]);
+		if (std::clamp(nodeColors[ii].a, 0.f, 1.f) < 1.f)
+			hasNonOpaqueAlpha = true;
+	}
+	if (hasNonOpaqueAlpha)
+	{
+		gc.alphas.reserve(nodeCount);
+		for (int ii = 0; ii < nodeCount; ii++)
+			gc.alphas.push_back(std::clamp(nodeColors[ii].a, 0.f, 1.f));
 	}
 	if (!groups.empty())
 	{

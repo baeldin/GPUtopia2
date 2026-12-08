@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -132,6 +133,7 @@ namespace layers
 			nl->opacity = src.opacity;
 			nl->blend = src.blend;
 			nl->linkedNavigation = src.linkedNavigation;
+			nl->isMask = src.isMask;
 			nl->name = uniqueLayerName(app, src.name + " copy");
 			// Everything that refers to the source's GPU work must not come along.
 			nl->cf.status = clFractalStatus{};
@@ -549,6 +551,51 @@ namespace layers
 		app.history.recordRequested = true;
 	}
 
+	namespace
+	{
+		bool hasMaskTargetInTop(const AppState& app, const std::vector<TopLevelItem>& top,
+			const int topIdx, const int childIdx)
+		{
+			if (topIdx < 0 || topIdx >= (int)top.size()) return false;
+			if (childIdx >= 0)
+			{
+				const auto& children = top[topIdx].childLayers;
+				for (int k = childIdx + 1; k < (int)children.size(); ++k)
+				{
+					if (!app.layers[children[k]]->isMask)
+						return true;
+				}
+				return false;
+			}
+			for (int k = topIdx + 1; k < (int)top.size(); ++k)
+			{
+				if (top[k].isGroup || !app.layers[top[k].layerIndex]->isMask)
+					return true;
+			}
+			return false;
+		}
+	}
+
+	bool canUseAsMask(const AppState& app, const int index)
+	{
+		if (index < 0 || index >= (int)app.layers.size()) return false;
+		const std::vector<TopLevelItem> top = buildTopLevel(app);
+		int topIdx = -1, childIdx = -1;
+		if (!locateLayer(top, index, topIdx, childIdx)) return false;
+		return hasMaskTargetInTop(app, top, topIdx, childIdx);
+	}
+
+	void setLayerMask(AppState& app, const int index, const bool isMask)
+	{
+		if (index < 0 || index >= (int)app.layers.size()) return;
+		FractalLayer& L = *app.layers[index];
+		if (L.isMask == isMask) return;
+		if (isMask && !canUseAsMask(app, index)) return;
+		L.isMask = isMask;
+		app.compositeDirty = true;
+		app.history.recordRequested = true;
+	}
+
 	uint64_t addGroup(AppState& app)
 	{
 		std::vector<TopLevelItem> top = buildTopLevel(app);
@@ -873,6 +920,7 @@ namespace layers
 		nl->opacity = snapshot.opacity;
 		nl->blend = snapshot.blend;
 		nl->linkedNavigation = snapshot.linkedNavigation;
+		nl->isMask = snapshot.isMask;
 		nl->name = uniqueLayerName(app, snapshot.name);
 		nl->needsStartup = true;
 		nl->startFromDefaults = false;
@@ -973,6 +1021,7 @@ namespace layers
 			nl->opacity = cs.opacity;
 			nl->blend = cs.blend;
 			nl->linkedNavigation = cs.linkedNavigation;
+			nl->isMask = cs.isMask;
 			nl->name = uniqueLayerName(app, cs.name);
 			nl->needsStartup = true;
 			nl->startFromDefaults = false;
@@ -1002,6 +1051,7 @@ namespace layers
 			RemoveLayer,
 			MoveLayerUp,
 			MoveLayerDown,
+			ToggleMask,
 			WrapInGroup,
 			RemoveFromGroup,
 			MoveIntoGroup,
@@ -1215,15 +1265,22 @@ namespace layers
 			const bool parentHidden = (inGroup && !parentGroup->visible);
 			const bool isSelected = (app.selectedGroupId == 0 && layerIdx == activeLayer);
 			const bool isRenaming = (!renamingIsGroup && renamingId == li.historyKey);
+			const bool hasTargetAbove = hasMaskTargetInTop(app, drawTop, topIdx, childIdx);
+			constexpr float kMaskIndent = 14.f;
+			constexpr float kMaskIconSpan = 16.f;
 
 			ImGui::PushID((int)(li.historyKey & 0x7fffffff));
 			ImGui::TableNextRow();
+			if (li.isMask)
+				ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, IM_COL32(115, 95, 145, 38));
 			if (parentHidden)
 				ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.55f);
 
 			ImGui::TableSetColumnIndex(0);
 			const ImVec2 cellStart = ImGui::GetCursorScreenPos();
 			const float nameCellRightEdge = cellStart.x + ImGui::GetContentRegionAvail().x;
+			const float baseIndent = inGroup ? kChildIndent : 4.f;
+			const float textIndent = baseIndent + (li.isMask ? (kMaskIndent + kMaskIconSpan) : 0.f);
 
 			if (inGroup)
 			{
@@ -1234,10 +1291,37 @@ namespace layers
 					guideLineColor, 1.0f);
 			}
 
+			if (li.isMask)
+			{
+				ImDrawList* dl = ImGui::GetWindowDrawList();
+				const float midY = cellStart.y + rowHeight * 0.5f;
+				const float connX = cellStart.x + baseIndent + 4.f;
+				const float iconX = cellStart.x + baseIndent + kMaskIndent;
+				const ImU32 connCol = hasTargetAbove
+					? IM_COL32(185, 165, 225, li.visible ? 190 : 95)
+					: IM_COL32(160, 120, 120, 130);
+				// Upward corner connector visually linking the mask to the layer above it.
+				if (hasTargetAbove)
+				{
+					dl->AddLine(ImVec2(connX, cellStart.y - 2.f), ImVec2(connX, midY), connCol, 1.25f);
+					dl->AddLine(ImVec2(connX, midY), ImVec2(iconX - 2.f, midY), connCol, 1.25f);
+				}
+				// Small mask icon (light rectangle with dark circle cut-out).
+				const float iconS = 11.f;
+				const ImVec2 iMin(iconX, std::floor(midY - iconS * 0.5f));
+				const ImVec2 iMax(iMin.x + iconS, iMin.y + iconS);
+				const ImU32 fillCol = (li.visible && hasTargetAbove)
+					? IM_COL32(215, 205, 235, 230)
+					: IM_COL32(140, 135, 150, 160);
+				dl->AddRectFilled(iMin, iMax, fillCol, 1.5f);
+				dl->AddCircleFilled(ImVec2(iMin.x + iconS * 0.5f, iMin.y + iconS * 0.5f), 2.8f, IM_COL32(30, 28, 36, 240));
+				dl->AddRect(iMin, iMax, IM_COL32(25, 25, 30, 220), 1.5f);
+			}
+
 			if (isRenaming)
 			{
-				if (inGroup)
-					ImGui::SetCursorScreenPos(ImVec2(cellStart.x + kChildIndent, cellStart.y));
+				if (inGroup || li.isMask)
+					ImGui::SetCursorScreenPos(ImVec2(cellStart.x + textIndent, cellStart.y));
 				if (renameFocus)
 				{
 					ImGui::SetKeyboardFocusHere();
@@ -1384,6 +1468,15 @@ namespace layers
 						op.layerIndex = layerIdx;
 					}
 					ImGui::Separator();
+					const bool canToggleMask = li.isMask || hasTargetAbove;
+					if (ImGui::MenuItem("Use as Mask", nullptr, li.isMask, canToggleMask))
+					{
+						op.kind = RowOp::ToggleMask;
+						op.layerIndex = layerIdx;
+					}
+					if (!canToggleMask && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+						ImGui::SetTooltip("Place a layer or group above this layer to use it as a mask.");
+					ImGui::Separator();
 					if (inGroup)
 					{
 						const std::string label = "Remove from group \"" + parentGroup->name + "\"";
@@ -1425,7 +1518,7 @@ namespace layers
 				}
 
 				// Draw the layer name on top of the Selectable.
-				ImGui::SetCursorScreenPos(ImVec2(cellStart.x + (inGroup ? kChildIndent : 4.f), cellStart.y));
+				ImGui::SetCursorScreenPos(ImVec2(cellStart.x + textIndent, cellStart.y));
 				ImGui::AlignTextToFramePadding();
 				if (app.selectedGroupId != 0 && layerIdx == activeLayer)
 				{
@@ -1436,6 +1529,11 @@ namespace layers
 				{
 					ImGui::TextUnformatted(li.name.c_str());
 				}
+				if (li.isMask && !hasTargetAbove)
+				{
+					ImGui::SameLine(0.f, 4.f);
+					ImGui::TextDisabled("(no target)");
+				}
 			}
 
 			ImGui::TableSetColumnIndex(1);
@@ -1445,7 +1543,12 @@ namespace layers
 				app.history.recordRequested = true;
 			}
 			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("Visible. Hidden layers are left out of the\nimage and stop rendering.");
+			{
+				if (li.isMask)
+					ImGui::SetTooltip("Enable or disable this mask. Hidden masks\ndo not affect the layer above and stop rendering.");
+				else
+					ImGui::SetTooltip("Visible. Hidden layers are left out of the\nimage and stop rendering.");
+			}
 
 			ImGui::TableSetColumnIndex(2);
 			if (ImGui::Checkbox("##nav", &li.linkedNavigation))
@@ -1454,23 +1557,43 @@ namespace layers
 				ImGui::SetTooltip("Linked navigation: pan, zoom and rotate\nfollow the selected layer.");
 
 			ImGui::TableSetColumnIndex(3);
-			ImGui::SetNextItemWidth(-FLT_MIN);
-			int blendIndex = (int)li.blend;
-			if (ImGui::Combo("##blend", &blendIndex, blendModeNames, (int)BlendMode::Count))
+			if (li.isMask)
 			{
-				li.blend = (BlendMode)blendIndex;
-				app.compositeDirty = true;
-				app.history.recordRequested = true;
+				ImGui::AlignTextToFramePadding();
+				ImGui::TextDisabled("Mask");
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("Mask layer: its alpha channel masks the layer above it.\nRight-click -> Use as Mask to restore as a normal layer.");
 			}
-			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("How the layer is combined with the layers\nbehind it. Normal just covers them.");
+			else
+			{
+				ImGui::SetNextItemWidth(-FLT_MIN);
+				int blendIndex = (int)li.blend;
+				if (ImGui::Combo("##blend", &blendIndex, blendModeNames, (int)BlendMode::Count))
+				{
+					li.blend = (BlendMode)blendIndex;
+					app.compositeDirty = true;
+					app.history.recordRequested = true;
+				}
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("How the layer is combined with the layers\nbehind it. Normal just covers them.");
+			}
 
 			ImGui::TableSetColumnIndex(4);
-			ImGui::SetNextItemWidth(-FLT_MIN);
-			if (ImGui::SliderFloat("##opacity", &li.opacity, 0.f, 1.f, "%.2f"))
-				app.compositeDirty = true;
-			if (ImGui::IsItemDeactivatedAfterEdit())
-				app.history.recordRequested = true;
+			if (li.isMask)
+			{
+				ImGui::AlignTextToFramePadding();
+				ImGui::TextDisabled("Alpha");
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("Mask layers use their alpha channel directly.");
+			}
+			else
+			{
+				ImGui::SetNextItemWidth(-FLT_MIN);
+				if (ImGui::SliderFloat("##opacity", &li.opacity, 0.f, 1.f, "%.2f"))
+					app.compositeDirty = true;
+				if (ImGui::IsItemDeactivatedAfterEdit())
+					app.history.recordRequested = true;
+			}
 
 			if (parentHidden)
 				ImGui::PopStyleVar();
@@ -1833,6 +1956,10 @@ namespace layers
 		case RowOp::RemoveLayer:     requestRemoveLayer(app, op.layerIndex); renamingId = 0; break;
 		case RowOp::MoveLayerUp:     moveLayer(app, op.layerIndex, +1); break;
 		case RowOp::MoveLayerDown:   moveLayer(app, op.layerIndex, -1); break;
+		case RowOp::ToggleMask:
+			if (op.layerIndex >= 0 && op.layerIndex < (int)app.layers.size())
+				setLayerMask(app, op.layerIndex, !app.layers[op.layerIndex]->isMask);
+			break;
 		case RowOp::WrapInGroup:     wrapLayerInGroup(app, op.layerIndex); renamingId = 0; break;
 		case RowOp::RemoveFromGroup: removeLayerFromGroup(app, op.layerIndex); break;
 		case RowOp::MoveIntoGroup:   moveLayerToGroup(app, op.layerIndex, op.groupId, op.atTop); break;

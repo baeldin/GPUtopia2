@@ -56,6 +56,7 @@ namespace
 		L.blend = snapshot.blend;
 		L.linkedNavigation = snapshot.linkedNavigation;
 		L.groupId = snapshot.groupId;
+		L.isMask = snapshot.isMask;
 	}
 }
 
@@ -208,7 +209,7 @@ void recordHistoryStep(AppState& app)
 			if (L.historyDirty || !L.recorded)
 				L.recorded = std::make_shared<const clFractalContainer>(L.cf.toExport());
 			L.historyDirty = false;
-			step.layers.push_back({ L.historyKey, L.recorded, L.name, L.visible, L.opacity, L.blend, L.linkedNavigation, 0 });
+			step.layers.push_back({ L.historyKey, L.recorded, L.name, L.visible, L.opacity, L.blend, L.linkedNavigation, 0, L.isMask });
 		}
 		else
 		{
@@ -231,7 +232,7 @@ void recordHistoryStep(AppState& app)
 				if (L.historyDirty || !L.recorded)
 					L.recorded = std::make_shared<const clFractalContainer>(L.cf.toExport());
 				L.historyDirty = false;
-				step.layers.push_back({ L.historyKey, L.recorded, L.name, L.visible, L.opacity, L.blend, L.linkedNavigation, G.id });
+				step.layers.push_back({ L.historyKey, L.recorded, L.name, L.visible, L.opacity, L.blend, L.linkedNavigation, G.id, L.isMask });
 			}
 			step.groups.push_back(std::move(gs));
 		}

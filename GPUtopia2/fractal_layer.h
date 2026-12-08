@@ -182,6 +182,7 @@ struct FractalLayer {
     bool visible = true;
     float opacity = 1.0f;
     BlendMode blend = BlendMode::Normal;
+    bool isMask = false; // when true, this layer's alpha masks the layer/group directly above it
     bool needsStartup = true;
     // A new layer starts from its fragments' default parameters; a duplicate,
     // or a layer undo brings back, keeps the parameters it has.

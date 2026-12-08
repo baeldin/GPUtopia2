@@ -57,10 +57,21 @@ __kernel void imgProcessing(
 
     if (mode == 0)
     {
-        // Escape time already accumulates linear light; output linear RGBA16F
-        // directly for the GPU compositor to halve PCIe/VRAM bandwidth.
+        // Escape time accumulates premultiplied linear light; un-premultiply
+        // back to straight linear RGBA16F for the GPU compositor.
         const float invFactor = 1.f / (float)(256 * sampling.x);
-        vstore_half4(clamp(invFactor * convert_float4(inColorsRGBA[i]), 0.f, 1.f), i, outColors);
+        const float4 premul = clamp(invFactor * convert_float4(inColorsRGBA[i]), 0.f, 1.f);
+        float4 straight = (float4)(0.f, 0.f, 0.f, 0.f);
+        if (premul.w > 0.f)
+        {
+            const float invA = 1.f / premul.w;
+            straight = (float4)(
+                clampZeroToOne(premul.x * invA),
+                clampZeroToOne(premul.y * invA),
+                clampZeroToOne(premul.z * invA),
+                premul.w);
+        }
+        vstore_half4(straight, i, outColors);
     }
     else if (mode >= 1) // flame / flame gaussian - log density
     {

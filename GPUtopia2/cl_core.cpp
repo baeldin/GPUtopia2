@@ -218,17 +218,22 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
         {
             const color& c0 = cf.gradient.fineColors[i];
             const color& c1 = hasEnd ? cf.gradient.fineColorsEnd[i] : cf.gradient.fineColors[(i + 1) % nColors];
+            const float a0 = clamp(c0.a);
+            const float a1 = clamp(c1.a);
+            // Premultiply linear RGB by alpha so anti-aliased multi-sample averages
+            // (escape time) and alpha-weighted hit averages (flame) never bleed
+            // transparent sample colors or divide RGB by small alpha.
             ls.linearGradientStaging[2 * i] = {
-                256.f * sRGBtoLinear(c0.r),
-                256.f * sRGBtoLinear(c0.g),
-                256.f * sRGBtoLinear(c0.b),
-                256.f * clamp(c0.a)
+                256.f * sRGBtoLinear(c0.r) * a0,
+                256.f * sRGBtoLinear(c0.g) * a0,
+                256.f * sRGBtoLinear(c0.b) * a0,
+                256.f * a0
             };
             ls.linearGradientStaging[2 * i + 1] = {
-                256.f * sRGBtoLinear(c1.r),
-                256.f * sRGBtoLinear(c1.g),
-                256.f * sRGBtoLinear(c1.b),
-                256.f * clamp(c1.a)
+                256.f * sRGBtoLinear(c1.r) * a1,
+                256.f * sRGBtoLinear(c1.g) * a1,
+                256.f * sRGBtoLinear(c1.b) * a1,
+                256.f * a1
             };
         }
         const size_t bytes = sizeof(cl_float4) * 2 * nColors;

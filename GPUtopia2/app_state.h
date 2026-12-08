@@ -30,6 +30,7 @@ struct LayerSnapshot
 	BlendMode blend = BlendMode::Normal;
 	bool linkedNavigation = true;
 	uint64_t groupId = 0;
+	bool isMask = false;
 };
 
 // One layer group as a history step (or file load) saw it.

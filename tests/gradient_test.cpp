@@ -30,6 +30,7 @@ namespace
 		check(std::isfinite(c.r) && c.r >= 0.f && c.r <= 1.f, ctx);
 		check(std::isfinite(c.g) && c.g >= 0.f && c.g <= 1.f, ctx);
 		check(std::isfinite(c.b) && c.b >= 0.f && c.b <= 1.f, ctx);
+		check(std::isfinite(c.a) && c.a >= 0.f && c.a <= 1.f, ctx);
 	}
 
 	void checkSortedInvariants(const Gradient& g)
@@ -520,6 +521,105 @@ namespace
 		check(near(gCut.fineColorsEnd[149].r, 0.f) && near(gCut.fineColors[150].r, 1.f),
 			"grouped sharp cut preserved black->white order after crossing node");
 	}
+
+	void testAlphaChannel()
+	{
+		// Spline interpolation of alpha matches polynomial solver.
+		const std::vector<float> xs = { 10.f, 50.f, 140.f, 220.f };
+		const std::vector<color> cs = {
+			color(0.2f, 0.3f, 0.4f, 0.1f),
+			color(0.5f, 0.6f, 0.7f, 0.35f),
+			color(0.8f, 0.4f, 0.2f, 0.85f),
+			color(0.1f, 0.9f, 0.5f, 0.95f)
+		};
+		const auto ca = calculate_spline_coefficients(xs, { cs[0].a, cs[1].a, cs[2].a, cs[3].a });
+		for (int i = 0; i <= 20; ++i)
+		{
+			const float x = xs[1] + (xs[2] - xs[1]) * (static_cast<float>(i) / 20.f);
+			const color fast = splined_color(xs, cs, x);
+			const double v = ((ca[0] * x + ca[1]) * x + ca[2]) * x + ca[3];
+			check(near(fast.a, static_cast<float>(std::clamp(v, 0.0, 1.0))), "hermite A matches polynomial solver");
+		}
+
+		// Gradient with varying alpha: add, move, clamp, operator==
+		Gradient g(400,
+			{ color(1.f, 0.f, 0.f, 0.f), color(0.f, 1.f, 0.f, 0.5f), color(0.f, 0.f, 1.f, 1.f) },
+			{ 0, 150, 300 });
+		checkSortedInvariants(g);
+		check(near(g.get_color(0.f).a, 0.f), "alpha at node 0 is 0");
+		check(near(g.get_color(150.f / 400.f).a, 0.5f), "alpha at node 1 is 0.5");
+		check(near(g.get_color(300.f / 400.f).a, 1.f), "alpha at node 2 is 1");
+
+		// Adding node clamps alpha to [0, 1]
+		const int clampedIdx = g.addNode(200, color(0.5f, 0.5f, 0.5f, -0.5f));
+		check(near(g.nodeColors[clampedIdx].a, 0.f), "negative alpha clamped to 0");
+		const int movedIdx = g.moveNode(clampedIdx, 220, color(0.5f, 0.5f, 0.5f, 1.7f));
+		check(near(g.nodeColors[movedIdx].a, 1.f), "alpha > 1 clamped to 1");
+		check(g.removeNode(movedIdx), "removed temp alpha node");
+
+		// Sharp cut in alpha at coincident nodes
+		Gradient cut(400, { color(1.f, 1.f, 1.f, 0.f), color(1.f, 1.f, 1.f, 1.f) }, { 100, 100 });
+		checkSortedInvariants(cut);
+		check(near(cut.fineColorsEnd[99].a, 0.f), "alpha sharp cut left limit is 0");
+		check(near(cut.fineColors[100].a, 1.f), "alpha sharp cut right limit is 1");
+		check(near(cut.get_color(99.999f / 400.f).a, 0.f, 1e-2f), "alpha just left of cut is 0");
+		check(near(cut.get_color(100.f / 400.f).a, 1.f, 1e-2f), "alpha at cut is 1");
+
+		// invert() preserves alpha; invertAlpha() inverts alpha and preserves RGB; resetAlpha() resets to 1
+		const Gradient orig = g;
+		g.invert();
+		for (int i = 0; i < g.nodeCount; ++i)
+		{
+			check(near(g.nodeColors[i].r, 1.f - orig.nodeColors[i].r), "invert flips R");
+			check(near(g.nodeColors[i].a, orig.nodeColors[i].a), "invert preserves alpha");
+		}
+		g.invert();
+		check(g == orig, "double invert restores gradient with alpha");
+
+		g.invertAlpha();
+		check(g != orig, "operator!= detects alpha-only difference");
+		for (int i = 0; i < g.nodeCount; ++i)
+		{
+			check(near(g.nodeColors[i].r, orig.nodeColors[i].r), "invertAlpha preserves R");
+			check(near(g.nodeColors[i].a, 1.f - orig.nodeColors[i].a), "invertAlpha flips alpha");
+		}
+		g.invertAlpha();
+		check(g == orig, "double invertAlpha restores exact alpha");
+
+		// reverse() mirrors alpha along with RGB
+		g.reverse();
+		checkSortedInvariants(g);
+		check(near(g.nodeColors[0].a, 1.f) && near(g.nodeColors[1].a, 0.5f) && near(g.nodeColors[2].a, 0.f),
+			"reverse mirrors alpha");
+		g.reverse();
+		check(g == orig, "double reverse restores gradient with alpha");
+
+		// JSON export/import round-trip preserves alpha
+		const json exportedJson = g.toExport();
+		check(exportedJson.contains("alphas") && exportedJson["alphas"].size() == 3, "non-opaque gradient exports alphas");
+		const Gradient reloaded(exportedJson.get<gradientContainer>());
+		checkSortedInvariants(reloaded);
+		for (int i = 0; i < g.nodeCount; ++i)
+			check(near(reloaded.nodeColors[i].a, g.nodeColors[i].a), "JSON round-trip preserves alpha");
+
+		// resetAlpha(1.f) makes all nodes opaque and omits alphas array on export
+		g.resetAlpha(1.f);
+		for (int i = 0; i < g.nodeCount; ++i)
+			check(near(g.nodeColors[i].a, 1.f), "resetAlpha sets all node alphas to 1");
+		const gradientContainer opaqueExport = g.toExport();
+		check(opaqueExport.alphas.empty(), "opaque gradient omits alphas in export");
+
+		// Legacy JSON without alphas defaults all node alphas to 1.0
+		json legacyJson;
+		legacyJson["name"] = "LegacyNoAlpha";
+		legacyJson["length"] = 400;
+		legacyJson["colors"] = exportedJson["colors"];
+		legacyJson["indices"] = exportedJson["indices"];
+		const Gradient fromLegacy(legacyJson.get<gradientContainer>());
+		checkSortedInvariants(fromLegacy);
+		for (int i = 0; i < fromLegacy.nodeCount; ++i)
+			check(near(fromLegacy.nodeColors[i].a, 1.f), "legacy JSON defaults alpha to 1.0");
+	}
 }
 
 int main()
@@ -531,6 +631,7 @@ int main()
 	testInvertAndReverse();
 	testNodeGroups();
 	testSharpSeparation();
+	testAlphaChannel();
 	testPerformance();
 
 	if (gFailures > 0)

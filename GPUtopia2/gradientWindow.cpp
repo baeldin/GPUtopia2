@@ -27,8 +27,8 @@ namespace
 		int editingGroupId = 0;
 		char editingGroupName[64] = {};
 
-		// Drag state across the 3 RGB channel strips.
-		int dragChannel = -1; // -1 = none, 0 = R, 1 = G, 2 = B
+		// Drag state across the 4 RGBA channel strips.
+		int dragChannel = -1; // -1 = none, 0 = R, 1 = G, 2 = B, 3 = A
 		int dragNode = -1;
 		bool dragModified = false;
 		ImVec2 dragGrabOffset = ImVec2(0.f, 0.f);
@@ -36,8 +36,11 @@ namespace
 		// Continuous edit state for sliders / color pickers.
 		bool sliderModified = false;
 
-		// Single persistent 1D gradient texture (fineLength x 1), updated in-place.
+		// Persistent 1D gradient textures (RGBA and opaque RGB) plus a 2x2 repeating
+		// checkerboard for alpha previewing.
 		GLuint gradientTex = 0;
+		GLuint gradientTexOpaque = 0;
+		GLuint checkerTex = 0;
 		int gradientTexWidth = 0;
 		bool textureDirty = true;
 
@@ -169,7 +172,8 @@ namespace
 	{
 		if (ch == 0) return c.r;
 		if (ch == 1) return c.g;
-		return c.b;
+		if (ch == 2) return c.b;
+		return c.a;
 	}
 
 	void setChannel(color& c, int ch, float v)
@@ -177,22 +181,42 @@ namespace
 		v = std::clamp(v, 0.f, 1.f);
 		if (ch == 0) c.r = v;
 		else if (ch == 1) c.g = v;
-		else c.b = v;
+		else if (ch == 2) c.b = v;
+		else c.a = v;
 	}
 
-	void updateGradientTexture(GLuint& texture, int& texWidth, const Gradient& grad)
+	void ensureCheckerTexture(GLuint& texture)
 	{
-		if (grad.fineColors.empty())
+		if (texture != 0)
 			return;
-		// Oversample 4x with texel-center lookup so integer-boundary sharp cuts
-		// align to exact texel boundaries and render crisply in the UI strips.
-		const int width = std::max(static_cast<int>(grad.fineColors.size()) * 4, 1600);
-		static std::vector<color> texBuf;
-		texBuf.resize(static_cast<size_t>(width));
-		const float invW = 1.f / static_cast<float>(width);
-		for (int i = 0; i < width; ++i)
-			texBuf[i] = grad.get_color((static_cast<float>(i) + 0.5f) * invW);
+		const uint8_t pixels[2 * 2 * 4] = {
+			140, 140, 146, 255,   88,  88,  94, 255,
+			 88,  88,  94, 255,  140, 140, 146, 255
+		};
+		glGenTextures(1, &texture);
+		glBindTexture(GL_TEXTURE_2D, texture);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+#if defined(GL_UNPACK_ROW_LENGTH) && !defined(__EMSCRIPTEN__)
+		glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+#endif
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	}
 
+	void drawCheckerRect(ImDrawList* dl, GLuint checkerTex, const ImVec2& pMin, const ImVec2& pMax, float tilePx = 8.f)
+	{
+		if (checkerTex == 0)
+			return;
+		const float period = std::max(2.f, tilePx * 2.f);
+		const ImVec2 uvMax((pMax.x - pMin.x) / period, (pMax.y - pMin.y) / period);
+		dl->AddImage((ImTextureID)(intptr_t)checkerTex, pMin, pMax, ImVec2(0.f, 0.f), uvMax);
+	}
+
+	void upload1DGradientTex(GLuint& texture, int& texWidth, int width, const color* data)
+	{
 		if (texture == 0)
 		{
 			glGenTextures(1, &texture);
@@ -204,22 +228,42 @@ namespace
 #if defined(GL_UNPACK_ROW_LENGTH) && !defined(__EMSCRIPTEN__)
 			glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 #endif
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, width, 1, 0, GL_RGBA, GL_FLOAT, texBuf.data());
-			texWidth = width;
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, width, 1, 0, GL_RGBA, GL_FLOAT, data);
 		}
 		else
 		{
 			glBindTexture(GL_TEXTURE_2D, texture);
 			if (texWidth != width)
-			{
-				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, width, 1, 0, GL_RGBA, GL_FLOAT, texBuf.data());
-				texWidth = width;
-			}
+				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, width, 1, 0, GL_RGBA, GL_FLOAT, data);
 			else
-			{
-				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, 1, GL_RGBA, GL_FLOAT, texBuf.data());
-			}
+				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, 1, GL_RGBA, GL_FLOAT, data);
 		}
+	}
+
+	void updateGradientTexture(GradientEditorState& state)
+	{
+		const Gradient& grad = state.workGradient;
+		if (grad.fineColors.empty())
+			return;
+		ensureCheckerTexture(state.checkerTex);
+		// Oversample 4x with texel-center lookup so integer-boundary sharp cuts
+		// align to exact texel boundaries and render crisply in the UI strips.
+		const int width = std::max(static_cast<int>(grad.fineColors.size()) * 4, 1600);
+		static std::vector<color> texBuf;
+		static std::vector<color> opaqueBuf;
+		texBuf.resize(static_cast<size_t>(width));
+		opaqueBuf.resize(static_cast<size_t>(width));
+		const float invW = 1.f / static_cast<float>(width);
+		for (int i = 0; i < width; ++i)
+		{
+			const color c = grad.get_color((static_cast<float>(i) + 0.5f) * invW);
+			texBuf[i] = c;
+			opaqueBuf[i] = color(c.r, c.g, c.b, 1.f);
+		}
+
+		upload1DGradientTex(state.gradientTex, state.gradientTexWidth, width, texBuf.data());
+		upload1DGradientTex(state.gradientTexOpaque, state.gradientTexWidth, width, opaqueBuf.data());
+		state.gradientTexWidth = width;
 	}
 
 	void adoptGradient(GradientEditorState& state, const Gradient& src, uint64_t layerId)
@@ -330,11 +374,12 @@ namespace
 
 	void drawChannelStrip(GradientEditorState& state, FractalLayer& L, int ch, float totalW, float totalH, bool& openContextMenu, int& nextHighlightedGroup)
 	{
-		static const char* const kLabels[3] = { "R", "G", "B" };
-		static const ImU32 kLabelColors[3] = {
+		static const char* const kLabels[4] = { "R", "G", "B", "A" };
+		static const ImU32 kLabelColors[4] = {
 			IM_COL32(255, 110, 110, 255),
 			IM_COL32(110, 240, 120, 255),
-			IM_COL32(120, 175, 255, 255)
+			IM_COL32(120, 175, 255, 255),
+			IM_COL32(235, 235, 235, 255)
 		};
 
 		Gradient& grad = state.workGradient;
@@ -419,7 +464,6 @@ namespace
 				const float newVal = yToVal(mousePos.y);
 				color newCol = grad.get_color(static_cast<float>(newLoc) / gradLenF);
 				setChannel(newCol, ch, newVal);
-				newCol.a = 1.f;
 				const int inserted = grad.addNode(newLoc, newCol);
 				setSingleSelection(state, inserted);
 				state.dragChannel = ch;
@@ -517,7 +561,7 @@ namespace
 		// Flush texture before rendering this strip so edits show with zero frame lag.
 		if (state.textureDirty)
 		{
-			updateGradientTexture(state.gradientTex, state.gradientTexWidth, grad);
+			updateGradientTexture(state);
 			state.textureDirty = false;
 		}
 
@@ -525,14 +569,23 @@ namespace
 		dl->AddRectFilled(rectMin, rectMax, IM_COL32(28, 28, 30, 255));
 
 		// Gradient background aligned horizontally with [plotMin.x, plotMax.x].
-		if (state.gradientTex != 0 && state.gradientTexWidth > 0)
+		const ImVec2 bgMin(plotMin.x, rectMin.y + 1.f);
+		const ImVec2 bgMax(plotMax.x, rectMax.y - 1.f);
+		if (ch == 3)
+		{
+			drawCheckerRect(dl, state.checkerTex, bgMin, bgMax);
+			if (state.gradientTex != 0 && state.gradientTexWidth > 0)
+			{
+				dl->AddImage(
+					(ImTextureID)(intptr_t)state.gradientTex,
+					bgMin, bgMax, ImVec2(0.f, 0.f), ImVec2(1.f, 1.f));
+			}
+		}
+		else if (state.gradientTexOpaque != 0 && state.gradientTexWidth > 0)
 		{
 			dl->AddImage(
-				(ImTextureID)(intptr_t)state.gradientTex,
-				ImVec2(plotMin.x, rectMin.y + 1.f),
-				ImVec2(plotMax.x, rectMax.y - 1.f),
-				ImVec2(0.f, 0.f),
-				ImVec2(1.f, 1.f));
+				(ImTextureID)(intptr_t)state.gradientTexOpaque,
+				bgMin, bgMax, ImVec2(0.f, 0.f), ImVec2(1.f, 1.f));
 		}
 		dl->AddRect(rectMin, rectMax, IM_COL32(70, 70, 75, 255));
 
@@ -669,17 +722,17 @@ namespace
 			const bool tipSelected = isNodeSelected(state, tipNode);
 			if (grp)
 			{
-				ImGui::SetTooltip("Node %d | Loc: %d | Group: %s%s\n%s: %.3f (%.0f) | RGB: (%.0f, %.0f, %.0f)",
+				ImGui::SetTooltip("Node %d | Loc: %d | Group: %s%s\n%s: %.3f (%.0f) | RGBA: (%.0f, %.0f, %.0f, %.0f)",
 					tipNode, loc, grp->name.c_str(), tipSelected ? " [Selected]" : "",
 					kLabels[ch], getChannel(c, ch), getChannel(c, ch) * 255.f,
-					c.r * 255.f, c.g * 255.f, c.b * 255.f);
+					c.r * 255.f, c.g * 255.f, c.b * 255.f, c.a * 255.f);
 			}
 			else
 			{
-				ImGui::SetTooltip("Node %d | Loc: %d%s\n%s: %.3f (%.0f) | RGB: (%.0f, %.0f, %.0f)",
+				ImGui::SetTooltip("Node %d | Loc: %d%s\n%s: %.3f (%.0f) | RGBA: (%.0f, %.0f, %.0f, %.0f)",
 					tipNode, loc, tipSelected ? " [Selected]" : "",
 					kLabels[ch], getChannel(c, ch), getChannel(c, ch) * 255.f,
-					c.r * 255.f, c.g * 255.f, c.b * 255.f);
+					c.r * 255.f, c.g * 255.f, c.b * 255.f, c.a * 255.f);
 			}
 		}
 
@@ -737,16 +790,31 @@ bool gradientWindow(FractalLayer& L)
 	bool openContextMenu = false;
 	int nextHighlightedGroup = 0;
 
+	bool drewActiveDragChannel = false;
+	const float stripPlotH = 84.f;
 	if (ImGui::TreeNodeEx("RGB", ImGuiTreeNodeFlags_DefaultOpen))
 	{
 		ImGui::TextDisabled("Drag: move | Shift+Click: select | Click empty: add | Right-click node: remove");
 		const float plotW = std::max(100.f, ImGui::GetContentRegionAvail().x);
-		const float plotH = 84.f;
 		for (int ch = 0; ch < 3; ++ch)
-			drawChannelStrip(state, L, ch, plotW, plotH, openContextMenu, nextHighlightedGroup);
+		{
+			drawChannelStrip(state, L, ch, plotW, stripPlotH, openContextMenu, nextHighlightedGroup);
+			if (state.dragChannel == ch)
+				drewActiveDragChannel = true;
+		}
 		ImGui::TreePop();
 	}
-	else if (state.dragChannel != -1 && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+
+	if (ImGui::TreeNodeEx("Alpha", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		const float plotW = std::max(100.f, ImGui::GetContentRegionAvail().x);
+		drawChannelStrip(state, L, 3, plotW, stripPlotH, openContextMenu, nextHighlightedGroup);
+		if (state.dragChannel == 3)
+			drewActiveDragChannel = true;
+		ImGui::TreePop();
+	}
+
+	if (state.dragChannel != -1 && !drewActiveDragChannel && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
 	{
 		if (state.dragModified)
 			L.historyDirty = true;
@@ -797,7 +865,8 @@ bool gradientWindow(FractalLayer& L)
 			state.sliderModified = false;
 		}
 
-		if (ImGui::ColorEdit3("Active Node Color", &nodeColorEdit.r))
+		const ImGuiColorEditFlags alphaColorFlags = ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf;
+		if (ImGui::ColorEdit4("Active Node Color", &nodeColorEdit.r, alphaColorFlags))
 		{
 			std::vector<int> remap;
 			const int moved = state.workGradient.moveNode(
@@ -814,7 +883,7 @@ bool gradientWindow(FractalLayer& L)
 			state.sliderModified = false;
 		}
 
-		if (ImGui::ColorEdit3("Active Node Color HSV", &nodeColorEdit.r, ImGuiColorEditFlags_DisplayHSV))
+		if (ImGui::ColorEdit4("Active Node Color HSV", &nodeColorEdit.r, ImGuiColorEditFlags_DisplayHSV | alphaColorFlags))
 		{
 			std::vector<int> remap;
 			const int moved = state.workGradient.moveNode(
@@ -1078,20 +1147,24 @@ bool gradientWindow(FractalLayer& L)
 		commitGradient(state, L, true);
 	}
 
-	// Flush texture if RGB tree was collapsed or a preset/random button changed the gradient.
+	// Flush texture if RGB/Alpha trees were collapsed or a preset/random button changed the gradient.
 	if (state.textureDirty)
 	{
-		updateGradientTexture(state.gradientTex, state.gradientTexWidth, state.workGradient);
+		updateGradientTexture(state);
 		state.textureDirty = false;
 	}
 	if (state.gradientTex != 0 && state.gradientTexWidth > 0)
 	{
 		const float barW = std::max(100.f, ImGui::GetContentRegionAvail().x);
-		ImGui::Image(
+		ImGui::InvisibleButton("##gradient_preview_bar", ImVec2(barW, 20.f), ImGuiButtonFlags_MouseButtonRight);
+		const ImVec2 pMin = ImGui::GetItemRectMin();
+		const ImVec2 pMax = ImGui::GetItemRectMax();
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		drawCheckerRect(dl, state.checkerTex, pMin, pMax, 6.f);
+		dl->AddImage(
 			(ImTextureID)(intptr_t)state.gradientTex,
-			ImVec2(barW, 20.f),
-			ImVec2(0.f, 0.f),
-			ImVec2(1.f, 1.f));
+			pMin, pMax, ImVec2(0.f, 0.f), ImVec2(1.f, 1.f));
+		dl->AddRect(pMin, pMax, IM_COL32(70, 70, 75, 255));
 		if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
 			openContextMenu = true;
 	}
@@ -1124,6 +1197,16 @@ bool gradientWindow(FractalLayer& L)
 		if (ImGui::MenuItem("Invert"))
 		{
 			state.workGradient.invert();
+			commitGradient(state, L, true);
+		}
+		if (ImGui::MenuItem("Invert Alpha"))
+		{
+			state.workGradient.invertAlpha();
+			commitGradient(state, L, true);
+		}
+		if (ImGui::MenuItem("Reset Alpha"))
+		{
+			state.workGradient.resetAlpha(1.f);
 			commitGradient(state, L, true);
 		}
 		if (ImGui::MenuItem("Reverse"))

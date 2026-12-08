@@ -38,11 +38,12 @@ public:
 	int length = 400;
 	std::vector<int> colors;
 	std::vector<int> indices;
+	std::vector<float> alphas;
 	std::vector<int> nodeGroups;
 	std::vector<GradientNodeGroup> groups;
 	gradientContainer() {}
 	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(gradientContainer,
-		name, length, colors, indices, nodeGroups, groups);
+		name, length, colors, indices, alphas, nodeGroups, groups);
 };
 
 class Gradient
@@ -106,6 +107,8 @@ public:
 	bool moveGroup(int groupId, int delta, std::vector<int>* remapOut = nullptr);
 	bool setGroupStartLocation(int groupId, int newMinLocation, std::vector<int>* remapOut = nullptr);
 	void invert();
+	void invertAlpha();
+	void resetAlpha(float alpha = 1.f);
 	void reverse();
 	void print() const;
 	const char* printUF() const

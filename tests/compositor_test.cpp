@@ -52,13 +52,14 @@ inline float blendChannel(const BlendMode mode, const float s, const float d)
 
 
 // Blend one source pixel (straight or premultiplied) onto a premultiplied backdrop pixel.
-static void cpuBlendPixel(color& dst, const color& src, const BlendMode mode, const float opacity, const bool srcPremultiplied)
+static void cpuBlendPixel(color& dst, const color& src, const BlendMode mode, const float opacity,
+    const bool srcPremultiplied, const float maskAlpha = 1.f)
 {
     const float srcA = std::clamp(src.a, 0.f, 1.f);
     const float sr0 = srcPremultiplied ? ((src.a > 0.f) ? src.r / src.a : 0.f) : src.r;
     const float sg0 = srcPremultiplied ? ((src.a > 0.f) ? src.g / src.a : 0.f) : src.g;
     const float sb0 = srcPremultiplied ? ((src.a > 0.f) ? src.b / src.a : 0.f) : src.b;
-    const float as = srcA * opacity;
+    const float as = srcA * opacity * std::clamp(maskAlpha, 0.f, 1.f);
     if (mode == BlendMode::Normal) {
         const float invAs = 1.f - as;
         dst.r = sr0 * as + dst.r * invAs;
@@ -80,37 +81,66 @@ static void cpuBlendPixel(color& dst, const color& src, const BlendMode mode, co
     dst.a = as + ab * invAs;
 }
 
-// CPU reference matching the GPU compositor, including layer groups and Pass Through.
+static float evalMaskAlpha(const std::vector<const FractalLayer*>& masks, int p)
+{
+    float m = 1.f;
+    for (const FractalLayer* ml : masks)
+        m *= std::clamp(ml->layerImageLinear[p].a, 0.f, 1.f);
+    return m;
+}
+
+// CPU reference matching the GPU compositor, including layer groups, Pass Through, and masks.
 static std::vector<uint8_t> cpuComposite(AppState& app, int pixelCount)
 {
     std::vector<color> tex(pixelCount, color(0.f, 0.f, 0.f, 0.f));
+    std::vector<const FractalLayer*> pendingMasks;
     const auto top = layers::buildTopLevel(app);
     for (const auto& item : top) {
         if (!item.isGroup) {
             const FractalLayer& L = *app.layers[item.layerIndex];
+            if (L.isMask) {
+                if (L.visible && (int)L.layerImageLinear.size() == pixelCount)
+                    pendingMasks.push_back(&L);
+                continue;
+            }
+            std::vector<const FractalLayer*> itemMasks = std::move(pendingMasks);
+            pendingMasks.clear();
             if (!L.visible || (int)L.layerImageLinear.size() != pixelCount) continue;
             for (int p = 0; p < pixelCount; p++)
-                cpuBlendPixel(tex[p], L.layerImageLinear[p], L.blend, L.opacity, false);
+                cpuBlendPixel(tex[p], L.layerImageLinear[p], L.blend, L.opacity, false, evalMaskAlpha(itemMasks, p));
             continue;
         }
+        std::vector<const FractalLayer*> groupMasks = std::move(pendingMasks);
+        pendingMasks.clear();
         const LayerGroup& G = app.groups[item.groupIndex];
         if (!G.visible || G.opacity <= 0.f) continue;
-        std::vector<const FractalLayer*> vis;
+        struct ChildEntry { const FractalLayer* layer; std::vector<const FractalLayer*> masks; };
+        std::vector<ChildEntry> vis;
+        std::vector<const FractalLayer*> childMasks;
         for (int idx : item.childLayers) {
             const FractalLayer& L = *app.layers[idx];
+            if (L.isMask) {
+                if (L.visible && (int)L.layerImageLinear.size() == pixelCount)
+                    childMasks.push_back(&L);
+                continue;
+            }
+            std::vector<const FractalLayer*> masksForChild = std::move(childMasks);
+            childMasks.clear();
             if (L.visible && (int)L.layerImageLinear.size() == pixelCount)
-                vis.push_back(&L);
+                vis.push_back({ &L, std::move(masksForChild) });
         }
         if (vis.empty()) continue;
         if (G.blend == BlendMode::PassThrough) {
-            std::vector<color> before = (G.opacity < 1.f) ? tex : std::vector<color>{};
-            for (const FractalLayer* L : vis)
+            const bool needFade = (G.opacity < 1.f) || !groupMasks.empty();
+            std::vector<color> before = needFade ? tex : std::vector<color>{};
+            for (const ChildEntry& ce : vis)
                 for (int p = 0; p < pixelCount; p++)
-                    cpuBlendPixel(tex[p], L->layerImageLinear[p], L->blend, L->opacity, false);
-            if (G.opacity < 1.f) {
-                const float op = G.opacity;
-                const float inv = 1.f - op;
+                    cpuBlendPixel(tex[p], ce.layer->layerImageLinear[p], ce.layer->blend, ce.layer->opacity, false,
+                        evalMaskAlpha(ce.masks, p));
+            if (needFade) {
                 for (int p = 0; p < pixelCount; p++) {
+                    const float op = G.opacity * evalMaskAlpha(groupMasks, p);
+                    const float inv = 1.f - op;
                     tex[p].r = before[p].r * inv + tex[p].r * op;
                     tex[p].g = before[p].g * inv + tex[p].g * op;
                     tex[p].b = before[p].b * inv + tex[p].b * op;
@@ -119,11 +149,12 @@ static std::vector<uint8_t> cpuComposite(AppState& app, int pixelCount)
             }
         } else {
             std::vector<color> gbuf(pixelCount, color(0.f, 0.f, 0.f, 0.f));
-            for (const FractalLayer* L : vis)
+            for (const ChildEntry& ce : vis)
                 for (int p = 0; p < pixelCount; p++)
-                    cpuBlendPixel(gbuf[p], L->layerImageLinear[p], L->blend, L->opacity, false);
+                    cpuBlendPixel(gbuf[p], ce.layer->layerImageLinear[p], ce.layer->blend, ce.layer->opacity, false,
+                        evalMaskAlpha(ce.masks, p));
             for (int p = 0; p < pixelCount; p++)
-                cpuBlendPixel(tex[p], gbuf[p], G.blend, G.opacity, true);
+                cpuBlendPixel(tex[p], gbuf[p], G.blend, G.opacity, true, evalMaskAlpha(groupMasks, p));
         }
     }
     std::vector<uint8_t> out(4 * pixelCount);
@@ -357,9 +388,77 @@ int main(int argc, char** argv)
         }
     }
 
+    // Layer mask compositing: single mask, stacked masks, hidden mask, hidden target
+    // (must not leak mask to next layer), mask inside group, mask on isolated & Pass Through groups.
+    int maskWorst = 0;
+    {
+        auto checkMaskCase = [&](const char* label) {
+            app.compositeDirty = true;
+            compositor::compositeAndUpload(app);
+            const std::vector<uint8_t> gpu = compositor::readViewport(app);
+            const std::vector<uint8_t> cpu = cpuComposite(app, N);
+            int maxDiff = 0;
+            for (size_t i = 0; i < cpu.size(); i++)
+                maxDiff = std::max(maxDiff, std::abs(int(gpu[i]) - int(cpu[i])));
+            maskWorst = std::max(maskWorst, maxDiff);
+            std::printf("  mask %-28s: max diff %d/255\n", label, maxDiff);
+        };
+
+        app.groups.clear();
+        for (auto& lp : app.layers) { lp->groupId = 0; lp->isMask = false; lp->visible = true; lp->opacity = 1.f; lp->blend = BlendMode::Normal; }
+        app.layers[0]->layerImageLinear = pattern(W, H, 0.3f, false); app.layers[0]->imageVersion++;
+        app.layers[1]->layerImageLinear = pattern(W, H, 1.7f, true);  app.layers[1]->imageVersion++;
+        app.layers[2]->layerImageLinear = pattern(W, H, 2.9f, true);  app.layers[2]->imageVersion++;
+        app.layers[3]->layerImageLinear = pattern(W, H, 4.1f, true);  app.layers[3]->imageVersion++;
+
+        // 1. Single mask on layer 2 (with Multiply blend and opacity 0.75)
+        app.layers[1]->isMask = true;
+        app.layers[2]->blend = BlendMode::Multiply;
+        app.layers[2]->opacity = 0.75f;
+        app.layers[3]->visible = false;
+        checkMaskCase("single mask on layer");
+
+        // 2. Hidden mask leaves target unmasked
+        app.layers[1]->visible = false;
+        checkMaskCase("hidden mask");
+        app.layers[1]->visible = true;
+
+        // 3. Hidden target consumes mask without leaking to layer 3
+        app.layers[2]->visible = false;
+        app.layers[3]->visible = true;
+        app.layers[3]->blend = BlendMode::Screen;
+        checkMaskCase("hidden target consumes mask");
+        app.layers[2]->visible = true;
+
+        // 4. Stacked consecutive masks (L1 + L2 mask L3)
+        app.layers[2]->isMask = true;
+        checkMaskCase("stacked masks");
+
+        // 5. Mask inside a group + mask on isolated group and Pass Through group
+        app.layers[1]->isMask = true;  // top-level mask for Group 0
+        app.layers[2]->isMask = true;  // internal mask for L3 inside Group 0
+        LayerGroup mg;
+        mg.name = "MaskedGroup";
+        mg.blend = BlendMode::Overlay;
+        mg.opacity = 0.8f;
+        mg.visible = true;
+        mg.insertPos = 2;
+        app.layers[2]->groupId = mg.id;
+        app.layers[3]->groupId = mg.id;
+        app.groups.push_back(mg);
+        checkMaskCase("mask on isolated group");
+
+        app.groups[0].blend = BlendMode::PassThrough;
+        app.groups[0].opacity = 1.f;
+        checkMaskCase("mask on PassThrough @1.0");
+
+        app.groups[0].opacity = 0.55f;
+        checkMaskCase("mask on PassThrough @0.55");
+    }
+
     const bool passed = worst <= 1 && previewMismatches == 0 && coverageDiff <= 1
-        && singleAlphaDiff <= 1 && passThroughDiff == 0 && groupWorst <= 1 && isolationDiffers;
-    std::printf("%s (largest blend difference %d/255, group diff %d/255, %d preview mismatches)\n",
-        passed ? "PASSED" : "FAILED", worst, groupWorst, previewMismatches);
+        && singleAlphaDiff <= 1 && passThroughDiff == 0 && groupWorst <= 1 && isolationDiffers && maskWorst <= 1;
+    std::printf("%s (largest blend difference %d/255, group diff %d/255, mask diff %d/255, %d preview mismatches)\n",
+        passed ? "PASSED" : "FAILED", worst, groupWorst, maskWorst, previewMismatches);
     return passed ? 0 : 1;
 }

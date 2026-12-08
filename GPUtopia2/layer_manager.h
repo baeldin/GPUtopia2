@@ -74,6 +74,14 @@ namespace layers
 	// front, -1 towards the back. Does nothing at the ends.
 	void moveLayer(AppState& app, int index, int delta);
 
+	// True if layer `index` has a non-mask target (layer or group) above it
+	// in its container (top-level or within its group) that it can mask.
+	bool canUseAsMask(const AppState& app, int index);
+
+	// Turn layer `index` into a mask for the item above it (`isMask == true`,
+	// requires canUseAsMask), or restore it to a normal layer (`isMask == false`).
+	void setLayerMask(AppState& app, int index, bool isMask);
+
 	// Create an empty group directly above the current selection (or above the
 	// parent group when a grouped layer is selected), select it, and return its id.
 	uint64_t addGroup(AppState& app);

@@ -108,7 +108,8 @@ color splined_color(const float x[4], const color colors[4], float index)
 	return color(
 		hermiteChannel(x[0], x[1], x[2], x[3], colors[0].r, colors[1].r, colors[2].r, colors[3].r, index),
 		hermiteChannel(x[0], x[1], x[2], x[3], colors[0].g, colors[1].g, colors[2].g, colors[3].g, index),
-		hermiteChannel(x[0], x[1], x[2], x[3], colors[0].b, colors[1].b, colors[2].b, colors[3].b, index));
+		hermiteChannel(x[0], x[1], x[2], x[3], colors[0].b, colors[1].b, colors[2].b, colors[3].b, index),
+		hermiteChannel(x[0], x[1], x[2], x[3], colors[0].a, colors[1].a, colors[2].a, colors[3].a, index));
 }
 
 color splined_color(const std::vector<float>& x, const std::vector<color>& colors, float index)
