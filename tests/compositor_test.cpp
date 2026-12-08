@@ -129,11 +129,10 @@ static std::vector<uint8_t> cpuComposite(AppState& app, int pixelCount)
     std::vector<uint8_t> out(4 * pixelCount);
     for (int i = 0; i < pixelCount; i++) {
         const color& p = tex[i];
-        const float a = (p.a < 0.f) ? 0.f : (p.a > 1.f) ? 1.f : p.a;
         out[4 * i] = transferLUT.toSRGB8[transferLUTIndex(p.r)];
         out[4 * i + 1] = transferLUT.toSRGB8[transferLUTIndex(p.g)];
         out[4 * i + 2] = transferLUT.toSRGB8[transferLUTIndex(p.b)];
-        out[4 * i + 3] = static_cast<uint8_t>(a * 255.f + 0.5f);
+        out[4 * i + 3] = 255;
     }
     return out;
 }
@@ -232,6 +231,26 @@ int main(int argc, char** argv)
             for (int c = 0; c < 3; c++)
                 coverageDiff = std::max(coverageDiff, std::abs(int(gpu[4 * i + c]) - expected));
         std::printf("  coverage 2.4 over white: largest difference to %d is %d\n", expected, coverageDiff);
+    }
+
+    // A single semi-transparent layer (like a flame layer) must encode its
+    // premultiplied RGB over black with opaque viewport alpha (255), so
+    // ImGui::Image does not attenuate it a second time.
+    int singleAlphaDiff = 0;
+    {
+        app.layers[0]->layerImageLinear.assign(N, color(1.f, 0.5f, 0.f, 0.25f)); app.layers[0]->imageVersion++;
+        app.layers[0]->visible = true; app.layers[0]->blend = BlendMode::Normal; app.layers[0]->opacity = 1.f;
+        app.layers[1]->visible = false;
+        app.layers[2]->visible = false;
+        app.layers[3]->visible = false;
+        app.compositeDirty = true;
+        compositor::compositeAndUpload(app);
+        const std::vector<uint8_t> gpu = compositor::readViewport(app);
+        const std::vector<uint8_t> cpu = cpuComposite(app, N);
+        for (size_t i = 0; i < cpu.size(); i++)
+            singleAlphaDiff = std::max(singleAlphaDiff, std::abs(int(gpu[i]) - int(cpu[i])));
+        std::printf("  single semi-transparent layer (opaque viewport alpha): max diff %d/255\n", singleAlphaDiff);
+        app.layers[1]->visible = true;
     }
 
     // Layer group compositing: isolated groups (every blend mode), Pass Through
@@ -339,7 +358,7 @@ int main(int argc, char** argv)
     }
 
     const bool passed = worst <= 1 && previewMismatches == 0 && coverageDiff <= 1
-        && passThroughDiff == 0 && groupWorst <= 1 && isolationDiffers;
+        && singleAlphaDiff <= 1 && passThroughDiff == 0 && groupWorst <= 1 && isolationDiffers;
     std::printf("%s (largest blend difference %d/255, group diff %d/255, %d preview mismatches)\n",
         passed ? "PASSED" : "FAILED", worst, groupWorst, previewMismatches);
     return passed ? 0 : 1;

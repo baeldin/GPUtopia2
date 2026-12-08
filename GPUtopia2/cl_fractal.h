@@ -223,18 +223,25 @@ class clFractal;
 struct flameRenderSettings
 {
 	float brightness = 4.f;
-	float gamma = 1.5f;
+	float gamma = 2.f;
 	float vibrancy = 1.f;
+	float gammaThreshold = 0.01f;
+	float highlightPower = 0.f;
 	flameRenderSettings() {}
-	flameRenderSettings(const float b_, const float g_, const float v_) : brightness(b_), gamma(g_), vibrancy(v_) {}
-	NLOHMANN_DEFINE_TYPE_INTRUSIVE(flameRenderSettings, brightness, gamma, vibrancy);
+	flameRenderSettings(const float b_, const float g_, const float v_,
+		const float gt_ = 0.01f, const float hp_ = 0.f)
+		: brightness(b_), gamma(g_), vibrancy(v_), gammaThreshold(gt_), highlightPower(hp_) {}
+	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(flameRenderSettings,
+		brightness, gamma, vibrancy, gammaThreshold, highlightPower);
 };
 
 inline const bool operator==(const flameRenderSettings& lhs, const flameRenderSettings& rhs)
 {
 	return (lhs.brightness == rhs.brightness &&
 		lhs.gamma == rhs.gamma &&
-		lhs.vibrancy == rhs.vibrancy);
+		lhs.vibrancy == rhs.vibrancy &&
+		lhs.gammaThreshold == rhs.gammaThreshold &&
+		lhs.highlightPower == rhs.highlightPower);
 }
 
 inline const bool operator!=(const flameRenderSettings& lhs, const flameRenderSettings& rhs) { return !(lhs == rhs); }

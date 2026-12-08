@@ -182,7 +182,11 @@ float encode(float x)
 void main()
 {
     vec4 c = texelFetch(composite, ivec2(gl_FragCoord.xy), 0);
-    fragColor = vec4(encode(c.r), encode(c.g), encode(c.b), unit(c.a));
+    // The composite buffer is already premultiplied over black, so encode RGB
+    // directly and emit opaque alpha: ImGui::Image blends the viewport texture
+    // with GL_SRC_ALPHA, so a fractional alpha here would attenuate semi-
+    // transparent layers a second time and bleed the window background through.
+    fragColor = vec4(encode(c.r), encode(c.g), encode(c.b), 1.0);
 }
 )";
 

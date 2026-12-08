@@ -297,6 +297,26 @@ int main()
 			maxAlpha = std::max(maxAlpha, c.a);
 		std::printf("  largest coverage at brightness 400000: %.3f\n", maxAlpha);
 		CHECK(maxAlpha <= 1.f);
+		// Unclamped vibrancy, highlightPower regimes, and gammaThreshold must stay finite in [0, 1].
+		const flameRenderSettings cases[] = {
+			{ 4.f, 2.f, -1.f, 0.05f, -1.f },
+			{ 4.f, 2.f,  2.5f, 0.05f,  2.f },
+			{ 0.f, 2.f,  1.f,  0.f,    0.f },
+		};
+		for (const auto& frsCase : cases)
+		{
+			L().cf.frs = frsCase;
+			L().markChanged(Change::Tonemap);
+			runUntilIdle(app);
+			for (const color& c : L().layerImageToFloat())
+			{
+				CHECK(c.r >= 0.f && c.r <= 1.f);
+				CHECK(c.g >= 0.f && c.g <= 1.f);
+				CHECK(c.b >= 0.f && c.b <= 1.f);
+				CHECK(c.a >= 0.f && c.a <= 1.f);
+			}
+		}
+		L().cf.frs = flameRenderSettings{};
 		CHECK(transferLUTIndex(std::nanf("")) == 0);
 		CHECK(transferLUTIndex(-1.f) == 0);
 		CHECK(transferLUTIndex(INFINITY) == transferLUTSize - 1);

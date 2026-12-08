@@ -391,15 +391,17 @@ void clCore::compileImgKernel(clLayerState& ls)
 void clCore::setImgKernelArguments(clLayerState& ls, const clFractal& cf, const flameRenderSettings& frs, const uint32_t samples)
 {
     cl_int err;
-    const uint32_t maxVal = samples * cf.maxIter;
+    const uint32_t densityScale = std::max<uint32_t>(samples, 1u);
     const cl_int3 sampling_info = { static_cast<cl_int>(samples), static_cast<cl_int>(samples), cf.image.target_sample_count };
-    err = setKernelArg(ls.imgKernel.kernel, 1, maxVal, "histogram theoretical max", cf.verbosity);
+    err = setKernelArg(ls.imgKernel.kernel, 1, densityScale, "flame density scale", cf.verbosity);
     err = setKernelArg(ls.imgKernel.kernel, 3, sampling_info, "sampling info", cf.verbosity);
     err = setKernelArg(ls.imgKernel.kernel, 4, cf.mode, "image processing mode (escape time/flame)", cf.verbosity);
     err = setKernelArg(ls.imgKernel.kernel, 5, frs.brightness, "flame render brightness", cf.verbosity);
     err = setKernelArg(ls.imgKernel.kernel, 6, frs.gamma, "flame render gamma", cf.verbosity);
     err = setKernelArg(ls.imgKernel.kernel, 7, frs.vibrancy, "flame render vibrancy", cf.verbosity);
-    ls.imgKernel.argumentCount = 9;
+    err = setKernelArg(ls.imgKernel.kernel, 9, frs.gammaThreshold, "flame render gamma threshold", cf.verbosity);
+    err = setKernelArg(ls.imgKernel.kernel, 10, frs.highlightPower, "flame render highlight power", cf.verbosity);
+    ls.imgKernel.argumentCount = 11;
 }
 
 void clCore::runImgKernel(clLayerState& ls) const
