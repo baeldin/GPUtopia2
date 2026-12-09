@@ -44,6 +44,46 @@ namespace
 		return true;
 	}
 
+	void drawColoringGradientShift(float& shift, FractalLayer& L, bool& sliderModified, const char* tooltip)
+	{
+		float shiftEdit = shift;
+		const float resetW = ImGui::CalcTextSize("Reset").x + ImGui::GetStyle().FramePadding.x * 2.f;
+		const float labelW = ImGui::CalcTextSize("Gradient Shift").x;
+		const float pad = ImGui::GetStyle().ItemSpacing.x + ImGui::GetStyle().ItemInnerSpacing.x;
+		ImGui::SetNextItemWidth(std::max(80.f, ImGui::GetContentRegionAvail().x - labelW - resetW - pad));
+		if (ImGui::SliderFloat("Gradient Shift", &shiftEdit, 0.f, 1.f, "%.3f"))
+		{
+			shiftEdit = Gradient::normalizeShift(shiftEdit);
+			if (shiftEdit != shift)
+			{
+				shift = shiftEdit;
+				sliderModified = true;
+				L.markChanged(Change::Render | Change::NoHistory);
+			}
+		}
+		if (ImGui::IsItemDeactivatedAfterEdit() && sliderModified)
+		{
+			L.historyDirty = true;
+			sliderModified = false;
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("%s", tooltip);
+		ImGui::SameLine();
+		ImGui::BeginDisabled(shift == 0.f);
+		if (ImGui::SmallButton("Reset##col_grad_shift"))
+		{
+			shift = 0.f;
+			sliderModified = false;
+			L.markChanged(Change::Render);
+		}
+		ImGui::EndDisabled();
+		if (sliderModified && !ImGui::IsAnyItemActive())
+		{
+			L.historyDirty = true;
+			sliderModified = false;
+		}
+	}
+
 	// One widget per parameter, grouped by type: int, real, complex, enum.
 	// 1D (int, real) and 2D (complex) parameters pop up a small explorer icon
 	// beside them when edited, hovered, or currently explored.
@@ -131,13 +171,20 @@ bool insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
 	clFractal& cf = L.cf;
 	bool focused = false;
+	static bool shiftSliderModified = false;
 	if (beginFragmentPanel("Inside", "Load Coloring Algorithm", cf.insideColoringCLFragmentFile, L))
 	{
-		ImGui::SameLine();
+		drawColoringGradientShift(cf.insideGradientShift, L, shiftSliderModified,
+			"Shift the gradient cyclically (0.0 to 1.0) for inside coloring only.\nIndependent of the Gradient panel's shift.\nCtrl+click to enter an exact value.");
 		ImGui::Text("Parameters");
 		if (drawParameterWidgets(L, ParamSection::Inside, cf.params.insideColoringParameterMaps, explorer))
 			L.markChanged(Change::Render);
 		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+	}
+	else if (shiftSliderModified && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+	{
+		L.historyDirty = true;
+		shiftSliderModified = false;
 	}
 	ImGui::End();
 	return focused;
@@ -147,13 +194,20 @@ bool outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 {
 	clFractal& cf = L.cf;
 	bool focused = false;
+	static bool shiftSliderModified = false;
 	if (beginFragmentPanel("Outside", "Load Coloring Algorithm", cf.outsideColoringCLFragmentFile, L))
 	{
-		ImGui::SameLine();
+		drawColoringGradientShift(cf.outsideGradientShift, L, shiftSliderModified,
+			"Shift the gradient cyclically (0.0 to 1.0) for outside coloring only.\nIndependent of the Gradient panel's shift.\nCtrl+click to enter an exact value.");
 		ImGui::Text("Parameters");
 		if (drawParameterWidgets(L, ParamSection::Outside, cf.params.outsideColoringParameterMaps, explorer))
 			L.markChanged(Change::Render);
 		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+	}
+	else if (shiftSliderModified && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+	{
+		L.historyDirty = true;
+		shiftSliderModified = false;
 	}
 	ImGui::End();
 	return focused;

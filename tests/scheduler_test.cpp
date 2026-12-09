@@ -938,6 +938,111 @@ int main()
 		}
 	}
 
+	std::printf("XIII GPU independent gradient shift (layer, inside, outside)\n");
+	{
+		newCLF(app);
+		runUntilIdle(app);
+		// Mandelbrot with both inside (origin) and outside (right edge, x ~= 1.5) pixels.
+		// Using debug_gradient.cl (colors by z0.x) for both inside and outside gives
+		// predictable color indices: origin (inside) -> idx = 0.0, x = 1.0 (outside) -> idx = 0.0!
+		L().cf.fractalCLFragmentFile = "clFragments/fractalFormulas/mandelbrot.cl";
+		L().cf.insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/debug_gradient.cl";
+		L().cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/debug_gradient.cl";
+		L().cf.maxIter = 30;
+		L().cf.bailout = 4.f;
+		L().cf.image.size = clSize(64, 32);
+		L().cf.image.center = Complex<double>(0.5, 0.0);
+		L().cf.image.zoom = 2.0; // span.x = 2.0 -> x in [-0.5, 1.5]
+		L().cf.image.targetQuality = 1;
+		L().cf.image.updateComplexSubplane();
+		L().cf.image.resetStatus();
+		// Sharp 4-band gradient: [0,100)=red, [100,200)=green, [200,300)=blue, [300,400)=white
+		L().cf.gradient = Gradient(400,
+			{ color(1.f, 1.f, 1.f), color(1.f, 0.f, 0.f),
+			  color(1.f, 0.f, 0.f), color(0.f, 1.f, 0.f),
+			  color(0.f, 1.f, 0.f), color(0.f, 0.f, 1.f),
+			  color(0.f, 0.f, 1.f), color(1.f, 1.f, 1.f) },
+			{ 0, 0, 100, 100, 200, 200, 300, 300 });
+		L().cf.gradient.setShift(0.f);
+		L().cf.insideGradientShift = 0.f;
+		L().cf.outsideGradientShift = 0.f;
+		L().markChanged(Change::Fragments | Change::Size);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+
+		// Pixel at row 16, col 16: x = 0.0 (inside Mandelbrot);
+		// col 17 -> x = 0.03125 (inside, idx ~ 0.03 -> red band [0, 0.25)).
+		// col 49 -> x = 1.03125 (outside Mandelbrot, frac(idx) ~ 0.03 -> red band [0, 0.25)).
+		const int row = 16;
+		const int insideIdx = row * 64 + 17;
+		const int outsideIdx = row * 64 + 49;
+		auto isRed   = [](const color& c) { return c.r > 0.8f && c.g < 0.1f && c.b < 0.1f; };
+		auto isGreen = [](const color& c) { return c.g > 0.8f && c.r < 0.1f && c.b < 0.1f; };
+		auto isBlue  = [](const color& c) { return c.b > 0.8f && c.r < 0.1f && c.g < 0.1f; };
+		auto isWhite = [](const color& c) { return c.r > 0.8f && c.g > 0.8f && c.b > 0.8f; };
+
+		// 1. Baseline: both inside and outside are red (idx ~= 0.03).
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			CHECK(isRed(img[insideIdx]));
+			CHECK(isRed(img[outsideIdx]));
+		}
+
+		// 2. Shift inside only by +0.25 (lookup at 0.03 - 0.25 = 0.78 -> white):
+		//    inside becomes white, outside stays red.
+		L().cf.insideGradientShift = 0.25f;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			CHECK(isWhite(img[insideIdx]));
+			CHECK(isRed(img[outsideIdx]));
+		}
+
+		// 3. Shift outside independently by +0.50 (lookup at 0.03 - 0.50 = 0.53 -> blue):
+		//    inside stays white, outside becomes blue.
+		L().cf.outsideGradientShift = 0.50f;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			CHECK(isWhite(img[insideIdx]));
+			CHECK(isBlue(img[outsideIdx]));
+		}
+
+		// 4. Add gradient-level shift +0.25 on top:
+		//    inside total = 0.50 -> lookup 0.03 - 0.50 = 0.53 -> blue;
+		//    outside total = 0.75 -> lookup 0.03 - 0.75 = 0.28 -> green.
+		L().cf.gradient.setShift(0.25f);
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			CHECK(isBlue(img[insideIdx]));
+			CHECK(isGreen(img[outsideIdx]));
+		}
+
+		// 5. Gradient shift alone (+0.25, inside=0, outside=0) matches
+		//    (gradient=0, inside=0.25, outside=0.25) across the whole image.
+		L().cf.gradient.setShift(0.25f);
+		L().cf.insideGradientShift = 0.f;
+		L().cf.outsideGradientShift = 0.f;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		const std::vector<color> gradShiftImg = L().layerImageToFloat();
+
+		L().cf.gradient.setShift(0.f);
+		L().cf.insideGradientShift = 0.25f;
+		L().cf.outsideGradientShift = 0.25f;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		const std::vector<color> bothColShiftImg = L().layerImageToFloat();
+		CHECK(meanAbsDiff(gradShiftImg, bothColShiftImg) < 1e-6);
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }

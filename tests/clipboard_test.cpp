@@ -151,21 +151,28 @@ namespace
 		src.cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/exp_smoothing.cl";
 		src.cf.params.outsideColoringParameterMaps.realParameters["density"] = { 3.5, 0 };
 		src.cf.params.outsideColoringParameterMaps.integerParameters["steps"] = { 12, 1 };
+		src.cf.outsideGradientShift = 0.375f;
 
 		const json j = clipboardOps::serializeColoring(
-			src.cf.outsideColoringCLFragmentFile, src.cf.params.outsideColoringParameterMaps);
+			src.cf.outsideColoringCLFragmentFile, src.cf.params.outsideColoringParameterMaps,
+			src.cf.outsideGradientShift);
 		CHECK(clipboardOps::classifyJson(j) == clipboardOps::ContentKind::ColoringAlgorithm);
 
 		// Paste outside coloring into inside coloring!
 		FractalLayer dst;
 		dst.cf.fractalCLFragmentFile = "clFragments/fractalFormulas/burningship.cl";
 		dst.cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_iteration.cl";
+		dst.cf.outsideGradientShift = 0.125f;
+		dst.cf.gradient.setShift(0.6f);
 		dst.pendingChanges = Change::None;
 
 		clipboardOps::applyColoringJson(dst, true, j);
 		CHECK(dst.cf.insideColoringCLFragmentFile == "clFragments/coloringAlgorithms/exp_smoothing.cl");
 		CHECK(dst.cf.params.insideColoringParameterMaps.realParameters.at("density").first == 3.5);
 		CHECK(dst.cf.params.insideColoringParameterMaps.integerParameters.at("steps").first == 12);
+		CHECK(dst.cf.insideGradientShift == 0.375f);
+		CHECK(dst.cf.outsideGradientShift == 0.125f); // untouched
+		CHECK(dst.cf.gradient.shift == 0.6f);         // untouched
 		CHECK(dst.cf.outsideColoringCLFragmentFile == "clFragments/coloringAlgorithms/by_iteration.cl");
 		CHECK(dst.cf.fractalCLFragmentFile == "clFragments/fractalFormulas/burningship.cl");
 		CHECK((dst.pendingChanges & Change::Code) != 0);
@@ -175,7 +182,15 @@ namespace
 		clipboardOps::applyColoringJson(dst, false, j);
 		CHECK(dst.cf.outsideColoringCLFragmentFile == "clFragments/coloringAlgorithms/exp_smoothing.cl");
 		CHECK(dst.cf.params.outsideColoringParameterMaps.realParameters.at("density").first == 3.5);
+		CHECK(dst.cf.outsideGradientShift == 0.375f);
 		CHECK((dst.pendingChanges & Change::Code) != 0);
+
+		// Legacy coloring JSON without gradientShift defaults shift to 0.0.
+		json legacyColoring = j;
+		legacyColoring.erase("gradientShift");
+		clipboardOps::applyColoringJson(dst, false, legacyColoring);
+		CHECK(dst.cf.outsideGradientShift == 0.f);
+		CHECK(dst.cf.insideGradientShift == 0.375f);
 
 		// Verify real fragment parsing preserves pasted parameter values (when clFragments is in CWD).
 		if (dst.cf.clFragmentExists("clFragments/full_template.cl") &&
@@ -301,6 +316,26 @@ namespace
 		CHECK(dst.cf.gradient.nodeColors[0].a == 0.f);
 		CHECK(dst.cf.gradient.nodeColors[1].a > 0.39f && dst.cf.gradient.nodeColors[1].a < 0.41f);
 		CHECK(dst.cf.gradient.nodeColors[2].a == 1.f);
+
+		// Gradient shift survives clipboard serialize/paste round-trip independently of coloring shifts.
+		Gradient shiftedGrad = uf_default;
+		shiftedGrad.setShift(0.42f);
+		dst.cf.insideGradientShift = 0.15f;
+		dst.cf.outsideGradientShift = 0.85f;
+		const json wrappedShifted = clipboardOps::serializeGradient(shiftedGrad);
+		CHECK(clipboardOps::classifyJson(wrappedShifted) == clipboardOps::ContentKind::Gradient);
+		clipboardOps::applyGradientJson(dst, wrappedShifted);
+		CHECK(dst.cf.gradient.shift == 0.42f);
+		CHECK(dst.cf.insideGradientShift == 0.15f);
+		CHECK(dst.cf.outsideGradientShift == 0.85f);
+
+		// clFractalContainer round-trip preserves all three shifts independently.
+		dst.cf.gradient.setShift(0.2f);
+		const json cfJson = dst.cf.toExport();
+		const clFractal cfReloaded(cfJson.get<clFractalContainer>());
+		CHECK(cfReloaded.gradient.shift == 0.2f);
+		CHECK(cfReloaded.insideGradientShift == 0.15f);
+		CHECK(cfReloaded.outsideGradientShift == 0.85f);
 
 		// Empty gradient (0 nodes) is rejected.
 		gradientContainer emptyGc;

@@ -47,13 +47,14 @@ namespace clipboardOps
 		return j;
 	}
 
-	json serializeColoring(const std::string& fragmentFile, const parameterMaps& params)
+	json serializeColoring(const std::string& fragmentFile, const parameterMaps& params, const float gradientShift)
 	{
 		json j;
 		j["format"] = kFormatColoring;
 		j["version"] = 1;
 		j["fragmentFile"] = fragmentFile;
 		j["params"] = params;
+		j["gradientShift"] = Gradient::normalizeShift(gradientShift);
 		return j;
 	}
 
@@ -325,18 +326,21 @@ namespace clipboardOps
 			throw std::runtime_error("Clipboard does not hold a coloring algorithm.");
 		const std::string file = j.at("fragmentFile").get<std::string>();
 		const parameterMaps params = j.at("params").get<parameterMaps>();
+		const float gradientShift = Gradient::normalizeShift(j.value("gradientShift", 0.f));
 
 		if (isInside)
 		{
 			L.cf.insideColoringCLFragmentFile = file;
 			L.cf.params.insideColoringParameterMaps = params;
 			L.cf.paramsInsideFile = file;
+			L.cf.insideGradientShift = gradientShift;
 		}
 		else
 		{
 			L.cf.outsideColoringCLFragmentFile = file;
 			L.cf.params.outsideColoringParameterMaps = params;
 			L.cf.paramsOutsideFile = file;
+			L.cf.outsideGradientShift = gradientShift;
 		}
 		L.markChanged(Change::Code);
 	}
@@ -514,10 +518,12 @@ namespace clipboardOps
 			return CopyStringToClipboard(serializeFormula(L.cf).dump(4));
 		case FocusPanel::InsideColoring:
 			return CopyStringToClipboard(
-				serializeColoring(L.cf.insideColoringCLFragmentFile, L.cf.params.insideColoringParameterMaps).dump(4));
+				serializeColoring(L.cf.insideColoringCLFragmentFile, L.cf.params.insideColoringParameterMaps,
+					L.cf.insideGradientShift).dump(4));
 		case FocusPanel::OutsideColoring:
 			return CopyStringToClipboard(
-				serializeColoring(L.cf.outsideColoringCLFragmentFile, L.cf.params.outsideColoringParameterMaps).dump(4));
+				serializeColoring(L.cf.outsideColoringCLFragmentFile, L.cf.params.outsideColoringParameterMaps,
+					L.cf.outsideGradientShift).dump(4));
 		case FocusPanel::Mapping:
 			return copyMapping(L.cf.mappings[L.selectedMapping]);
 		case FocusPanel::Gradient:

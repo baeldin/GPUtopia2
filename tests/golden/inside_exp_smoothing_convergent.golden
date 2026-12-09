@@ -162,6 +162,7 @@ __kernel void computeLoop(
     const int flameWarmup,             // 10: warmup before splatting flame samples
     const int mode_arg,                // 11: mode (0 = escape time, 1 = flame)
     const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
+    const float2 gradient_shift,       // 13: {insideShift, outsideShift} in [0, 1)
     const complex fPar_exponent_arg,
     const int fPar_test_arg,
     const real ciPar_colorDensity,
@@ -360,10 +361,14 @@ __kernel void computeLoop(
             }
             else
             {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
     ciVar_sum = 0.f;
     ciVar_z_old = z;
 
+#undef getColor
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
 
+#undef getColor
                 splatting = true;
             }
             iter = 0;
@@ -406,15 +411,19 @@ __kernel void computeLoop(
 
                 if (flamePointSelection != 1)
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                     //=========| coloring loop
             ciVar_sum += exp(-1.f / abs(z - ciVar_z_old));
             ciVar_z_old = z;
 
+#undef getColor
                 }
                 if (flamePointSelection != 2)
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                     //=========| coloring loop
 
+#undef getColor
                 }
                 //=| factal bailout function
     // must always define bailedOut!!!
@@ -443,10 +452,14 @@ __kernel void computeLoop(
                 {
     z = z0;
 
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
     ciVar_sum = 0.f;
     ciVar_z_old = z;
 
+#undef getColor
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
 
+#undef getColor
                     iter = 0;
                     bailedOut = false;
                     splatting = true;
@@ -461,6 +474,7 @@ __kernel void computeLoop(
                 color4 outColor = (color4)(0);
                 if (bailedOut)
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                     //=====| coloring final
 // 		// this part has to use setColors(), the components have
 // 		// to be in [0., 1.]
@@ -468,15 +482,18 @@ __kernel void computeLoop(
 		outColor += getColor(gradient, coPar_colorDensity * 0.01f * iter, nColors);
 		// setColor(colorsRGBA, outColor, pixelIdx);
 
+#undef getColor
                 }
                 else
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                     //=====| coloring final
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.]
 //
 		outColor += getColor(gradient, ciPar_colorDensity * 0.01f * ciVar_sum, nColors);
 
+#undef getColor
                 }
                 if (any(outColor != (color4)(0)))
                     setColor(colorsRGBA, outColor, pixelIdx);
@@ -579,12 +596,16 @@ __kernel void computeLoop(
                 //=====| fractal formula init
         complex z = z0;
     
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                 //=====| coloring init 
 	    real ciVar_sum = 0.f;
 	    complex ciVar_z_old = z;
 
+#undef getColor
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                 //=====| coloring init 
 
+#undef getColor
 
                 bool bailedOut = false;
                 while (!bailedOut && iter < maxIterations)
@@ -600,23 +621,31 @@ __kernel void computeLoop(
 #ifdef FLAME
                     if (flamePointSelection != 1)
                     {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                         //=========| coloring loop
             ciVar_sum += exp(-1.f / abs(z - ciVar_z_old));
             ciVar_z_old = z;
 
+#undef getColor
                     }
                     if (flamePointSelection != 2)
                     {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                         //=========| coloring loop
 
+#undef getColor
                     }
 #else
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                     //=========| coloring loop
             ciVar_sum += exp(-1.f / abs(z - ciVar_z_old));
             ciVar_z_old = z;
 
+#undef getColor
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                     //=========| coloring loop
 
+#undef getColor
 #endif
                     //=| factal bailout function
     // must always define bailedOut!!!
@@ -626,6 +655,7 @@ __kernel void computeLoop(
                 }
                 if (bailedOut)
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                     //=====| coloring final
 // 		// this part has to use setColors(), the components have
 // 		// to be in [0., 1.]
@@ -633,15 +663,18 @@ __kernel void computeLoop(
 		outColor += getColor(gradient, coPar_colorDensity * 0.01f * iter, nColors);
 		// setColor(colorsRGBA, outColor, pixelIdx);
 
+#undef getColor
 		        }
                 else
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                     //=====| coloring final
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.]
 //
 		outColor += getColor(gradient, ciPar_colorDensity * 0.01f * ciVar_sum, nColors);
 
+#undef getColor
 		        }
             }
         }

@@ -399,16 +399,41 @@ namespace
 		const float plotH = std::max(1.f, plotMax.y - plotMin.y);
 		const float gradLenF = static_cast<float>(std::max(1, grad.length));
 		const int maxLoc = std::max(0, grad.length - 1);
+		const float shiftCoord = Gradient::wrapShift(grad.shift) * gradLenF;
+		const float shiftFrac = shiftCoord - std::floor(shiftCoord);
 
+		auto authoredToDisplay = [&](float authoredX) -> float {
+			float d = authoredX + shiftCoord;
+			d -= std::floor(d / gradLenF) * gradLenF;
+			if (d >= gradLenF || d < 0.f)
+				d = 0.f;
+			return d;
+		};
+		auto displayToX = [&](float dispCoord) -> float {
+			return plotMin.x + (dispCoord / gradLenF) * plotW;
+		};
 		auto locToX = [&](int loc) -> float {
-			return plotMin.x + (static_cast<float>(loc) / gradLenF) * plotW;
+			return displayToX(authoredToDisplay(static_cast<float>(loc)));
 		};
 		auto valToY = [&](float val) -> float {
 			return plotMax.y - std::clamp(val, 0.f, 1.f) * plotH;
 		};
-		auto xToLoc = [&](float sx) -> int {
+		auto wrapIntLoc = [&](int rawLoc) -> int {
+			if (grad.length <= 1)
+				return 0;
+			int r = rawLoc % grad.length;
+			if (r < 0)
+				r += grad.length;
+			return r;
+		};
+		auto xToDisplay = [&](float sx) -> float {
 			const float t = (sx - plotMin.x) / plotW;
-			return std::clamp(static_cast<int>(std::round(t * gradLenF)), 0, maxLoc);
+			return std::clamp(t * gradLenF, shiftFrac, static_cast<float>(maxLoc) + shiftFrac);
+		};
+		auto xToLoc = [&](float sx) -> int {
+			const float disp = xToDisplay(sx);
+			const int raw = static_cast<int>(std::round(disp - shiftCoord));
+			return (shiftCoord == 0.f) ? std::clamp(raw, 0, maxLoc) : wrapIntLoc(raw);
 		};
 		auto yToVal = [&](float sy) -> float {
 			return std::clamp((plotMax.y - sy) / plotH, 0.f, 1.f);
@@ -462,7 +487,7 @@ namespace
 			{
 				const int newLoc = xToLoc(mousePos.x);
 				const float newVal = yToVal(mousePos.y);
-				color newCol = grad.get_color(static_cast<float>(newLoc) / gradLenF);
+				color newCol = grad.get_color_cubic_at(static_cast<float>(newLoc), false);
 				setChannel(newCol, ch, newVal);
 				const int inserted = grad.addNode(newLoc, newCol);
 				setSingleSelection(state, inserted);
@@ -482,7 +507,6 @@ namespace
 			{
 				ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
 				const ImVec2 target(mousePos.x + state.dragGrabOffset.x, mousePos.y + state.dragGrabOffset.y);
-				const int newLoc = xToLoc(target.x);
 				const float newVal = yToVal(target.y);
 				color curCol = grad.nodeColors[state.dragNode];
 				const int curLoc = grad.nodeLocations[state.dragNode];
@@ -490,10 +514,15 @@ namespace
 
 				// Compute the effective location after group boundary clamping so
 				// resting against a boundary does not trigger redundant re-renders.
+				int newLoc = xToLoc(target.x);
 				int effectiveLoc = newLoc;
 				const int dragGid = grad.groupOfNode(state.dragNode);
 				if (dragGid > 0)
 				{
+					const float curDisp = authoredToDisplay(static_cast<float>(curLoc));
+					const float targetDisp = std::clamp(((target.x - plotMin.x) / plotW) * gradLenF, 0.f, gradLenF);
+					newLoc = curLoc + static_cast<int>(std::round(targetDisp - curDisp));
+					effectiveLoc = newLoc;
 					int minGrp = 0, maxGrp = 0;
 					if (grad.groupBounds(dragGid, minGrp, maxGrp))
 						effectiveLoc = curLoc + std::clamp(newLoc - curLoc, -minGrp, maxLoc - maxGrp);
@@ -601,11 +630,23 @@ namespace
 				continue;
 			const bool isHighlightedGrp = (grp.id == activeGroupId);
 			const float barY = rectMin.y + 2.5f + static_cast<float>(gi % 3) * 3.0f;
-			const float x0 = locToX(minGrp);
-			const float x1 = locToX(maxGrp);
+			const float disp0 = authoredToDisplay(static_cast<float>(minGrp));
+			const float disp1 = authoredToDisplay(static_cast<float>(maxGrp));
+			const float x0 = displayToX(disp0);
+			const float x1 = displayToX(disp1);
 			const ImU32 barCol = groupPaletteColor(grp.id, isHighlightedGrp ? 245 : 175);
-			dl->AddLine(ImVec2(x0, barY), ImVec2(x1, barY), IM_COL32(0, 0, 0, 170), 3.5f);
-			dl->AddLine(ImVec2(x0, barY), ImVec2(x1, barY), barCol, 2.0f);
+			if (minGrp == maxGrp || disp0 <= disp1)
+			{
+				dl->AddLine(ImVec2(x0, barY), ImVec2(x1, barY), IM_COL32(0, 0, 0, 170), 3.5f);
+				dl->AddLine(ImVec2(x0, barY), ImVec2(x1, barY), barCol, 2.0f);
+			}
+			else
+			{
+				dl->AddLine(ImVec2(x0, barY), ImVec2(plotMax.x, barY), IM_COL32(0, 0, 0, 170), 3.5f);
+				dl->AddLine(ImVec2(x0, barY), ImVec2(plotMax.x, barY), barCol, 2.0f);
+				dl->AddLine(ImVec2(plotMin.x, barY), ImVec2(x1, barY), IM_COL32(0, 0, 0, 170), 3.5f);
+				dl->AddLine(ImVec2(plotMin.x, barY), ImVec2(x1, barY), barCol, 2.0f);
+			}
 			for (int i = 0; i < grad.nodeCount; ++i)
 			{
 				if (grad.groupOfNode(i) != grp.id)
@@ -632,40 +673,70 @@ namespace
 				IM_COL32(255, 255, 255, 90), 1.0f);
 		}
 
-		// Channel curve polyline split at every unique node location so coincident
-		// nodes draw as crisp vertical steps and every node lies exactly on the curve.
+		// Channel curve polyline split at every unique shifted node location so
+		// coincident nodes draw as crisp vertical steps and every node lies
+		// exactly on the curve, even under fractional shifts.
 		const int sampleCount = std::clamp(static_cast<int>(plotW * 0.5f), 64, 400);
 		const float maxStep = gradLenF / static_cast<float>(sampleCount);
-		static std::vector<int> splits;
+		struct CurveSplit
+		{
+			float disp;
+			float authored;
+			bool exactNode;
+		};
+		static std::vector<CurveSplit> splits;
 		splits.clear();
-		splits.push_back(0);
 		for (int i = 0; i < grad.nodeCount; ++i)
 		{
-			const int loc = grad.nodeLocations[i];
-			if (loc > splits.back() && loc < grad.length)
-				splits.push_back(loc);
+			const float aPos = static_cast<float>(grad.nodeLocations[i]);
+			splits.push_back({ authoredToDisplay(aPos), aPos, true });
 		}
-		if (splits.back() < grad.length)
-			splits.push_back(grad.length);
+		std::sort(splits.begin(), splits.end(), [](const CurveSplit& lhs, const CurveSplit& rhs) {
+			return lhs.disp < rhs.disp;
+		});
+		{
+			std::vector<CurveSplit> uniqueSplits;
+			uniqueSplits.reserve(splits.size() + 2);
+			for (const CurveSplit& sp : splits)
+			{
+				if (uniqueSplits.empty() || sp.disp - uniqueSplits.back().disp > 1e-4f)
+					uniqueSplits.push_back(sp);
+			}
+			splits = std::move(uniqueSplits);
+		}
+		if (splits.empty() || splits.front().disp > 1e-4f)
+			splits.insert(splits.begin(), CurveSplit{ 0.f, -shiftCoord, false });
+		else
+			splits.front().disp = 0.f;
+		const float endAuthored = splits.front().exactNode
+			? splits.front().authored
+			: (gradLenF - shiftCoord);
+		splits.push_back(CurveSplit{ gradLenF, endAuthored, splits.front().exactNode });
 
 		static std::vector<ImVec2> curvePts;
 		curvePts.clear();
 		for (size_t si = 0; si + 1 < splits.size(); ++si)
 		{
-			const int a = splits[si];
-			const int b = splits[si + 1];
-			if (b <= a)
+			const CurveSplit& spA = splits[si];
+			const CurveSplit& spB = splits[si + 1];
+			const float span = spB.disp - spA.disp;
+			if (span <= 1e-5f)
 				continue;
-			const int subSteps = std::max(1, static_cast<int>(std::ceil(static_cast<float>(b - a) / maxStep)));
+			const int subSteps = std::max(1, static_cast<int>(std::ceil(span / maxStep)));
 			for (int s = 0; s <= subSteps; ++s)
 			{
-				const float x = (s == 0)
-					? static_cast<float>(a)
+				const float disp = (s == 0)
+					? spA.disp
 					: ((s == subSteps)
-						? static_cast<float>(b)
-						: (static_cast<float>(a) + static_cast<float>(b - a) * (static_cast<float>(s) / static_cast<float>(subSteps))));
-				const color c = grad.get_color_cubic_at(x, s == subSteps);
-				const ImVec2 pt(plotMin.x + (x / gradLenF) * plotW, valToY(getChannel(c, ch)));
+						? spB.disp
+						: (spA.disp + span * (static_cast<float>(s) / static_cast<float>(subSteps))));
+				const float authoredX = (s == 0)
+					? spA.authored
+					: ((s == subSteps)
+						? spB.authored
+						: (disp - shiftCoord));
+				const color c = grad.get_color_cubic_at(authoredX, s == subSteps);
+				const ImVec2 pt(displayToX(disp), valToY(getChannel(c, ch)));
 				if (!curvePts.empty() &&
 					std::fabs(curvePts.back().x - pt.x) < 1e-4f &&
 					std::fabs(curvePts.back().y - pt.y) < 1e-4f)
@@ -789,6 +860,43 @@ bool gradientWindow(FractalLayer& L)
 
 	bool openContextMenu = false;
 	int nextHighlightedGroup = 0;
+
+	// Whole-gradient cyclic shift (non-destructive; applies to the entire layer).
+	// Placed above the RGB/Alpha strips so edits flush into the channel textures
+	// and curve polylines on the exact same frame with zero lag.
+	{
+		float shiftEdit = state.workGradient.shift;
+		const float resetW = ImGui::CalcTextSize("Reset").x + ImGui::GetStyle().FramePadding.x * 2.f;
+		const float labelW = ImGui::CalcTextSize("Gradient Shift").x;
+		const float pad = ImGui::GetStyle().ItemSpacing.x + ImGui::GetStyle().ItemInnerSpacing.x;
+		ImGui::SetNextItemWidth(std::max(80.f, ImGui::GetContentRegionAvail().x - labelW - resetW - pad));
+		if (ImGui::SliderFloat("Gradient Shift", &shiftEdit, 0.f, 1.f, "%.3f"))
+		{
+			shiftEdit = Gradient::normalizeShift(shiftEdit);
+			if (shiftEdit != state.workGradient.shift)
+			{
+				state.workGradient.setShift(shiftEdit);
+				state.sliderModified = true;
+				commitGradient(state, L, false);
+			}
+		}
+		if (ImGui::IsItemDeactivatedAfterEdit() && state.sliderModified)
+		{
+			L.historyDirty = true;
+			state.sliderModified = false;
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Shift the entire gradient cyclically (0.0 to 1.0).\nApplies to the whole layer (inside and outside).\nCtrl+click to enter an exact value.");
+		ImGui::SameLine();
+		ImGui::BeginDisabled(state.workGradient.shift == 0.f);
+		if (ImGui::SmallButton("Reset##grad_shift"))
+		{
+			state.workGradient.setShift(0.f);
+			state.sliderModified = false;
+			commitGradient(state, L, true);
+		}
+		ImGui::EndDisabled();
+	}
 
 	bool drewActiveDragChannel = false;
 	const float stripPlotH = 84.f;
@@ -1207,6 +1315,11 @@ bool gradientWindow(FractalLayer& L)
 		if (ImGui::MenuItem("Reset Alpha"))
 		{
 			state.workGradient.resetAlpha(1.f);
+			commitGradient(state, L, true);
+		}
+		if (ImGui::MenuItem("Reset Shift", nullptr, false, state.workGradient.shift != 0.f))
+		{
+			state.workGradient.setShift(0.f);
 			commitGradient(state, L, true);
 		}
 		if (ImGui::MenuItem("Reverse"))

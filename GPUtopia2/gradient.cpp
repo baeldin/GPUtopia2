@@ -155,10 +155,35 @@ Gradient::Gradient(int length_, std::vector<color> colors_, std::vector<int> loc
 	fill();
 }
 
+float Gradient::normalizeShift(float s)
+{
+	if (!std::isfinite(s))
+		return 0.f;
+	if (s >= 0.f && s <= 1.f)
+		return (s == 0.f) ? 0.f : s; // avoid -0.f
+	return wrapShift(s);
+}
+
+float Gradient::wrapShift(float s)
+{
+	if (!std::isfinite(s))
+		return 0.f;
+	s -= std::floor(s);
+	if (s >= 1.f || s < 0.f)
+		s = 0.f;
+	return s;
+}
+
+void Gradient::setShift(float newShift)
+{
+	shift = normalizeShift(newShift);
+}
+
 Gradient::Gradient(const gradientContainer& gc)
 {
 	name = gc.name;
 	length = std::max(1, gc.length);
+	shift = normalizeShift(gc.shift);
 	const size_t n = std::min(gc.colors.size(), gc.indices.size());
 	nodeColors.reserve(n);
 	nodeLocations.reserve(n);
@@ -566,6 +591,8 @@ void Gradient::reverse()
 	std::reverse(nodeGroups.begin(), nodeGroups.end());
 	if (nodeHighlight >= 0 && nodeHighlight < nodeCount)
 		nodeHighlight = (nodeCount - 1) - nodeHighlight;
+	const float wrappedShift = wrapShift(shift);
+	shift = (wrappedShift > 0.f) ? (1.f - wrappedShift) : 0.f;
 	syncIdentityIndices(*this);
 	fill();
 }
@@ -574,6 +601,8 @@ void Gradient::print() const
 {
 	std::cout << "Printing gradient indices and colors:\n";
 	std::cout << "=====================================\n";
+	if (shift != 0.f)
+		std::cout << "Shift: " << shift << "\n";
 	std::cout << "Index, Location, (r, g, b, a)\n";
 	for (int ii = 0; ii < nodeCount; ii++)
 	{
@@ -740,6 +769,7 @@ color Gradient::get_color(float xidx) const
 	const int n = static_cast<int>(fineColors.size());
 	if (n == 1)
 		return fineColors[0];
+	xidx -= shift;
 	xidx -= std::floor(xidx);
 	if (xidx >= 1.f || xidx < 0.f)
 		xidx = 0.f;
@@ -822,6 +852,7 @@ color Gradient::get_color_cubic(float xidx) const
 	if (nodeCount == 1 || length <= 0)
 		return clampColor(nodeColors[0]);
 
+	xidx -= shift;
 	xidx -= std::floor(xidx);
 	if (xidx >= 1.f || xidx < 0.f)
 		xidx = 0.f;
@@ -839,6 +870,7 @@ gradientContainer Gradient::toExport() const
 	gradientContainer gc;
 	gc.name = name;
 	gc.length = length;
+	gc.shift = normalizeShift(shift);
 	bool hasNonOpaqueAlpha = false;
 	for (int ii = 0; ii < nodeCount; ii++)
 	{

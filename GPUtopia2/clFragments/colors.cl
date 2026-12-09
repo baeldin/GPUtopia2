@@ -86,6 +86,13 @@ color4 getColor(__constant const float4* colors, const float idxIn, const int nC
 	return toColor4(c);
 }
 
+// Shift-aware gradient lookup: shifts the gradient right by `shift` in [0, 1)
+// so index `idxIn` samples at `idxIn - shift` (wrapping periodically).
+color4 getColorShifted(__constant const float4* colors, const float idxIn, const int nColors, const float shift)
+{
+	return getColor(colors, idxIn - shift, nColors);
+}
+
 #ifdef FLAME
 void setColor(__global atomic_uint* colorsRGBA, const color4 col, const int pixelIndex)
 {

@@ -59,6 +59,7 @@ enum class FractalKernelArg : int {
     FLAME_WARMUP = 10,
     FRACTAL_MODE = 11,
     BAND_INFO = 12,
+    GRADIENT_SHIFT = 13,
     // Add any further indices here if needed.
 };
 

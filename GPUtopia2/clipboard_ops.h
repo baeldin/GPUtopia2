@@ -26,7 +26,7 @@ namespace clipboardOps
 	json serializeStack(AppState& app);
 	json serializeLayer(FractalLayer& L);
 	json serializeGroup(AppState& app, uint64_t groupId);
-	json serializeColoring(const std::string& fragmentFile, const parameterMaps& params);
+	json serializeColoring(const std::string& fragmentFile, const parameterMaps& params, float gradientShift = 0.f);
 	json serializeFormula(const clFractal& cf);
 	json serializeMapping(const MappingSlot& slot);
 	json serializeGradient(const Gradient& grad);

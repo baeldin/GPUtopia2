@@ -64,5 +64,7 @@ clFractal::clFractal(const clFractalContainer& cfc)
 	this->frs = cfc.frs;
 	this->flamePointSelection = cfc.flamePointSelection;
 	this->flameWarmup = cfc.flameWarmup;
+	this->insideGradientShift = Gradient::normalizeShift(cfc.insideGradientShift);
+	this->outsideGradientShift = Gradient::normalizeShift(cfc.outsideGradientShift);
 	this->gradient = Gradient(cfc.gradCont);
 }

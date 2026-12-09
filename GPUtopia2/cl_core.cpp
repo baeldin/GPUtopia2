@@ -257,7 +257,12 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
     const int numTileRows = (cf.image.size.y + WG_Y - 1) / WG_Y;
     const cl_int3 defaultBand = { 0, numTileRows, 1 };
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::BAND_INFO), defaultBand, "band_info", cf.verbosity);
-    ls.fractalKernel.argumentCount = 13;
+    const cl_float2 gradientShift = {
+        Gradient::wrapShift(cf.gradient.shift + cf.insideGradientShift),
+        Gradient::wrapShift(cf.gradient.shift + cf.outsideGradientShift)
+    };
+    err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::GRADIENT_SHIFT), gradientShift, "gradient_shift", cf.verbosity);
+    ls.fractalKernel.argumentCount = 14;
     // the image kernel reads and writes the same buffers
     setReusedBufferArgument(ls.imgKernel.kernel, 0, ls.imgIntRGBABuffer, "intImgBuffer", cf.verbosity);
     setReusedBufferArgument(ls.imgKernel.kernel, 2, ls.imgHalfBuffer, "imgHalfColorValues", cf.verbosity);

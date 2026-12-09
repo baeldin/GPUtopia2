@@ -41,9 +41,10 @@ public:
 	std::vector<float> alphas;
 	std::vector<int> nodeGroups;
 	std::vector<GradientNodeGroup> groups;
+	float shift = 0.f;
 	gradientContainer() {}
 	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(gradientContainer,
-		name, length, colors, indices, alphas, nodeGroups, groups);
+		name, length, colors, indices, alphas, nodeGroups, groups, shift);
 };
 
 class Gradient
@@ -70,7 +71,14 @@ public:
 	std::vector<int> fillOrder;
 	int nodeHighlight = 1; // default no node highlighted
 	std::string name = "Unnamed Gradient";
+	// Non-destructive cyclic shift in normalized [0, 1] gradient units.
+	// Shifts the evaluated gradient right by `shift` (so lookup evaluates at x - shift)
+	// while keeping authored node locations and node groups intact.
+	float shift = 0.f;
 	bool isNew = false;
+	static float normalizeShift(float s);
+	static float wrapShift(float s);
+	void setShift(float newShift);
 	Gradient() {}
 	Gradient(const gradientContainer& gc);
 	Gradient(int length_, std::vector<color> colors_, std::vector<int> locations_);
@@ -172,6 +180,7 @@ inline bool operator==(const Gradient& lhs, const Gradient& rhs)
 {
 	return (
 		lhs.length == rhs.length &&
+		lhs.shift == rhs.shift &&
 		lhs.nodeColors == rhs.nodeColors &&
 		lhs.nodeLocations == rhs.nodeLocations &&
 		lhs.nodeGroups == rhs.nodeGroups &&

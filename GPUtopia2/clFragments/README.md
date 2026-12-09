@@ -102,7 +102,8 @@ From the helper files pasted into every kernel (`complex.cl`, `colors.cl`,
 `anti_aliasing.cl`): complex arithmetic such as `cmul`, `cdiv`, `cpow`,
 `cexp`, `clog`, `csin`, `ccos`, `conj` and `abs` (the magnitude; `cabs` takes
 the absolute value of each component and returns a complex); `getColor(gradient, index,
-nColors)` to look up the gradient; `setColor(colorsRGBA, color, pixelIndex)`
+nColors)` to look up the gradient (automatically applying the layer's gradient shift
+plus the inside or outside coloring's own gradient shift); `setColor(colorsRGBA, color, pixelIndex)`
 to add a color to a pixel.
 
 ## Coloring output

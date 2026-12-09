@@ -834,6 +834,7 @@ __kernel void computeLoop(
     const int flameWarmup,             // 10: warmup before splatting flame samples
     const int mode_arg,                // 11: mode (0 = escape time, 1 = flame)
     const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
+    const float2 gradient_shift,       // 13: {insideShift, outsideShift} in [0, 1)
     const int fPar_variant_arg,
     const complex fPar_seed_arg,
     const complex fPar_relaxation_arg,
@@ -1042,9 +1043,13 @@ __kernel void computeLoop(
             }
             else
             {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
     ciVar_min_distance = 1e20;
 
+#undef getColor
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
 
+#undef getColor
                 splatting = true;
             }
             iter = 0;
@@ -1089,6 +1094,7 @@ __kernel void computeLoop(
 
                 if (flamePointSelection != 1)
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                     //=========| coloring loop
 			// empty for smooth mandelbrot
 			complex ciVar_dz = z - rint(z);
@@ -1096,11 +1102,14 @@ __kernel void computeLoop(
 			ciVar_min_distance = fmin(ciVar_min_distance, ciVar_d2);
 			
 
+#undef getColor
                 }
                 if (flamePointSelection != 2)
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                     //=========| coloring loop
 
+#undef getColor
                 }
                     // !(a < b) rather than a >= b, so that a NaN orbit bails out as well
     if (fPar_variant == 2)
@@ -1132,9 +1141,13 @@ __kernel void computeLoop(
     z = z0;
     fVar_zold = z0;
 
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
     ciVar_min_distance = 1e20;
 
+#undef getColor
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
 
+#undef getColor
                     iter = 0;
                     bailedOut = false;
                     splatting = true;
@@ -1149,6 +1162,7 @@ __kernel void computeLoop(
                 color4 outColor = (color4)(0);
                 if (bailedOut)
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                     //=====| coloring final
 // 		// this part has to use setColors(), the components have
 // 		// to be in [0., 1.]
@@ -1156,9 +1170,11 @@ __kernel void computeLoop(
 		outColor += getColor(gradient, coPar_colorDensity * 0.01f * iter, nColors);
 		// setColor(colorsRGBA, outColor, pixelIdx);
 
+#undef getColor
                 }
                 else
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                     //=====| coloring final
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.)
@@ -1168,6 +1184,7 @@ __kernel void computeLoop(
 		// c = sqrt(c);
 		outColor += getColor(gradient, ciPar_colorDensity * (float)sqrt(ciVar_min_distance), nColors);
 
+#undef getColor
                 }
                 if (any(outColor != (color4)(0)))
                     setColor(colorsRGBA, outColor, pixelIdx);
@@ -1272,11 +1289,15 @@ __kernel void computeLoop(
                     complex z = z0;
     complex fVar_zold = z0;
 
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                 //=====| coloring init
         real ciVar_min_distance = 1e20;
 
+#undef getColor
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                 //=====| coloring init 
 
+#undef getColor
 
                 bool bailedOut = false;
                 while (!bailedOut && iter < maxIterations)
@@ -1292,6 +1313,7 @@ __kernel void computeLoop(
 #ifdef FLAME
                     if (flamePointSelection != 1)
                     {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                         //=========| coloring loop
 			// empty for smooth mandelbrot
 			complex ciVar_dz = z - rint(z);
@@ -1299,13 +1321,17 @@ __kernel void computeLoop(
 			ciVar_min_distance = fmin(ciVar_min_distance, ciVar_d2);
 			
 
+#undef getColor
                     }
                     if (flamePointSelection != 2)
                     {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                         //=========| coloring loop
 
+#undef getColor
                     }
 #else
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                     //=========| coloring loop
 			// empty for smooth mandelbrot
 			complex ciVar_dz = z - rint(z);
@@ -1313,8 +1339,11 @@ __kernel void computeLoop(
 			ciVar_min_distance = fmin(ciVar_min_distance, ciVar_d2);
 			
 
+#undef getColor
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                     //=========| coloring loop
 
+#undef getColor
 #endif
                         // !(a < b) rather than a >= b, so that a NaN orbit bails out as well
     if (fPar_variant == 2)
@@ -1326,6 +1355,7 @@ __kernel void computeLoop(
                 }
                 if (bailedOut)
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                     //=====| coloring final
 // 		// this part has to use setColors(), the components have
 // 		// to be in [0., 1.]
@@ -1333,9 +1363,11 @@ __kernel void computeLoop(
 		outColor += getColor(gradient, coPar_colorDensity * 0.01f * iter, nColors);
 		// setColor(colorsRGBA, outColor, pixelIdx);
 
+#undef getColor
 		        }
                 else
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                     //=====| coloring final
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.)
@@ -1345,6 +1377,7 @@ __kernel void computeLoop(
 		// c = sqrt(c);
 		outColor += getColor(gradient, ciPar_colorDensity * (float)sqrt(ciVar_min_distance), nColors);
 
+#undef getColor
 		        }
             }
         }

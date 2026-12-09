@@ -264,6 +264,8 @@ public:
 	flameRenderSettings frs;
 	int flamePointSelection = 0;
 	int flameWarmup = 0;
+	float insideGradientShift = 0.f;
+	float outsideGradientShift = 0.f;
 	gradientContainer gradCont;
 	clFractalContainer() {};
 
@@ -271,7 +273,8 @@ public:
 		params, image, fractalCLfragmentFile, outsideColoringCLfragmentFile,
 		insideColoringCLfragmentFile, mappings,
 		useDouble, mode, maxIter, bailout, frs,
-		flamePointSelection, flameWarmup, gradCont)
+		flamePointSelection, flameWarmup,
+		insideGradientShift, outsideGradientShift, gradCont)
 };
 
 // Fractal class that holds parameters, names of the code fragmens, and the full
@@ -302,6 +305,8 @@ public:
 	flameRenderSettings frs = { 4.f, 2.f, 1.f };
 	cl_int flamePointSelection = 0;
 	cl_int flameWarmup = 0;
+	float insideGradientShift = 0.f;
+	float outsideGradientShift = 0.f;
 	clFractalStatus status;
 	uint32_t verbosity = 0;
 	clFractal() {}
@@ -363,6 +368,8 @@ public:
 		cfc.frs = this->frs;
 		cfc.flamePointSelection = this->flamePointSelection;
 		cfc.flameWarmup = this->flameWarmup;
+		cfc.insideGradientShift = Gradient::normalizeShift(this->insideGradientShift);
+		cfc.outsideGradientShift = Gradient::normalizeShift(this->outsideGradientShift);
 		cfc.gradCont = this->gradient.toExport();
 		return cfc;
 	}

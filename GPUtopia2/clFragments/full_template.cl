@@ -95,6 +95,7 @@ __kernel void computeLoop(
     const int flameWarmup,             // 10: warmup before splatting flame samples
     const int mode_arg,                // 11: mode (0 = escape time, 1 = flame)
     const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
+    const float2 gradient_shift,       // 13: {insideShift, outsideShift} in [0, 1)
 //@__kernelArguments)
 {
 #ifdef SPEC_FLAME_POINT_SELECTION
@@ -274,8 +275,12 @@ __kernel void computeLoop(
             }
             else
             {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
 //@__coloringInsideInitAssigns
+#undef getColor
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
 //@__coloringOutsideInitAssigns
+#undef getColor
                 splatting = true;
             }
             iter = 0;
@@ -301,11 +306,15 @@ __kernel void computeLoop(
                 //@__formulaLoop
                 if (flamePointSelection != 1)
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                     //@__coloringInsideLoop
+#undef getColor
                 }
                 if (flamePointSelection != 2)
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                     //@__coloringOutsideLoop
+#undef getColor
                 }
                 //@__bailout
                 iter++;
@@ -330,8 +339,12 @@ __kernel void computeLoop(
                 if (keep)
                 {
 //@__formulaInitAssigns
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
 //@__coloringInsideInitAssigns
+#undef getColor
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
 //@__coloringOutsideInitAssigns
+#undef getColor
                     iter = 0;
                     bailedOut = false;
                     splatting = true;
@@ -346,11 +359,15 @@ __kernel void computeLoop(
                 color4 outColor = (color4)(0);
                 if (bailedOut)
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                     //@__coloringOutsideFinal
+#undef getColor
                 }
                 else
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                     //@__coloringInsideFinal
+#undef getColor
                 }
                 if (any(outColor != (color4)(0)))
                     setColor(colorsRGBA, outColor, pixelIdx);
@@ -439,8 +456,12 @@ __kernel void computeLoop(
             {
                 int iter = 0;
                 //@__formulaInit
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                 //@__coloringInsideInit
+#undef getColor
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                 //@__coloringOutsideInit
+#undef getColor
 
                 bool bailedOut = false;
                 while (!bailedOut && iter < maxIterations)
@@ -449,26 +470,38 @@ __kernel void computeLoop(
 #ifdef FLAME
                     if (flamePointSelection != 1)
                     {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                         //@__coloringInsideLoop
+#undef getColor
                     }
                     if (flamePointSelection != 2)
                     {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                         //@__coloringOutsideLoop
+#undef getColor
                     }
 #else
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                     //@__coloringInsideLoop
+#undef getColor
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                     //@__coloringOutsideLoop
+#undef getColor
 #endif
                     //@__bailout
                     iter++;
                 }
                 if (bailedOut)
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.y)
                     //@__coloringOutsideFinal
+#undef getColor
 		        }
                 else
                 {
+#define getColor(g, idx, n) getColorShifted((g), (idx), (n), gradient_shift.x)
                     //@__coloringInsideFinal
+#undef getColor
 		        }
             }
         }

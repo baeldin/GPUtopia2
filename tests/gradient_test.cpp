@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 #include "cubic_spline.h"
@@ -620,6 +621,91 @@ namespace
 		for (int i = 0; i < fromLegacy.nodeCount; ++i)
 			check(near(fromLegacy.nodeColors[i].a, 1.f), "legacy JSON defaults alpha to 1.0");
 	}
+
+	void testShift()
+	{
+		// normalizeShift / wrapShift edge cases
+		check(near(Gradient::normalizeShift(0.f), 0.f), "normalizeShift(0) == 0");
+		check(near(Gradient::normalizeShift(-0.f), 0.f), "normalizeShift(-0) == 0");
+		check(near(Gradient::normalizeShift(0.25f), 0.25f), "normalizeShift(0.25) == 0.25");
+		check(near(Gradient::normalizeShift(1.f), 1.f), "normalizeShift(1) preserves 1.0");
+		check(near(Gradient::normalizeShift(-0.25f), 0.75f), "normalizeShift(-0.25) wraps to 0.75");
+		check(near(Gradient::normalizeShift(1.25f), 0.25f), "normalizeShift(1.25) wraps to 0.25");
+		check(near(Gradient::normalizeShift(std::numeric_limits<float>::quiet_NaN()), 0.f), "normalizeShift(NaN) == 0");
+		check(near(Gradient::normalizeShift(std::numeric_limits<float>::infinity()), 0.f), "normalizeShift(Inf) == 0");
+		check(near(Gradient::wrapShift(1.f), 0.f), "wrapShift(1) == 0");
+		check(near(Gradient::wrapShift(-0.25f), 0.75f), "wrapShift(-0.25) == 0.75");
+
+		// 4-color gradient: red@0, green@100, blue@200, white@300
+		Gradient g(400,
+			{ color(1.f, 0.f, 0.f), color(0.f, 1.f, 0.f), color(0.f, 0.f, 1.f), color(1.f, 1.f, 1.f) },
+			{ 0, 100, 200, 300 });
+		const int grp = g.createGroup({ 0, 1 }, "RG");
+		check(grp > 0, "group created before shift");
+		const Gradient orig = g;
+
+		// Non-destructive shift by +0.25: shifts colors right by 0.25 without altering nodes or groups.
+		g.setShift(0.25f);
+		checkSortedInvariants(g);
+		check(g != orig, "operator!= detects shift-only difference");
+		check(g.nodeLocations == orig.nodeLocations, "shift preserves authored nodeLocations");
+		check(g.nodeColors == orig.nodeColors, "shift preserves authored nodeColors");
+		check(g.nodeGroups == orig.nodeGroups && g.groups == orig.groups, "shift preserves node groups");
+		check(g.fineColors == orig.fineColors && g.fineColorsEnd == orig.fineColorsEnd, "shift keeps unshifted fine tables");
+
+		// Lookup at x evaluates orig at x - 0.25 (wrapping):
+		// x=0.25 -> red, x=0.50 -> green, x=0.75 -> blue, x=0.0 -> white
+		check(near(g.get_color(0.25f).r, 1.f) && near(g.get_color(0.25f).g, 0.f), "shift 0.25: red moved to 0.25");
+		check(near(g.get_color(0.50f).g, 1.f) && near(g.get_color(0.50f).r, 0.f), "shift 0.25: green moved to 0.50");
+		check(near(g.get_color(0.75f).b, 1.f) && near(g.get_color(0.75f).g, 0.f), "shift 0.25: blue moved to 0.75");
+		check(near(g.get_color(0.00f).r, 1.f) && near(g.get_color(0.00f).g, 1.f) && near(g.get_color(0.00f).b, 1.f),
+			"shift 0.25: white wrapped to 0.00");
+
+		// get_color and get_color_cubic match orig(x - shift) across arbitrary fractional shifts
+		g.setShift(0.137f);
+		for (int i = 0; i < 20; ++i)
+		{
+			const float x = static_cast<float>(i) / 20.f;
+			const color shifted = g.get_color(x);
+			const color expected = orig.get_color(x - 0.137f);
+			check(near(shifted.r, expected.r, 1e-4f) &&
+				near(shifted.g, expected.g, 1e-4f) &&
+				near(shifted.b, expected.b, 1e-4f), "get_color matches unshifted(x - shift)");
+			const color shiftedCubic = g.get_color_cubic(x);
+			const color expectedCubic = orig.get_color_cubic(x - 0.137f);
+			check(near(shiftedCubic.r, expectedCubic.r, 1e-4f) &&
+				near(shiftedCubic.g, expectedCubic.g, 1e-4f) &&
+				near(shiftedCubic.b, expectedCubic.b, 1e-4f), "get_color_cubic matches unshifted(x - shift)");
+		}
+
+		// Sharp cut stays exact under an arbitrary non-integer fractional shift!
+		Gradient cut(400, { color(0.f, 0.f, 0.f), color(1.f, 1.f, 1.f) }, { 12, 12 });
+		cut.setShift(0.253f); // 101.2 gradient units -> cut moves to 12/400 + 0.253 = 0.283
+		check(near(cut.get_color(0.283f - 1e-4f).r, 0.f, 1e-2f), "shifted sharp cut left side is black");
+		check(near(cut.get_color(0.283f + 1e-4f).r, 1.f, 1e-2f), "shifted sharp cut right side is white");
+
+		// reverse() mirrors shift (0.25 -> 0.75) and double reverse restores exact gradient & shift
+		g.setShift(0.25f);
+		const Gradient beforeRev = g;
+		g.reverse();
+		check(near(g.shift, 0.75f), "reverse mirrors shift 0.25 -> 0.75");
+		g.reverse();
+		check(g == beforeRev, "double reverse restores exact gradient including shift");
+
+		// JSON export/import round-trip preserves shift; legacy JSON without shift defaults to 0.0
+		g.setShift(0.375f);
+		const json exportedJson = g.toExport();
+		check(exportedJson.contains("shift") && near(exportedJson["shift"].get<float>(), 0.375f), "export includes shift");
+		const Gradient reloaded(exportedJson.get<gradientContainer>());
+		checkSortedInvariants(reloaded);
+		check(near(reloaded.shift, 0.375f), "JSON round-trip preserves shift");
+		check(reloaded == Gradient(g.toExport()), "JSON round-trip matches exported gradient");
+
+		json legacyJson = exportedJson;
+		legacyJson.erase("shift");
+		const Gradient fromLegacy(legacyJson.get<gradientContainer>());
+		check(fromLegacy.shift == 0.f, "legacy JSON without shift defaults to 0.0");
+	}
 }
 
 int main()
@@ -632,6 +718,7 @@ int main()
 	testNodeGroups();
 	testSharpSeparation();
 	testAlphaChannel();
+	testShift();
 	testPerformance();
 
 	if (gFailures > 0)
