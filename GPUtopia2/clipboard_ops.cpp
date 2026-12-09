@@ -395,7 +395,11 @@ namespace clipboardOps
 		const std::string fallbackName = (app.frameLayer != nullptr)
 			? app.frameLayer->name
 			: (app.layers.empty() ? std::string("Layer 0") : app.layers[0]->name);
+		const std::string currentFractalName = (app.frameLayer != nullptr)
+			? app.frameLayer->cf.name
+			: (app.layers.empty() ? std::string("Untitled") : app.layers[0]->cf.name);
 		StackSnapshot stack = stackFile::fromJson(j, fallbackName);
+		stack.fractalName = currentFractalName;
 		stackFile::requestReplace(app, std::move(stack));
 	}
 

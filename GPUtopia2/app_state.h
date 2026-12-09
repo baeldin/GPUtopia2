@@ -54,6 +54,7 @@ struct StackSnapshot
 	uint64_t activeKey = 0;
 	uint64_t selectedGroupId = 0;
 	bool blueNoiseDither = false;
+	std::string fractalName = "Untitled";
 };
 
 // Undo and redo step through snapshots of the whole stack, so a step that

@@ -25,7 +25,7 @@ namespace menu
 				if (ImGui::MenuItem("Save As", "Ctrl+Shift+S"))
 					saveCLF(app);
 				if (ImGui::MenuItem("Export Image", "Ctrl+E"))
-					savePNG(compositor::readViewport(app), cf.image.size);
+					savePNG(compositor::readViewport(app), cf.image.size, cf.name);
 				ImGui::EndMenu();
 			}
 			if (ImGui::BeginMenu("Edit"))

@@ -417,8 +417,9 @@ namespace layers
 		std::vector<TopLevelItem> top = buildTopLevel(app);
 		auto nl = std::make_unique<FractalLayer>();
 		nl->name = uniqueLayerName(app, "Layer " + std::to_string(app.layers.size()));
-		// Copy navigation from the layer the new one is placed on
+		// Copy navigation and document name from the layer the new one is placed on
 		nl->cf.image = app.layers[index]->cf.image;
+		nl->cf.name = app.layers[index]->cf.name;
 		const uint64_t newKey = nl->historyKey;
 		const int appendedIdx = (int)app.layers.size();
 		app.layers.push_back(std::move(nl));
@@ -455,7 +456,10 @@ namespace layers
 		nl->name = uniqueLayerName(app, "Layer " + std::to_string(app.layers.size()));
 		const int refIdx = (app.activeLayer >= 0 && app.activeLayer < (int)app.layers.size()) ? app.activeLayer : 0;
 		if (!app.layers.empty())
+		{
 			nl->cf.image = app.layers[refIdx]->cf.image;
+			nl->cf.name = app.layers[refIdx]->cf.name;
+		}
 		const uint64_t newKey = nl->historyKey;
 		const int appendedIdx = (int)app.layers.size();
 		app.layers.push_back(std::move(nl));
@@ -905,12 +909,14 @@ namespace layers
 		const clSize size = app.layers.empty()
 			? (snapshot.fractal ? snapshot.fractal->image.size : clSize(1280, 720))
 			: app.layers[0]->cf.image.size;
+		const std::string fractalName = app.layers.empty() ? std::string("Untitled") : app.layers[0]->cf.name;
 
 		std::vector<TopLevelItem> top = buildTopLevel(app);
 
 		auto nl = std::make_unique<FractalLayer>();
 		if (snapshot.fractal)
 			nl->cf = clFractal(*snapshot.fractal);
+		nl->cf.name = fractalName;
 		nl->cf.image.size = size;
 		nl->cf.image.updateComplexSubplane();
 		nl->cf.status = clFractalStatus{};
@@ -980,6 +986,7 @@ namespace layers
 		const std::vector<LayerSnapshot>& childSnaps)
 	{
 		const clSize size = app.layers.empty() ? clSize(1280, 720) : app.layers[0]->cf.image.size;
+		const std::string fractalName = app.layers.empty() ? std::string("Untitled") : app.layers[0]->cf.name;
 
 		std::vector<TopLevelItem> top = buildTopLevel(app);
 		int insertPos = (int)top.size();
@@ -1012,6 +1019,7 @@ namespace layers
 			auto nl = std::make_unique<FractalLayer>();
 			if (cs.fractal)
 				nl->cf = clFractal(*cs.fractal);
+			nl->cf.name = fractalName;
 			nl->cf.image.size = size;
 			nl->cf.image.updateComplexSubplane();
 			nl->cf.status = clFractalStatus{};

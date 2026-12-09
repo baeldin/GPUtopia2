@@ -94,7 +94,7 @@ namespace input
 		if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S, false))
 			saveCLF(app);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_E, false))
-			savePNG(compositor::readViewport(app), cf.image.size);
+			savePNG(compositor::readViewport(app), cf.image.size, cf.name);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false))
 		{
 			undo(app);

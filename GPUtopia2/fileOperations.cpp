@@ -1,13 +1,56 @@
 #include "fileOperations.h"
 #include "selectFile.h"
 
+#include <algorithm>
+#include <cctype>
 
-
-std::string getFileFromPath(std::string& fullPath) {
+std::string getFileFromPath(const std::string& fullPath) {
 	std::filesystem::path p(fullPath);
-	if (p.extension() == ".clf")
-		return p.stem().string(); // filename without extension
-	return p.filename().string(); // return full filename if not .clf}
+	std::string ext = p.extension().string();
+	std::transform(ext.begin(), ext.end(), ext.begin(),
+		[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	std::string name = (ext == ".clf") ? p.stem().string() : p.filename().string();
+	return name.empty() ? std::string("Untitled") : name;
+}
+
+void setFractalName(AppState& app, const std::string& name)
+{
+	const std::string effective = name.empty() ? std::string("Untitled") : name;
+	std::string previous = "Untitled";
+	if (app.frameLayer != nullptr)
+		previous = app.frameLayer->cf.name;
+	else if (app.activeLayer >= 0 && app.activeLayer < static_cast<int>(app.layers.size()))
+		previous = app.layers[app.activeLayer]->cf.name;
+	else if (!app.layers.empty())
+		previous = app.layers[0]->cf.name;
+
+	for (auto& lp : app.layers)
+		lp->cf.name = effective;
+
+	// Keep the current document's undo/redo history aligned with the saved name
+	// so undoing a prior edit does not revert a saved file back to "Untitled",
+	// while still letting undo across an earlier Open/New restore that file's name.
+	auto& steps = app.history.steps;
+	const int idx = app.history.index;
+	if (idx >= 0 && idx < static_cast<int>(steps.size()) && steps[idx].fractalName == previous)
+	{
+		for (int i = idx; i >= 0 && steps[i].fractalName == previous; --i)
+			steps[i].fractalName = effective;
+		for (int i = idx + 1; i < static_cast<int>(steps.size()) && steps[i].fractalName == previous; ++i)
+			steps[i].fractalName = effective;
+	}
+	app.viewportNeedsRefresh = true;
+}
+
+bool saveCLFToPath(AppState& app, const std::string& path)
+{
+	std::ofstream outFile(path);
+	outFile << stackFile::toJson(app).dump(4);
+	outFile.flush();
+	if (!outFile)
+		return false;
+	setFractalName(app, getFileFromPath(path));
+	return true;
 }
 
 namespace
@@ -56,14 +99,20 @@ void importCLF(AppState& app)
 
 void saveCLF(AppState& app)
 {
+	std::string currentName = "Untitled";
+	if (app.frameLayer != nullptr)
+		currentName = app.frameLayer->cf.name;
+	else if (app.activeLayer >= 0 && app.activeLayer < static_cast<int>(app.layers.size()))
+		currentName = app.layers[app.activeLayer]->cf.name;
+	else if (!app.layers.empty())
+		currentName = app.layers[0]->cf.name;
+
 	bool success = false;
 	std::string path;
-	saveFileDialog(path, success, "clf", "GPUtopia Fractals (*.clf)");
+	saveFileDialog(path, success, "clf", "GPUtopia Fractals (*.clf)", currentName);
 	if (success)
 	{
-		std::ofstream outFile(path);
-		outFile << stackFile::toJson(app).dump(4);
-		if (!outFile)
+		if (!saveCLFToPath(app, path))
 			showErrorMessage("Save fractal", "Could not write " + path);
 	}
 }
@@ -73,14 +122,14 @@ void saveCLF(AppState& app)
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 
-void savePNG(const std::vector<uint8_t>& rgba, const clSize& size)
+void savePNG(const std::vector<uint8_t>& rgba, const clSize& size, const std::string& defaultName)
 {
 	const size_t pixels = static_cast<size_t>(size.x) * size.y;
 	if (rgba.size() != 4 * pixels)
 		return; // nothing composited yet
 	bool success = false;
 	std::string fileName;
-	saveFileDialog(fileName, success, "png", "Portable Network Graphics (*.png)");
+	saveFileDialog(fileName, success, "png", "Portable Network Graphics (*.png)", defaultName);
 	if (success)
 	{
 		std::vector<uint8_t> rgb(3 * pixels);

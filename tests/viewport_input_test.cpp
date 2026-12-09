@@ -3,8 +3,16 @@
 // (needs no GPU).
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
+#include "clipboard_ops.h"
+#include "fileOperations.h"
+#include "history.h"
+#include "layer_manager.h"
+#include "selectFile.h"
+#include "stack_file.h"
 #include "viewport_input.h"
 
 static int failures = 0;
@@ -127,6 +135,130 @@ int main()
 			ImVec2(50.0f, 50.0f), ImVec2(10.0f, 10.0f), ImVec2(0.0f, 0.0f), 1.0, 0.5);
 		CHECK_NEAR(sClamped.x, 0.0, 1e-5);
 		CHECK_NEAR(sClamped.y, 0.0, 1e-5);
+	}
+
+	std::printf("F Fractal name defaults to Untitled, strips .clf on save, and drives save dialog suggestions\n");
+	{
+		clFractal fresh;
+		CHECK(fresh.name == "Untitled");
+
+		CHECK(getFileFromPath("/tmp/my_fractal.clf") == "my_fractal");
+		CHECK(getFileFromPath("smooth_mb_banding.CLF") == "smooth_mb_banding");
+		CHECK(getFileFromPath("/tmp/v1.2.art.clf") == "v1.2.art");
+		CHECK(getFileFromPath("/tmp/no_ext") == "no_ext");
+		CHECK(getFileFromPath("") == "Untitled");
+
+		CHECK(suggestedSaveFileName("Untitled", "clf") == "Untitled.clf");
+		CHECK(suggestedSaveFileName("my_fractal", "clf") == "my_fractal.clf");
+		CHECK(suggestedSaveFileName("my_fractal.clf", "clf") == "my_fractal.clf");
+		CHECK(suggestedSaveFileName("my_fractal.CLF", "clf") == "my_fractal.CLF");
+		CHECK(suggestedSaveFileName("my_fractal", "png") == "my_fractal.png");
+		CHECK(suggestedSaveFileName("", "clf") == "Untitled.clf");
+		CHECK(suggestedSaveFileName("a'b\"c`d", "clf") == "abcd.clf");
+	}
+
+	std::printf("G Saving, opening, adding layers, clipboard paste, and undo/redo keep fractal name consistent\n");
+	try
+	{
+		AppState app;
+		auto L0 = std::make_unique<FractalLayer>();
+		L0->needsStartup = false;
+		L0->imgKernelRequested = true;
+		app.layers.push_back(std::move(L0));
+		app.activeLayer = 0;
+		app.frameLayer = app.layers[0].get();
+		CHECK(app.active().cf.name == "Untitled");
+		CHECK(input::formatMainViewTitle(app.active().cf.name, 0) == "Untitled (100.00%)###Main View");
+
+		// Record step 0 (Untitled) and add a second layer (step 1, still Untitled).
+		app.history.recordRequested = true;
+		recordHistoryStep(app);
+		layers::addLayer(app, 0);
+		app.layers[1]->needsStartup = false;
+		app.layers[1]->imgKernelRequested = true;
+		app.history.recordRequested = true;
+		recordHistoryStep(app);
+		CHECK(app.layers.size() == 2);
+		CHECK(app.layers[0]->cf.name == "Untitled" && app.layers[1]->cf.name == "Untitled");
+
+		// Save to a temporary .clf file -> updates cf.name on every layer.
+		const std::filesystem::path tmpDir = std::filesystem::temp_directory_path() / "gputopia2_name_test";
+		std::filesystem::create_directories(tmpDir);
+		const std::filesystem::path savedPath = tmpDir / "nebula_spiral.clf";
+		CHECK(saveCLFToPath(app, savedPath.string()));
+		CHECK(std::filesystem::exists(savedPath));
+		CHECK(app.layers[0]->cf.name == "nebula_spiral");
+		CHECK(app.layers[1]->cf.name == "nebula_spiral");
+		CHECK(input::formatMainViewTitle(app.active().cf.name, 0) == "nebula_spiral (100.00%)###Main View");
+		CHECK(suggestedSaveFileName(app.active().cf.name, "clf") == "nebula_spiral.clf");
+
+		// Failed save must leave cf.name untouched.
+		CHECK(!saveCLFToPath(app, (tmpDir / "nonexistent_subdir" / "fail.clf").string()));
+		CHECK(app.layers[0]->cf.name == "nebula_spiral");
+
+		// Undoing an edit made before Save As keeps the saved fractal name.
+		undo(app);
+		applyRequestedHistorySteps(app);
+		CHECK(app.layers.size() == 1);
+		CHECK(app.layers[0]->cf.name == "nebula_spiral");
+		redo(app);
+		applyRequestedHistorySteps(app);
+		CHECK(app.layers.size() == 2);
+		CHECK(app.layers[0]->cf.name == "nebula_spiral" && app.layers[1]->cf.name == "nebula_spiral");
+
+		// Adding a layer, wrapping/adding to group, duplicating, and pasting keep cf.name.
+		const int addedIdx = layers::addLayer(app, 0);
+		CHECK(app.layers[addedIdx]->cf.name == "nebula_spiral");
+		const uint64_t gid = layers::addGroup(app);
+		const int groupLayerIdx = layers::addLayerToGroup(app, gid);
+		CHECK(groupLayerIdx >= 0 && app.layers[groupLayerIdx]->cf.name == "nebula_spiral");
+		const json layerClip = clipboardOps::serializeLayer(*app.layers[0]);
+		const int pastedLayerIdx = clipboardOps::applyLayerJson(app, layerClip);
+		CHECK(pastedLayerIdx >= 0 && app.layers[pastedLayerIdx]->cf.name == "nebula_spiral");
+
+		// Importing another .clf keeps the current document's fractal name.
+		std::ifstream inFile(savedPath);
+		std::stringstream buf;
+		buf << inFile.rdbuf();
+		const json savedJson = json::parse(buf.str());
+		stackFile::requestImport(app, stackFile::fromJson(savedJson, "imported_file"));
+		stackFile::applyRequest(app);
+		for (const auto& lp : app.layers)
+			CHECK(lp->cf.name == "nebula_spiral");
+
+		// Pasting a full stack from clipboard keeps the current document's fractal name.
+		app.frameLayer = app.layers[0].get();
+		clipboardOps::applyStackJson(app, savedJson);
+		stackFile::applyRequest(app);
+		for (const auto& lp : app.layers)
+			CHECK(lp->cf.name == "nebula_spiral");
+
+		// Opening a .clf file sets cf.name to the opened file name (without .clf).
+		stackFile::requestReplace(app, stackFile::fromJson(savedJson, getFileFromPath("/some/dir/aurora_bloom.clf")));
+		stackFile::applyRequest(app);
+		recordHistoryStep(app);
+		for (const auto& lp : app.layers)
+			CHECK(lp->cf.name == "aurora_bloom");
+		CHECK(input::formatMainViewTitle(app.layers[0]->cf.name, 0) == "aurora_bloom (100.00%)###Main View");
+
+		// Undoing Open restores the previous fractal's name.
+		undo(app);
+		applyRequestedHistorySteps(app);
+		for (const auto& lp : app.layers)
+			CHECK(lp->cf.name == "nebula_spiral");
+
+		// File > New resets cf.name to "Untitled".
+		newCLF(app);
+		stackFile::applyRequest(app);
+		CHECK(app.layers.size() == 1 && app.layers[0]->cf.name == "Untitled");
+
+		std::error_code ec;
+		std::filesystem::remove_all(tmpDir, ec);
+	}
+	catch (const std::exception& e)
+	{
+		// Constructing AppState requires OpenCL (GpuWorker); pure tests A..F still ran.
+		std::printf("  NOTE: skipped AppState fractal name test (%s)\n", e.what());
 	}
 
 	if (failures)

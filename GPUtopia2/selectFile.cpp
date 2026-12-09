@@ -1,5 +1,39 @@
 #include "selectFile.h"
+
+#include <algorithm>
+#include <cctype>
 #include <tinyfiledialogs.h>
+
+std::string suggestedSaveFileName(const std::string& baseName,
+    const std::string& defaultExt)
+{
+    std::string sanitized;
+    sanitized.reserve(baseName.size());
+    for (const char c : baseName)
+    {
+        if (c == '\'' || c == '"' || c == '`' || c == '\r' || c == '\n')
+            continue;
+        sanitized.push_back(c);
+    }
+    if (sanitized.empty())
+        sanitized = "Untitled";
+    if (defaultExt.empty())
+        return sanitized;
+
+    const std::string dotExt = "." + defaultExt;
+    if (sanitized.size() >= dotExt.size())
+    {
+        std::string tail = sanitized.substr(sanitized.size() - dotExt.size());
+        std::string lowerDotExt = dotExt;
+        std::transform(tail.begin(), tail.end(), tail.begin(),
+            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        std::transform(lowerDotExt.begin(), lowerDotExt.end(), lowerDotExt.begin(),
+            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        if (tail == lowerDotExt)
+            return sanitized;
+    }
+    return sanitized + dotExt;
+}
 
 void openFileDialog(std::string& fileName,
     bool& success,
@@ -27,14 +61,16 @@ void openFileDialog(std::string& fileName,
 void saveFileDialog(std::string& fileName,
     bool& success,
     const std::string& defaultExt,
-    const std::string& filterDescription)
+    const std::string& filterDescription,
+    const std::string& defaultName)
 {
     success = false;
     std::string pattern = "*." + defaultExt;
     const char* filterPatterns[] = { pattern.c_str() };
+    const std::string defaultFile = suggestedSaveFileName(defaultName, defaultExt);
     const char* result = tinyfd_saveFileDialog(
         "Save File",
-        ("untitled." + defaultExt).c_str(),
+        defaultFile.c_str(),
         1,
         filterPatterns,
         filterDescription.c_str()

@@ -168,6 +168,7 @@ namespace stackFile
 	StackSnapshot fromJson(const json& j, const std::string& name)
 	{
 		StackSnapshot stack;
+		stack.fractalName = name.empty() ? std::string("Untitled") : name;
 		if (!(j.is_object() && j.contains("layers")))
 		{
 			// a single fractal
@@ -246,6 +247,7 @@ namespace stackFile
 		{
 			// Added on top, at the size of the stack they join.
 			const clSize size = app.layers.empty() ? clSize(1280, 720) : app.layers[0]->cf.image.size;
+			const std::string fractalName = app.layers.empty() ? std::string("Untitled") : app.layers[0]->cf.name;
 			const int baseLayerCount = (int)app.layers.size();
 			std::unordered_map<uint64_t, uint64_t> remappedGroups;
 			for (const GroupSnapshot& gs : request.stack.groups)
@@ -266,6 +268,7 @@ namespace stackFile
 				auto L = std::make_unique<FractalLayer>();
 				L->historyKey = snapshot.key;
 				L->cf = clFractal(*snapshot.fractal);
+				L->cf.name = fractalName;
 				L->cf.image.size = size;
 				L->startFromDefaults = false;
 				L->historyDirty = true; // the import is a step

@@ -62,6 +62,7 @@ namespace
 
 void setLayerStack(AppState& app, const StackSnapshot& stack, uint64_t selectKey)
 {
+	const std::string stackName = stack.fractalName.empty() ? std::string("Untitled") : stack.fractalName;
 	std::vector<std::unique_ptr<FractalLayer>> old = std::move(app.layers);
 	std::vector<LayerGroup> oldGroups = std::move(app.groups);
 	app.layers.clear();
@@ -89,6 +90,7 @@ void setLayerStack(AppState& app, const StackSnapshot& stack, uint64_t selectKey
 			L->startFromDefaults = false;
 			logErr(LogLevel::Trace) << "[HISTORY] creating " << snapshot.name << "\n";
 		}
+		L->cf.name = stackName;
 		applySnapshot(*L, snapshot);
 		app.layers.push_back(std::move(L));
 	}
@@ -249,6 +251,12 @@ void recordHistoryStep(AppState& app)
 				step.selectedGroupId = app.selectedGroupId;
 	}
 	step.blueNoiseDither = app.blueNoiseDither;
+	if (app.activeLayer >= 0 && app.activeLayer < (int)app.layers.size() && !app.layers[app.activeLayer]->pendingRemoval)
+		step.fractalName = app.layers[app.activeLayer]->cf.name;
+	else if (!app.layers.empty())
+		step.fractalName = app.layers[0]->cf.name;
+	if (step.fractalName.empty())
+		step.fractalName = "Untitled";
 	// A change after an undo drops the steps that could have been redone.
 	h.steps.resize(h.index + 1);
 	h.steps.push_back(std::move(step));
