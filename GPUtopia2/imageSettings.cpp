@@ -3,10 +3,12 @@
 
 #include <algorithm>
 
+#include "app_state.h"
 #include "fractal_layer.h"
 
-bool imageSettingsWindow(FractalLayer& L)
+bool imageSettingsWindow(AppState& app)
 {
+	FractalLayer& L = app.active();
 	clFractal& cf = L.cf;
 	bool focused = false;
 	if (ImGui::Begin("Image"))
@@ -37,6 +39,13 @@ bool imageSettingsWindow(FractalLayer& L)
 		}
 		if (ImGui::SliderInt("Target Quality", &cf.image.targetQuality, 1, 30))
 			L.markChanged(Change::Render);
+		if (ImGui::Checkbox("Blue Noise Dithering", &app.blueNoiseDither))
+		{
+			app.compositeDirty = true;
+			app.history.recordRequested = true;
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Add subtle blue-noise dithering before 8-bit quantization to reduce color banding");
 		// 16384 is the largest texture most GPUs take; 0 or less would leave
 		// the buffers empty.
 		constexpr int maxImageSide = 16384;

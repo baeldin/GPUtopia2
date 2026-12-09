@@ -5,6 +5,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "blue_noise.h"
 #include "layer_manager.h"
 #include "log.h"
 
@@ -49,7 +50,8 @@ namespace compositor
 		// Cached uniform locations (resolved once at shader link time).
 		GLint uBlendBackdrop = -1, uBlendLayer = -1, uBlendMask = -1;
 		GLint uBlendMode = -1, uBlendOpacity = -1, uBlendSrcPremultiplied = -1, uBlendHasMask = -1;
-		GLint uEncodeComposite = -1;
+		GLint uEncodeComposite = -1, uEncodeBlueNoise = -1, uEncodeDither = -1;
+		GLuint blueNoiseTexture = 0;
 		GLint uPrevImage = -1, uPrevKind = -1, uPrevOffset = -1, uPrevZoomCenter = -1;
 		GLint uPrevZoomFactor = -1, uPrevRotation = -1, uPrevSize = -1;
 		// Double-buffered pixel unpack buffers for async texture uploads.
@@ -191,8 +193,14 @@ void main()
 
 		// Back to display space: the screen applies the sRGB curve to what it
 		// is handed. NaN maps to 0 (NaN > 0.0 is false).
+		// When `dither` is non-zero, a precalculated 128x128 Void-and-Cluster
+		// blue-noise threshold in (0, 1) is added in 8-bit sRGB units before
+		// quantization so a sub-LSB value k + f rounds up to k + 1 with
+		// probability f (0 for exact integer levels, including pure black/white).
 		const char* const encodeFragmentShader = R"(#version 130
 uniform sampler2D composite;
+uniform sampler2D blueNoise;
+uniform int dither;
 out vec4 fragColor;
 
 float unit(float x) { return (x > 0.0) ? min(x, 1.0) : 0.0; }
@@ -204,12 +212,19 @@ float encode(float x)
 
 void main()
 {
-    vec4 c = texelFetch(composite, ivec2(gl_FragCoord.xy), 0);
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec4 c = texelFetch(composite, p, 0);
+    vec3 srgb = vec3(encode(c.r), encode(c.g), encode(c.b));
+    if (dither != 0)
+    {
+        float n = texelFetch(blueNoise, ivec2(p.x & 127, p.y & 127), 0).r;
+        srgb = min(floor(srgb * 255.0 + n), vec3(255.0)) / 255.0;
+    }
     // The composite buffer is already premultiplied over black, so encode RGB
     // directly and emit opaque alpha: ImGui::Image blends the viewport texture
     // with GL_SRC_ALPHA, so a fractional alpha here would attenuate semi-
     // transparent layers a second time and bleed the window background through.
-    fragColor = vec4(encode(c.r), encode(c.g), encode(c.b), 1.0);
+    fragColor = vec4(srgb, 1.0);
 }
 )";
 
@@ -333,6 +348,8 @@ void main()
 					s.uBlendSrcPremultiplied = glGetUniformLocation(s.blendProgram, "srcPremultiplied");
 					s.uBlendHasMask = glGetUniformLocation(s.blendProgram, "hasMask");
 					s.uEncodeComposite = glGetUniformLocation(s.encodeProgram, "composite");
+					s.uEncodeBlueNoise = glGetUniformLocation(s.encodeProgram, "blueNoise");
+					s.uEncodeDither = glGetUniformLocation(s.encodeProgram, "dither");
 					s.uPrevImage = glGetUniformLocation(s.previewProgram, "image");
 					s.uPrevKind = glGetUniformLocation(s.previewProgram, "kind");
 					s.uPrevOffset = glGetUniformLocation(s.previewProgram, "offset");
@@ -427,6 +444,24 @@ void main()
 			allocateTexture(s.groupAccum[1], GL_RGBA32F, s.width, s.height);
 			s.groupAccumWidth = s.width;
 			s.groupAccumHeight = s.height;
+		}
+
+		void ensureBlueNoiseTexture(GpuState& s)
+		{
+			if (s.blueNoiseTexture != 0)
+				return;
+			std::vector<float> thresholds(blueNoise::kCount);
+			for (int i = 0; i < blueNoise::kCount; ++i)
+				thresholds[i] = (static_cast<float>(blueNoise::kMask128x128[i]) + 0.5f) / static_cast<float>(blueNoise::kCount);
+			glGenTextures(1, &s.blueNoiseTexture);
+			glBindTexture(GL_TEXTURE_2D, s.blueNoiseTexture);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+			glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, blueNoise::kSize, blueNoise::kSize,
+				0, GL_RED, GL_FLOAT, thresholds.data());
 		}
 
 		void ensureMaskAccumulators(GpuState& s)
@@ -700,10 +735,15 @@ void main()
 			}
 		}
 
+		ensureBlueNoiseTexture(s);
 		glUseProgram(s.encodeProgram);
 		glUniform1i(s.uEncodeComposite, 0);
+		glUniform1i(s.uEncodeBlueNoise, 1);
+		glUniform1i(s.uEncodeDither, app.blueNoiseDither ? 1 : 0);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, s.accumulator[current]);
+		glActiveTexture(GL_TEXTURE1);
+		glBindTexture(GL_TEXTURE_2D, s.blueNoiseTexture);
 		drawInto(s, s.viewport);
 		s.showPreview = false;
 	}

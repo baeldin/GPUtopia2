@@ -122,6 +122,7 @@ void setLayerStack(AppState& app, const StackSnapshot& stack, uint64_t selectKey
 	app.selectedGroupId = 0;
 	if (stack.selectedGroupId != 0 && layers::findGroup(app, stack.selectedGroupId) != nullptr)
 		app.selectedGroupId = stack.selectedGroupId;
+	app.blueNoiseDither = stack.blueNoiseDither;
 	app.compositeDirty = true;
 }
 
@@ -247,6 +248,7 @@ void recordHistoryStep(AppState& app)
 			if (gs.id == app.selectedGroupId)
 				step.selectedGroupId = app.selectedGroupId;
 	}
+	step.blueNoiseDither = app.blueNoiseDither;
 	// A change after an undo drops the steps that could have been redone.
 	h.steps.resize(h.index + 1);
 	h.steps.push_back(std::move(step));

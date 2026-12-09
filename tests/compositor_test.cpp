@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "app_state.h"
+#include "blue_noise.h"
 #include "compositor.h"
 #include "layer_manager.h"
 #include "log.h"
@@ -456,9 +457,105 @@ int main(int argc, char** argv)
         checkMaskCase("mask on PassThrough @0.55");
     }
 
+    // Blue-noise dithering: mask integrity, pure black/white preservation,
+    // proportional sub-LSB shift probability across a single 8-bit band,
+    // exact CPU/GPU tile match, and clean toggle back off.
+    bool ditherOk = true;
+    {
+        // 1. Verify the precalculated 128x128 mask is an exact permutation of [0, 16383].
+        std::vector<int> seen(blueNoise::kCount, 0);
+        double meanSum = 0.0;
+        for (int i = 0; i < blueNoise::kCount; ++i)
+        {
+            const uint16_t r = blueNoise::kMask128x128[i];
+            if (r >= blueNoise::kCount) { ditherOk = false; break; }
+            seen[r]++;
+            meanSum += blueNoise::sampleNormalized(i % blueNoise::kSize, i / blueNoise::kSize);
+        }
+        for (int c : seen) if (c != 1) ditherOk = false;
+        if (std::abs(meanSum / blueNoise::kCount - 0.5) > 1e-6) ditherOk = false;
+
+        // 2. Test on a 256x256 image (exact 2x2 tiling of the 128x128 mask).
+        const int DW = 256, DH = 256, DN = DW * DH;
+        app.groups.clear();
+        for (auto& lp : app.layers) {
+            lp->cf.image.size = clSize(DW, DH);
+            lp->groupId = 0;
+            lp->isMask = false;
+            lp->visible = false;
+            lp->opacity = 1.f;
+            lp->blend = BlendMode::Normal;
+        }
+        app.layers[0]->visible = true;
+        app.blueNoiseDither = true;
+
+        auto renderFlatSrgb = [&](float srgbVal) {
+            const float lin = sRGBtoLinear(srgbVal);
+            app.layers[0]->layerImageLinear.assign(DN, color(lin, lin, lin, 1.f));
+            app.layers[0]->imageVersion++;
+            app.compositeDirty = true;
+            compositor::compositeAndUpload(app);
+            return compositor::readViewport(app);
+        };
+
+        // Pure black and pure white must stay completely noise-free.
+        {
+            const std::vector<uint8_t> blackOut = renderFlatSrgb(0.f);
+            const std::vector<uint8_t> whiteOut = renderFlatSrgb(1.f);
+            for (int i = 0; i < DN; ++i) {
+                for (int c = 0; c < 3; ++c) {
+                    if (blackOut[4 * i + c] != 0) ditherOk = false;
+                    if (whiteOut[4 * i + c] != 255) ditherOk = false;
+                }
+            }
+        }
+
+        // Within band [40, 41], shift probability must track fractional position f
+        // and match the CPU blue-noise reference per pixel.
+        const int baseCode = 40;
+        const float fracs[] = { 0.10f, 0.25f, 0.50f, 0.75f, 0.90f };
+        for (float f : fracs)
+        {
+            const float targetSrgb = (static_cast<float>(baseCode) + f) / 255.f;
+            const std::vector<uint8_t> out = renderFlatSrgb(targetSrgb);
+            int countHi = 0;
+            int outOfBand = 0;
+            int cpuMismatches = 0;
+            const float encodedExact = linearToSRGB(sRGBtoLinear(targetSrgb));
+            for (int y = 0; y < DH; ++y)
+            {
+                for (int x = 0; x < DW; ++x)
+                {
+                    const int i = y * DW + x;
+                    const uint8_t r = out[4 * i];
+                    const uint8_t g = out[4 * i + 1];
+                    const uint8_t b = out[4 * i + 2];
+                    if (r != g || r != b) ditherOk = false; // monochrome dither on gray
+                    if (r == baseCode + 1) countHi++;
+                    else if (r != baseCode) outOfBand++;
+                    const float n = blueNoise::sampleNormalized(x, y);
+                    const uint8_t expected = static_cast<uint8_t>(std::min(std::floor(encodedExact * 255.f + n), 255.f));
+                    if (r != expected) cpuMismatches++;
+                }
+            }
+            const double observed = static_cast<double>(countHi) / DN;
+            const bool okFrac = (outOfBand == 0) && (std::abs(observed - f) < 0.002) && (cpuMismatches <= 4);
+            if (!okFrac) ditherOk = false;
+            std::printf("  blue-noise band 40+%.2f: shifted %.4f (expected %.2f), outOfBand=%d, cpuMismatches=%d\n",
+                f, observed, f, outOfBand, cpuMismatches);
+        }
+
+        // Turning dithering back off restores flat undithered quantization.
+        app.blueNoiseDither = false;
+        const std::vector<uint8_t> undithered = renderFlatSrgb((40.25f) / 255.f);
+        for (int i = 0; i < DN; ++i)
+            if (undithered[4 * i] != 40) ditherOk = false;
+    }
+
     const bool passed = worst <= 1 && previewMismatches == 0 && coverageDiff <= 1
-        && singleAlphaDiff <= 1 && passThroughDiff == 0 && groupWorst <= 1 && isolationDiffers && maskWorst <= 1;
-    std::printf("%s (largest blend difference %d/255, group diff %d/255, mask diff %d/255, %d preview mismatches)\n",
-        passed ? "PASSED" : "FAILED", worst, groupWorst, maskWorst, previewMismatches);
+        && singleAlphaDiff <= 1 && passThroughDiff == 0 && groupWorst <= 1 && isolationDiffers && maskWorst <= 1
+        && ditherOk;
+    std::printf("%s (largest blend difference %d/255, group diff %d/255, mask diff %d/255, %d preview mismatches, dither=%s)\n",
+        passed ? "PASSED" : "FAILED", worst, groupWorst, maskWorst, previewMismatches, ditherOk ? "ok" : "FAIL");
     return passed ? 0 : 1;
 }

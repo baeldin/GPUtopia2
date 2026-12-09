@@ -11,7 +11,8 @@
 #include "gradient.h"
 #include "display.h"
 
-struct FractalLayer;
+struct AppState;
 
-// Edits go to L.cf and are marked on L as Change:: flags.
-bool imageSettingsWindow(FractalLayer& L);
+// Edits go to app.active().cf (marked as Change:: flags) or stack-level image
+// settings on app.
+bool imageSettingsWindow(AppState& app);

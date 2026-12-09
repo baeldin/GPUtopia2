@@ -53,6 +53,7 @@ struct StackSnapshot
 	std::vector<GroupSnapshot> groups;
 	uint64_t activeKey = 0;
 	uint64_t selectedGroupId = 0;
+	bool blueNoiseDither = false;
 };
 
 // Undo and redo step through snapshots of the whole stack, so a step that
@@ -123,6 +124,7 @@ struct AppState
 	// or stacking order changed, to composite again.
 	std::shared_ptr<compositor::GpuState> gpuComposite;
 	bool compositeDirty = false;
+	bool blueNoiseDither = false;
 
 	StackHistory history;
 	StackRequest stackRequest;

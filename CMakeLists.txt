@@ -31,6 +31,7 @@ find_package(Stb REQUIRED)
 set(CORE_SOURCES
     GPUtopia2/display.cpp
     GPUtopia2/app_menu.cpp
+    GPUtopia2/blue_noise.cpp
     GPUtopia2/compositor.cpp
     GPUtopia2/layer_manager.cpp
     GPUtopia2/layer_scheduler.cpp

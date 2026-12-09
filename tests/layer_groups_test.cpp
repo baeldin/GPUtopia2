@@ -318,6 +318,33 @@ namespace
 		CHECK(app.groups.size() == 2);
 		CHECK(app.groups[1].blend == BlendMode::Multiply);
 		CHECK(app.groups[1].opacity == 0.75f);
+
+		// Blue-noise dithering flag: serialization, legacy default, undo/redo, and New reset.
+		CHECK(!app.blueNoiseDither);
+		CHECK(!stackFile::toJson(app).contains("blueNoiseDither"));
+		app.blueNoiseDither = true;
+		app.history.recordRequested = true;
+		recordHistoryStep(app);
+		const json savedDither = stackFile::toJson(app);
+		CHECK(savedDither.value("blueNoiseDither", false) == true);
+		const StackSnapshot loadedDither = stackFile::fromJson(savedDither, "fallback");
+		CHECK(loadedDither.blueNoiseDither == true);
+		AppState restoredDither;
+		setLayerStack(restoredDither, loadedDither, loadedDither.activeKey);
+		CHECK(restoredDither.blueNoiseDither == true);
+		// Legacy JSON without blueNoiseDither defaults to false.
+		CHECK(loadedV2.blueNoiseDither == false);
+		// Undo/redo toggles blueNoiseDither back and forth.
+		undo(app);
+		applyRequestedHistorySteps(app);
+		CHECK(!app.blueNoiseDither);
+		redo(app);
+		applyRequestedHistorySteps(app);
+		CHECK(app.blueNoiseDither);
+		// New stack resets blueNoiseDither to false.
+		stackFile::requestNew(restoredDither);
+		stackFile::applyRequest(restoredDither);
+		CHECK(!restoredDither.blueNoiseDither);
 	}
 
 	void testLayerMasks()
