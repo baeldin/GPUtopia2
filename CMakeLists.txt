@@ -106,6 +106,13 @@ add_custom_command(
 add_executable(${PROJECT_NAME} GPUtopia2/main.cpp ${APP_ICON_SOURCE})
 if(WIN32)
     target_sources(${PROJECT_NAME} PRIVATE GPUtopia2/appicon.rc)
+    # Use the Windows GUI subsystem so double-clicking the .exe does not open
+    # a console window. Keep main() as the entry point on MSVC-ABI toolchains
+    # (MinGW's CRT automatically wraps main() under -mwindows).
+    set_target_properties(${PROJECT_NAME} PROPERTIES WIN32_EXECUTABLE TRUE)
+    if(MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+        target_link_options(${PROJECT_NAME} PRIVATE "LINKER:/ENTRY:mainCRTStartup")
+    endif()
 endif()
 target_link_libraries(${PROJECT_NAME} PRIVATE GPUtopia2Core)
 
