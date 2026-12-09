@@ -11,7 +11,7 @@ __loop:
 				{
 					const int2 xy = (int2)((int)pf.x, (int)pf.y);
 					int pixelIndex = (image_size.y - 1 - xy.y) * image_size.x + xy.x;
-					int4 col = getColor(gradient, (float)@colorDensity * (float)iter * inv_max_iter, nColors);
+					color4 col = getColor(gradient, (float)@colorDensity * (float)iter * inv_max_iter, nColors);
 					setColor(colorsRGBA, col, pixelIndex);
 				}
 			}

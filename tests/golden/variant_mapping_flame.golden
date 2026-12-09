@@ -176,11 +176,11 @@ __kernel void computeLoop(
     const int maxIterations,           // 4:  maxIterations
     const float bailout,               // 5:  bailout value
     const int nColors,                 // 6:  colors in gradient
-    __constant const float4* gradient, // 7:  pre-linearized gradient scaled by 256
+    __constant const float4* gradient, // 7:  pre-linearized premultiplied gradient in [0, 1]
 #ifdef FLAME
-    __global atomic_uint* colorsRGBA,  // 8:  output R
+    __global atomic_uint* colorsRGBA,  // 8:  output RGBA (256x fixed-point)
 #else
-    __global uint* colorsRGBA,  // 8:  output R
+    __global float* colorsRGBA,        // 8:  output RGBA (premultiplied linear float)
 #endif
     const int flamePointSelection_arg, // 9: discard points, used for flame
     const int flameWarmup,             // 10: warmup before splatting flame samples
@@ -494,7 +494,7 @@ __kernel void computeLoop(
             }
             else
             {
-                int4 outColor = (int4)(0);
+                color4 outColor = (color4)(0);
                 if (bailedOut)
                 {
                     //=====| coloring final
@@ -517,7 +517,7 @@ __kernel void computeLoop(
 		outColor += getColor(gradient, ciPar_colorDensity * (float)sqrt(ciVar_min_distance), nColors);
 
                 }
-                if (any(outColor != 0))
+                if (any(outColor != (color4)(0)))
                     setColor(colorsRGBA, outColor, pixelIdx);
                 active = false;
             }
@@ -548,7 +548,7 @@ __kernel void computeLoop(
     ulong2 r2_state = need_r2 ? R2_init(pixelIdx, sampling.x) : (ulong2)(0ul, 0ul);
     // check if point is to be used
     {
-        int4 outColor = { 0, 0, 0, 0 };
+        color4 outColor = (color4)(0);
         for (int s = sampling.x; s < sampling.y; s++)
         {
             real2 z0;
@@ -696,7 +696,7 @@ __kernel void computeLoop(
 		        }
             }
         }
-        if (any(outColor != 0))
+        if (any(outColor != (color4)(0)))
             setColor(colorsRGBA, outColor, pixelIdx);
     }
 #endif

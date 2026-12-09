@@ -203,10 +203,12 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::BAILOUT), cf.bailout, "bailout", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::GRADIENT_LENGTH), cf.gradient.fineLength, "gradient_length", cf.verbosity);
     // Reuse the device gradient buffer and only upload when the gradient changes.
-    // Pre-convert from sRGB to linear light and pre-scale by 256 on the host so
-    // getColor() avoids per-lookup pow() calls on the GPU. Each segment stores
-    // its start (i+) and end ((i+1)-) color as an adjacent pair so coincident
-    // nodes produce an exact step discontinuity without any blend bleed.
+    // Pre-convert from sRGB to premultiplied linear light in [0, 1] on the host
+    // so getColor() avoids per-lookup pow() calls on the GPU (flame mode scales
+    // to 256x fixed-point inside toColor4(), while escape-time accumulates
+    // full-precision floats). Each segment stores its start (i+) and end
+    // ((i+1)-) color as an adjacent pair so coincident nodes produce an exact
+    // step discontinuity without any blend bleed.
     if (!ls.gradientBuffer() ||
         ls.uploadedGradient != cf.gradient.fineColors ||
         ls.uploadedGradientEnd != cf.gradient.fineColorsEnd)
@@ -224,16 +226,16 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
             // (escape time) and alpha-weighted hit averages (flame) never bleed
             // transparent sample colors or divide RGB by small alpha.
             ls.linearGradientStaging[2 * i] = {
-                256.f * sRGBtoLinear(c0.r) * a0,
-                256.f * sRGBtoLinear(c0.g) * a0,
-                256.f * sRGBtoLinear(c0.b) * a0,
-                256.f * a0
+                sRGBtoLinear(c0.r) * a0,
+                sRGBtoLinear(c0.g) * a0,
+                sRGBtoLinear(c0.b) * a0,
+                a0
             };
             ls.linearGradientStaging[2 * i + 1] = {
-                256.f * sRGBtoLinear(c1.r) * a1,
-                256.f * sRGBtoLinear(c1.g) * a1,
-                256.f * sRGBtoLinear(c1.b) * a1,
-                256.f * a1
+                sRGBtoLinear(c1.r) * a1,
+                sRGBtoLinear(c1.g) * a1,
+                sRGBtoLinear(c1.b) * a1,
+                a1
             };
         }
         const size_t bytes = sizeof(cl_float4) * 2 * nColors;

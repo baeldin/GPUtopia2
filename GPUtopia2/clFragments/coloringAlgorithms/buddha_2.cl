@@ -15,7 +15,7 @@ __loop:
 				if (xy.x < image_size.x && xy.x >= 0 && xy.y < image_size.y && xy.y >= 0)
 				{
 					int pixelIndex = (image_size.y - 1 - xy.y) * image_size.x + xy.x;
-					int4 col = getColor(gradient, @colorDensity * d, nColors);
+					color4 col = getColor(gradient, @colorDensity * d, nColors);
 					setColor(colorsRGBA, col, pixelIndex);
 				}
 			}

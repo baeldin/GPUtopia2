@@ -38,7 +38,7 @@ float applyGammaCurve(const float x, const float invGammaVal, const float gammaT
 }
 
 __kernel void imgProcessing(
-    __global const int4* inColorsRGBA, // 0 accumulated int RGBA
+    __global const int4* inColorsRGBA, // 0 accumulated RGBA (float4 bit-pattern for escape time, 256x int4 for flame)
     const int inColorsDensityScale,    // 1 sample-count density normalization for flames
     __global half* outColors,          // 2 output half4 (RGBA16F) linear colors
     const int3 sampling,               // 3 sampling info
@@ -57,10 +57,10 @@ __kernel void imgProcessing(
 
     if (mode == 0)
     {
-        // Escape time accumulates premultiplied linear light; un-premultiply
-        // back to straight linear RGBA16F for the GPU compositor.
-        const float invFactor = 1.f / (float)(256 * sampling.x);
-        const float4 premul = clamp(invFactor * convert_float4(inColorsRGBA[i]), 0.f, 1.f);
+        // Escape time accumulates premultiplied linear light in float4;
+        // un-premultiply back to straight linear RGBA16F for the GPU compositor.
+        const float invFactor = 1.f / (float)sampling.x;
+        const float4 premul = clamp(invFactor * as_float4(inColorsRGBA[i]), 0.f, 1.f);
         float4 straight = (float4)(0.f, 0.f, 0.f, 0.f);
         if (premul.w > 0.f)
         {

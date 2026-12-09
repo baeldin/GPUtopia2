@@ -14,7 +14,7 @@ __loop:
 __final:
 //=====| coloring final
 // 		// this part has to set colorsR/G/B/A[i], 
-int4 outColor = 255;
+float4 dotColor = (float4)(1.f, 1.f, 1.f, 1.f);
 for (int sample = 0; sample <= @diag_sample_count; sample++)
 {
 	real2 sample_position = 0.;
@@ -28,9 +28,9 @@ for (int sample = 0; sample <= @diag_sample_count; sample++)
 		sample_position = @gaussian_scale * gaussian_tent(R2_offset(1, sample));
 	if (dot(z - sample_position, z - sample_position) < dot_dist)
 	{
-		outColor = (int4)(150, 0, 0, 255);
+		dotColor = (float4)(150.f / 255.f, 0.f, 0.f, 1.f);
 	}
 }
-setColor(colorsRGBA, outColor, pixelIdx);
+outColor += toColor4(dotColor);
 __functions:
 // void

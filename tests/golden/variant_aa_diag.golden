@@ -171,11 +171,11 @@ __kernel void computeLoop(
     const int maxIterations,           // 4:  maxIterations
     const float bailout,               // 5:  bailout value
     const int nColors,                 // 6:  colors in gradient
-    __constant const float4* gradient, // 7:  pre-linearized gradient scaled by 256
+    __constant const float4* gradient, // 7:  pre-linearized premultiplied gradient in [0, 1]
 #ifdef FLAME
-    __global atomic_uint* colorsRGBA,  // 8:  output R
+    __global atomic_uint* colorsRGBA,  // 8:  output RGBA (256x fixed-point)
 #else
-    __global uint* colorsRGBA,  // 8:  output R
+    __global float* colorsRGBA,        // 8:  output RGBA (premultiplied linear float)
 #endif
     const int flamePointSelection_arg, // 9: discard points, used for flame
     const int flameWarmup,             // 10: warmup before splatting flame samples
@@ -473,12 +473,12 @@ bailedOut = true;
             }
             else
             {
-                int4 outColor = (int4)(0);
+                color4 outColor = (color4)(0);
                 if (bailedOut)
                 {
                     //=====| coloring final
 // 		// this part has to set colorsR/G/B/A[i], 
-int4 outColor = 255;
+float4 coVar_dotColor = (float4)(1.f, 1.f, 1.f, 1.f);
 for (int sample = 0; sample <= coPar_diag_sample_count; sample++)
 {
 	real2 coVar_sample_position = 0.;
@@ -492,17 +492,17 @@ for (int sample = 0; sample <= coPar_diag_sample_count; sample++)
 		coVar_sample_position = coPar_gaussian_scale * gaussian_tent(R2_offset(1, sample));
 	if (dot(z - coVar_sample_position, z - coVar_sample_position) < coVar_dot_dist)
 	{
-		outColor = (int4)(150, 0, 0, 255);
+		coVar_dotColor = (float4)(150.f / 255.f, 0.f, 0.f, 1.f);
 	}
 }
-setColor(colorsRGBA, outColor, pixelIdx);
+outColor += toColor4(coVar_dotColor);
 
                 }
                 else
                 {
                     //=====| coloring final
 // 		// this part has to set colorsR/G/B/A[i], 
-int4 outColor = 255;
+float4 ciVar_dotColor = (float4)(1.f, 1.f, 1.f, 1.f);
 for (int sample = 0; sample <= ciPar_diag_sample_count; sample++)
 {
 	real2 ciVar_sample_position = 0.;
@@ -516,13 +516,13 @@ for (int sample = 0; sample <= ciPar_diag_sample_count; sample++)
 		ciVar_sample_position = ciPar_gaussian_scale * gaussian_tent(R2_offset(1, sample));
 	if (dot(z - ciVar_sample_position, z - ciVar_sample_position) < ciVar_dot_dist)
 	{
-		outColor = (int4)(150, 0, 0, 255);
+		ciVar_dotColor = (float4)(150.f / 255.f, 0.f, 0.f, 1.f);
 	}
 }
-setColor(colorsRGBA, outColor, pixelIdx);
+outColor += toColor4(ciVar_dotColor);
 
                 }
-                if (any(outColor != 0))
+                if (any(outColor != (color4)(0)))
                     setColor(colorsRGBA, outColor, pixelIdx);
                 active = false;
             }
@@ -553,7 +553,7 @@ setColor(colorsRGBA, outColor, pixelIdx);
     ulong2 r2_state = need_r2 ? R2_init(pixelIdx, sampling.x) : (ulong2)(0ul, 0ul);
     // check if point is to be used
     {
-        int4 outColor = { 0, 0, 0, 0 };
+        color4 outColor = (color4)(0);
         for (int s = sampling.x; s < sampling.y; s++)
         {
             real2 z0;
@@ -664,7 +664,7 @@ bailedOut = true;
                 {
                     //=====| coloring final
 // 		// this part has to set colorsR/G/B/A[i], 
-int4 outColor = 255;
+float4 coVar_dotColor = (float4)(1.f, 1.f, 1.f, 1.f);
 for (int sample = 0; sample <= coPar_diag_sample_count; sample++)
 {
 	real2 coVar_sample_position = 0.;
@@ -678,17 +678,17 @@ for (int sample = 0; sample <= coPar_diag_sample_count; sample++)
 		coVar_sample_position = coPar_gaussian_scale * gaussian_tent(R2_offset(1, sample));
 	if (dot(z - coVar_sample_position, z - coVar_sample_position) < coVar_dot_dist)
 	{
-		outColor = (int4)(150, 0, 0, 255);
+		coVar_dotColor = (float4)(150.f / 255.f, 0.f, 0.f, 1.f);
 	}
 }
-setColor(colorsRGBA, outColor, pixelIdx);
+outColor += toColor4(coVar_dotColor);
 
 		        }
                 else
                 {
                     //=====| coloring final
 // 		// this part has to set colorsR/G/B/A[i], 
-int4 outColor = 255;
+float4 ciVar_dotColor = (float4)(1.f, 1.f, 1.f, 1.f);
 for (int sample = 0; sample <= ciPar_diag_sample_count; sample++)
 {
 	real2 ciVar_sample_position = 0.;
@@ -702,15 +702,15 @@ for (int sample = 0; sample <= ciPar_diag_sample_count; sample++)
 		ciVar_sample_position = ciPar_gaussian_scale * gaussian_tent(R2_offset(1, sample));
 	if (dot(z - ciVar_sample_position, z - ciVar_sample_position) < ciVar_dot_dist)
 	{
-		outColor = (int4)(150, 0, 0, 255);
+		ciVar_dotColor = (float4)(150.f / 255.f, 0.f, 0.f, 1.f);
 	}
 }
-setColor(colorsRGBA, outColor, pixelIdx);
+outColor += toColor4(ciVar_dotColor);
 
 		        }
             }
         }
-        if (any(outColor != 0))
+        if (any(outColor != (color4)(0)))
             setColor(colorsRGBA, outColor, pixelIdx);
     }
 #endif

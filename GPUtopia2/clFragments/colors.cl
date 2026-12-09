@@ -50,10 +50,29 @@ int4 toIntColor(const float4 color)
 		(int)(256 * color.w));
 }
 
-// get a color from a pre-linearized, 256x-scaled gradient via linear interpolation
-// Each segment i in [0, nColors) stores two endpoints: colors[2*i] = c(i+) and
-// colors[2*i+1] = c((i+1)-), allowing exact sharp cuts at coincident nodes.
-int4 getColor(__constant const float4* colors, const float idxIn, const int nColors)
+#ifdef FLAME
+typedef int4 color4;
+color4 toColor4(const float4 color)
+{
+	return (int4)(
+		(int)(256.f * color.x),
+		(int)(256.f * color.y),
+		(int)(256.f * color.z),
+		(int)(256.f * color.w));
+}
+#else
+typedef float4 color4;
+color4 toColor4(const float4 color)
+{
+	return color;
+}
+#endif
+
+// get a color from a pre-linearized, premultiplied [0, 1] gradient via linear
+// interpolation. Each segment i in [0, nColors) stores two endpoints:
+// colors[2*i] = c(i+) and colors[2*i+1] = c((i+1)-), allowing exact sharp cuts
+// at coincident nodes.
+color4 getColor(__constant const float4* colors, const float idxIn, const int nColors)
 {
 	float t = idxIn - floor(idxIn);
 	// Guard against tiny negative idxIn rounding to 1.0f in FP32.
@@ -64,11 +83,11 @@ int4 getColor(__constant const float4* colors, const float idxIn, const int nCol
 	const int seg = clamp((int)f, 0, nColors - 1);
 	const float frac = scaled - f;
 	const float4 c = mix(colors[2 * seg], colors[2 * seg + 1], frac);
-	return (int4)((int)c.x, (int)c.y, (int)c.z, (int)c.w);
+	return toColor4(c);
 }
 
 #ifdef FLAME
-void setColor(__global atomic_uint* colorsRGBA, const int4 col, const int pixelIndex)
+void setColor(__global atomic_uint* colorsRGBA, const color4 col, const int pixelIndex)
 {
 	atomic_fetch_add_explicit(&colorsRGBA[4 * pixelIndex    ], col.x, memory_order_relaxed, memory_scope_device); // , memory_scope_device);
 	atomic_fetch_add_explicit(&colorsRGBA[4 * pixelIndex + 1], col.y, memory_order_relaxed, memory_scope_device);
@@ -76,7 +95,7 @@ void setColor(__global atomic_uint* colorsRGBA, const int4 col, const int pixelI
 	atomic_fetch_add_explicit(&colorsRGBA[4 * pixelIndex + 3], col.w, memory_order_relaxed, memory_scope_device);
 }
 #else
-void setColor(__global uint* colorsRGBA, const int4 col, const int pixelIndex)
+void setColor(__global float* colorsRGBA, const color4 col, const int pixelIndex)
 {
 	colorsRGBA[4 * pixelIndex    ] += col.x;
 	colorsRGBA[4 * pixelIndex + 1] += col.y;

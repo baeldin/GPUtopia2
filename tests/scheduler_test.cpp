@@ -884,6 +884,58 @@ int main()
 			CHECK(std::fabs(leftNear.a - 0.5f) < 0.03f);
 			CHECK(rightNear.a < 0.03f);
 		}
+		// Smooth dark ramp in escape-time mode (single sample): float4 accumulation
+		// preserves full sub-LSB precision near black instead of 8-bit linear
+		// quantization jumps (which previously stepped by up to +12.7 sRGB LSB).
+		L().cf.gradient = Gradient(400,
+			{ color(0.f, 0.f, 0.f), color(0.25f, 0.25f, 0.25f), color(0.25f, 0.25f, 0.25f), color(0.f, 0.f, 0.f) },
+			{ 0, 200, 300, 399 });
+		L().cf.image.center = Complex<double>(0.25, 0.0);
+		L().cf.image.zoom = 8.0; // span.x = 0.5 -> x in [0.0, 0.5] across 200 px (gradient [0, 200])
+		L().cf.image.targetQuality = 1; // 1 sample per pixel
+		L().cf.image.updateComplexSubplane();
+		L().markChanged(Change::Render | Change::Navigation);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			const int row = 8;
+			float maxStepSrgb255 = 0.f;
+			float prevSrgb = linearToSRGB(img[row * 200 + 2].r) * 255.f;
+			for (int x = 3; x < 195; ++x)
+			{
+				const float curSrgb = linearToSRGB(img[row * 200 + x].r) * 255.f;
+				maxStepSrgb255 = std::max(maxStepSrgb255, std::fabs(curSrgb - prevSrgb));
+				prevSrgb = curSrgb;
+			}
+			std::printf("  dark ramp (0..64/255 over 200 px, 1 spp): max sRGB step = %.3f LSB\n", maxStepSrgb255);
+			CHECK(prevSrgb > 50.f);
+			CHECK(maxStepSrgb255 < 1.0f);
+		}
+
+		// Verify diag_AA.cl + diag_AA_col.cl compiles and renders white background + red dots.
+		L().cf.fractalCLFragmentFile = "clFragments/diag_AA.cl";
+		L().cf.insideColoringCLFragmentFile = "clFragments/diag_AA_col.cl";
+		L().cf.outsideColoringCLFragmentFile = "clFragments/diag_AA_col.cl";
+		L().cf.image.size = clSize(64, 64);
+		L().cf.image.center = Complex<double>(0.0, 0.0);
+		L().cf.image.zoom = 2.0;
+		L().cf.image.targetQuality = 1;
+		L().cf.image.updateComplexSubplane();
+		L().markChanged(Change::Fragments | Change::Size);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			int whitePx = 0, redPx = 0;
+			for (const color& c : img)
+			{
+				if (c.r > 0.9f && c.g > 0.9f && c.b > 0.9f) whitePx++;
+				else if (c.r > 0.4f && c.g < 0.05f && c.b < 0.05f) redPx++;
+			}
+			std::printf("  diag_AA_col: white=%d, red=%d\n", whitePx, redPx);
+			CHECK(whitePx > 0 && redPx > 0);
+		}
 	}
 
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);

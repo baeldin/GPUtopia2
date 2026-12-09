@@ -127,7 +127,7 @@ namespace fragment
 		bool isTypeName(const std::string& t)
 		{
 			static const std::set<std::string> scalars = { "bool", "char", "uchar", "short", "ushort", "int", "uint",
-				"long", "ulong", "float", "double", "half", "real", "complex", "void", "size_t" };
+				"long", "ulong", "float", "double", "half", "real", "complex", "color4", "void", "size_t" };
 			static const std::set<std::string> vectorBases = { "char", "uchar", "short", "ushort", "int", "uint",
 				"long", "ulong", "float", "double", "half", "real" };
 			if (scalars.count(t)) return true;
