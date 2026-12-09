@@ -320,11 +320,23 @@ void main()
 			glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, GL_RGBA, glType, nullptr);
 		}
 
-		// The displayed textures are minified with linear filtering, like before.
+		// The displayed textures use trilinear mipmaps when zoomed out (down to
+		// 1/32) and nearest-neighbor when zoomed in (integer 100%..1200% blocks).
 		void allocateDisplayTexture(GLuint& texture, const int width, const int height)
 		{
 			allocateTexture(texture, GL_RGBA8, width, height);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			glGenerateMipmap(GL_TEXTURE_2D);
+		}
+
+		void rebuildDisplayMipmaps(const GLuint texture)
+		{
+			// Unbind the FBO before regenerating mipmaps to avoid feedback loops.
+			glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, texture);
+			glGenerateMipmap(GL_TEXTURE_2D);
 		}
 
 		GpuState& state(AppState& app)
@@ -745,6 +757,7 @@ void main()
 		glActiveTexture(GL_TEXTURE1);
 		glBindTexture(GL_TEXTURE_2D, s.blueNoiseTexture);
 		drawInto(s, s.viewport);
+		rebuildDisplayMipmaps(s.viewport);
 		s.showPreview = false;
 	}
 
@@ -783,6 +796,7 @@ void main()
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, s.viewport);
 		drawInto(s, s.preview);
+		rebuildDisplayMipmaps(s.preview);
 		s.showPreview = true;
 		s.lastPreviewKind = kind;
 		s.lastPreviewOffsetX = offX;

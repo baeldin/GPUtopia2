@@ -232,6 +232,11 @@ if(GPUTOPIA2_BUILD_TESTS)
     target_link_libraries(frame_pacer_test PRIVATE GPUtopia2Core)
     add_test(NAME frame_pacer COMMAND frame_pacer_test)
 
+    # Viewport DPI-exempt sizing, discrete zoom ladder, title formatting, and scroll math (needs no GPU)
+    add_executable(viewport_input_test tests/viewport_input_test.cpp)
+    target_link_libraries(viewport_input_test PRIVATE GPUtopia2Core)
+    add_test(NAME viewport_input COMMAND viewport_input_test)
+
     add_custom_target(update-fragment-goldens
         COMMAND fragment_golden_test ${FRAGMENT_GOLDEN_DIR} --update
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2

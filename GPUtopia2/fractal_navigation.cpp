@@ -1,29 +1,34 @@
 #include "fractal_navigation.h"
 
-void dragPan(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io)
+#include <cmath>
+
+void dragPan(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io, const ImVec2& imgPerLogical)
 {
 	nav.draggingCenter = true;
-	nav.dragOffset.x = ImGui::GetMouseDragDelta(0).x;
-	nav.dragOffset.y = ImGui::GetMouseDragDelta(0).y;
+	const ImVec2 delta = ImGui::GetMouseDragDelta(0);
+	nav.dragOffset.x = static_cast<cl_int>(std::lround(delta.x * imgPerLogical.x));
+	nav.dragOffset.y = static_cast<cl_int>(std::lround(delta.y * imgPerLogical.y));
 }
 
-void dragZoom(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io)
+void dragZoom(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io, const ImVec2& imgPerLogical)
 {
 	nav.draggingZoom = true;
-	nav.dragOffset.x = ImGui::GetMouseDragDelta(0).x;
-	nav.dragOffset.y = ImGui::GetMouseDragDelta(0).y;
-	nav.dragZoomFactor = std::exp(-(float)ImGui::GetMouseDragDelta(0).y / 100.f);
-	nav.dragStart.x = (int)((io.MousePos.x - nav.coursorPos.x - nav.dragOffset.x));
-	nav.dragStart.y = (int)((io.MousePos.y - nav.coursorPos.y - nav.dragOffset.y));
+	const ImVec2 delta = ImGui::GetMouseDragDelta(0);
+	nav.dragOffset.x = static_cast<cl_int>(std::lround(delta.x * imgPerLogical.x));
+	nav.dragOffset.y = static_cast<cl_int>(std::lround(delta.y * imgPerLogical.y));
+	nav.dragZoomFactor = std::exp(-(float)delta.y / 100.f);
+	nav.dragStart.x = static_cast<cl_int>(std::lround((io.MousePos.x - nav.coursorPos.x - delta.x) * imgPerLogical.x));
+	nav.dragStart.y = static_cast<cl_int>(std::lround((io.MousePos.y - nav.coursorPos.y - delta.y) * imgPerLogical.y));
 }
 
-void dragRotate(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io)
+void dragRotate(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io, const ImVec2& imgPerLogical)
 {
 	nav.draggingRotate = true;
+	const ImVec2 delta = ImGui::GetMouseDragDelta(0);
 	nav.mouseStartToCenterX = nav.dragStart.x - cf.image.size.x / 2.f;
 	nav.mouseStartToCenterY = nav.dragStart.y - cf.image.size.y / 2.f;
-	nav.mouseToCenterX = nav.dragStart.x + ImGui::GetMouseDragDelta(0).x - cf.image.size.x / 2.f;
-	nav.mouseToCenterY = nav.dragStart.y + ImGui::GetMouseDragDelta(0).y - cf.image.size.y / 2.f;
+	nav.mouseToCenterX = nav.dragStart.x + delta.x * imgPerLogical.x - cf.image.size.x / 2.f;
+	nav.mouseToCenterY = nav.dragStart.y + delta.y * imgPerLogical.y - cf.image.size.y / 2.f;
 	nav.startAngle = -atan2(nav.mouseStartToCenterY, nav.mouseStartToCenterX);
 	nav.dragAngle = atan2(nav.mouseToCenterY, nav.mouseToCenterX) + nav.startAngle;
 	nav.dragRotation = Complex<double>(cos(nav.dragAngle), sin(nav.dragAngle));

@@ -40,9 +40,9 @@ struct fractalNavigationParameters
 	Complex<double> dragRotation = Complex<double>(0., 0.);
 };
 
-void dragPan(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io);
-void dragZoom(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io);
-void dragRotate(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io);
+void dragPan(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io, const ImVec2& imgPerLogical = ImVec2(1.f, 1.f));
+void dragZoom(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io, const ImVec2& imgPerLogical = ImVec2(1.f, 1.f));
+void dragRotate(clFractal& cf, fractalNavigationParameters& nav, ImGuiIO& io, const ImVec2& imgPerLogical = ImVec2(1.f, 1.f));
 
 cl_double2 imgCoordinateCenterAfterZoom(clFractal& cf, fractalNavigationParameters& nav);
 

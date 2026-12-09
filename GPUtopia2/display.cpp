@@ -1,5 +1,8 @@
 #include "display.h"
 
+#include <glad/glad.h>
+#include <GLFW/glfw3.h>
+
 #include "app_menu.h"
 #include "app_state.h"
 #include "cl_error_window.h"
@@ -87,6 +90,9 @@ namespace
 		if (app.paramExplorer.focusExplorer || app.paramExplorer.focusPreview || app.paramExplorer.textureDirty)
 			hint.needsImmediateNextFrame = true;
 
+		if (app.viewportNeedsRefresh)
+			hint.needsImmediateNextFrame = true;
+
 		const auto now = RenderTimer::Clock::now();
 		double minRunningElapsed = -1.0;
 
@@ -130,6 +136,30 @@ namespace
 
 		return hint;
 	}
+	// Physical framebuffer pixels per logical ImGui unit for the current
+	// window's platform viewport. Queries the viewport's GLFW window directly
+	// so detached multi-viewports on mixed-DPI monitors work as well as the
+	// main window, falling back to io.DisplayFramebufferScale.
+	ImVec2 currentViewportFramebufferScale()
+	{
+		if (const ImGuiViewport* vp = ImGui::GetWindowViewport())
+		{
+			if (auto* win = static_cast<GLFWwindow*>(vp->PlatformHandle))
+			{
+				int winW = 0, winH = 0, fbW = 0, fbH = 0;
+				glfwGetWindowSize(win, &winW, &winH);
+				glfwGetFramebufferSize(win, &fbW, &fbH);
+				if (winW > 0 && winH > 0 && fbW > 0 && fbH > 0)
+				{
+					return ImVec2(
+						static_cast<float>(fbW) / static_cast<float>(winW),
+						static_cast<float>(fbH) / static_cast<float>(winH));
+				}
+			}
+		}
+		const ImVec2 s = ImGui::GetIO().DisplayFramebufferScale;
+		return ImVec2(s.x > 0.0f ? s.x : 1.0f, s.y > 0.0f ? s.y : 1.0f);
+	}
 }
 
 namespace mainView
@@ -151,6 +181,8 @@ namespace mainView
 				app.gpu.setResultCallback(g_gpuWakeCallback);
 		}
 
+		app.viewportNeedsRefresh = false;
+
 		layers::beginFrame(app);
 		scheduler::showCompileModal(app);
 
@@ -161,9 +193,11 @@ namespace mainView
 
 		const clFractal& cf = app.active().cf;
 		// The panels, navigation and compositing all run inside the main view
-		// window: input::handleMouse() measures drags against its cursor
-		// origin, which is where the image is drawn right after it.
-		const bool mainViewVisible = ImGui::Begin((cf.name + "###Main View").c_str(), nullptr, ImGuiWindowFlags_HorizontalScrollbar);
+		// window. NoScrollWithMouse lets the mouse wheel control display zoom
+		// instead of scrolling vertically.
+		const std::string mainViewTitle = input::formatMainViewTitle(cf.name, app.viewportZoomStep);
+		const ImGuiWindowFlags mainViewFlags = ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+		const bool mainViewVisible = ImGui::Begin(mainViewTitle.c_str(), nullptr, mainViewFlags);
 		drawPanels(app, font_mono, focus);
 		layerSync::applyChanges(app);
 		const int resultsConsumed = scheduler::step(app);
@@ -171,22 +205,38 @@ namespace mainView
 		compositor::compositeAndUpload(app);
 		if (mainViewVisible)
 		{
-			input::handleMouse(app);
+			const ImVec2 fbScale = currentViewportFramebufferScale();
+			const ImGuiViewport* vp = ImGui::GetWindowViewport();
+			const ImVec2 vpPos = vp ? vp->Pos : ImVec2(0.0f, 0.0f);
+			const ImVec2 itemPos = ImGui::GetCursorScreenPos();
+			const ImVec2 imgOrigin = input::snapToPhysicalPixel(itemPos, vpPos, fbScale);
+
+			input::handleViewportWheel(app, imgOrigin);
+			const ImVec2 displaySize = input::computeViewportDisplaySize(cf.image.size, app.viewportZoomStep, fbScale);
+			input::handleMouse(app, imgOrigin, displaySize);
+
 			const GLuint mainPreviewTex = paramExplorer::mainViewPreviewTexture(app);
 			const GLuint displayTex = (mainPreviewTex != 0) ? mainPreviewTex : compositor::viewportTexture(app);
-			const ImVec2 imgOrigin = ImGui::GetCursorScreenPos();
-			const ImVec2 imgSize(static_cast<float>(cf.image.size.x), static_cast<float>(cf.image.size.y));
-			ImGui::Image((void*)(intptr_t)displayTex, imgSize);
+			// Reserve an interactive canvas item so LMB viewport panning and
+			// fractal navigation drags never move an undocked main view window.
+			ImGui::InvisibleButton("##main_view_canvas", displaySize, ImGuiButtonFlags_MouseButtonLeft);
+			const ImVec2 imgMax(imgOrigin.x + displaySize.x, imgOrigin.y + displaySize.y);
+			if (displayTex != 0)
+				ImGui::GetWindowDrawList()->AddImage((ImTextureID)(intptr_t)displayTex, imgOrigin, imgMax);
 			if (mainPreviewTex != 0)
-				paramExplorer::drawMainViewPreviewOverlay(app, imgOrigin, imgSize);
+				paramExplorer::drawMainViewPreviewOverlay(app, imgOrigin, displaySize);
 			app.viewportHovered = ImGui::IsItemHovered();
 			focus.note(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows), FocusPanel::MainView);
 		}
 		else
 		{
 			app.viewportHovered = false;
+			app.viewportWheelAccum = 0.0f;
 			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+			{
 				app.dragFromViewport = false;
+				app.viewportPanning = false;
+			}
 		}
 		ImGui::End();
 
