@@ -47,7 +47,8 @@ namespace clipboardOps
 		return j;
 	}
 
-	json serializeColoring(const std::string& fragmentFile, const parameterMaps& params, const float gradientShift)
+	json serializeColoring(const std::string& fragmentFile, const parameterMaps& params,
+		const float gradientShift, const int transferFunction, const color& solidColor)
 	{
 		json j;
 		j["format"] = kFormatColoring;
@@ -55,6 +56,8 @@ namespace clipboardOps
 		j["fragmentFile"] = fragmentFile;
 		j["params"] = params;
 		j["gradientShift"] = Gradient::normalizeShift(gradientShift);
+		j["transferFunction"] = sanitizeColorTransferFunction(transferFunction);
+		j["solidColor"] = clamp(solidColor);
 		return j;
 	}
 
@@ -327,6 +330,11 @@ namespace clipboardOps
 		const std::string file = j.at("fragmentFile").get<std::string>();
 		const parameterMaps params = j.at("params").get<parameterMaps>();
 		const float gradientShift = Gradient::normalizeShift(j.value("gradientShift", 0.f));
+		const int transferFunction = sanitizeColorTransferFunction(
+			j.value("transferFunction", static_cast<int>(ColorTransferFunction::Linear)));
+		const color solidColor = j.contains("solidColor")
+			? clamp(j.at("solidColor").get<color>())
+			: color(0.f, 0.f, 0.f, 1.f);
 
 		if (isInside)
 		{
@@ -334,6 +342,8 @@ namespace clipboardOps
 			L.cf.params.insideColoringParameterMaps = params;
 			L.cf.paramsInsideFile = file;
 			L.cf.insideGradientShift = gradientShift;
+			L.cf.insideTransferFunction = transferFunction;
+			L.cf.insideSolidColor = solidColor;
 		}
 		else
 		{
@@ -341,6 +351,8 @@ namespace clipboardOps
 			L.cf.params.outsideColoringParameterMaps = params;
 			L.cf.paramsOutsideFile = file;
 			L.cf.outsideGradientShift = gradientShift;
+			L.cf.outsideTransferFunction = transferFunction;
+			L.cf.outsideSolidColor = solidColor;
 		}
 		L.markChanged(Change::Code);
 	}
@@ -523,11 +535,11 @@ namespace clipboardOps
 		case FocusPanel::InsideColoring:
 			return CopyStringToClipboard(
 				serializeColoring(L.cf.insideColoringCLFragmentFile, L.cf.params.insideColoringParameterMaps,
-					L.cf.insideGradientShift).dump(4));
+					L.cf.insideGradientShift, L.cf.insideTransferFunction, L.cf.insideSolidColor).dump(4));
 		case FocusPanel::OutsideColoring:
 			return CopyStringToClipboard(
 				serializeColoring(L.cf.outsideColoringCLFragmentFile, L.cf.params.outsideColoringParameterMaps,
-					L.cf.outsideGradientShift).dump(4));
+					L.cf.outsideGradientShift, L.cf.outsideTransferFunction, L.cf.outsideSolidColor).dump(4));
 		case FocusPanel::Mapping:
 			return copyMapping(L.cf.mappings[L.selectedMapping]);
 		case FocusPanel::Gradient:

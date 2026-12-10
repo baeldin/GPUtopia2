@@ -120,6 +120,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE GPUtopia2Core)
 set(ASSET_FILES
     GPUtopia2/segoeui.ttf
     GPUtopia2/DroidSansMono.ttf
+    GPUtopia2/default.clf
 )
 foreach(ASSET ${ASSET_FILES})
     get_filename_component(ASSET_NAME ${ASSET} NAME)

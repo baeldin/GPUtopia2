@@ -84,6 +84,24 @@ int main()
 	int frames = runUntilIdle(app);
 	std::printf("  frames=%d\n", frames);
 	CHECK(app.layers.size() == 1);
+	// Startup loads default.clf (kept named "Untitled" so Save As won't overwrite it).
+	CHECK(L().cf.name == "Untitled");
+	CHECK(L().cf.image.center.x == -0.5 && L().cf.image.center.y == 0.0);
+	CHECK(L().cf.image.zoom == 0.75);
+	CHECK(L().cf.bailout == 128.f);
+	CHECK(L().cf.maxIter == 500);
+	CHECK(L().cf.insideTransferFunction == static_cast<int>(ColorTransferFunction::None));
+	CHECK(L().cf.outsideTransferFunction == static_cast<int>(ColorTransferFunction::Linear));
+	CHECK(L().cf.outsideColoringCLFragmentFile == "clFragments/coloringAlgorithms/smoothMandelbrot.cl");
+	CHECK(L().cf.params.outsideColoringParameterMaps.realParameters.at("bailout").first == 128.0);
+	// Fallback C++ defaults also match the updated default fractal parameters.
+	{
+		const clFractal fallbackDefault;
+		CHECK(fallbackDefault.image.center.x == -0.5 && fallbackDefault.image.center.y == 0.0);
+		CHECK(fallbackDefault.image.zoom == 0.75);
+		CHECK(fallbackDefault.bailout == 128.f);
+		CHECK(fallbackDefault.outsideColoringCLFragmentFile == "clFragments/coloringAlgorithms/smoothMandelbrot.cl");
+	}
 	// a second layer for the scenarios with linked navigation and removal
 	layers::addLayer(app, 0);
 	runUntilIdle(app);
@@ -336,6 +354,7 @@ int main()
 		L().cf.image.size = clSize(1280, 720);
 		L().markChanged(Change::Size);
 		L().cf.maxIter = 200;
+		L().cf.bailout = 4.f;
 		L().cf.image.targetQuality = 14;
 		L().markChanged(Change::Render);
 		using clk = std::chrono::steady_clock;
@@ -1041,6 +1060,233 @@ int main()
 		runUntilIdle(app);
 		const std::vector<color> bothColShiftImg = L().layerImageToFloat();
 		CHECK(meanAbsDiff(gradShiftImg, bothColShiftImg) < 1e-6);
+	}
+
+	std::printf("XIV GPU independent coloring transfer functions\n");
+	{
+		newCLF(app);
+		runUntilIdle(app);
+		// Mandelbrot with debug_gradient.cl (colors by z0.x * colorDensity) for both
+		// inside and outside. Along the real axis (row 16, y = 0):
+		//   span.x = 2.0, center = (0.5, 0.0) => x(col) = col / 32.0 - 0.5
+		//   col 4  -> x = -0.375 (inside, negative)
+		//   col 16 -> x =  0.000 (inside, zero)
+		//   col 20 -> x = +0.125 (inside, positive)
+		//   col 36 -> x = +0.625 (outside, positive)
+		//   col 52 -> x = +1.125 (outside, > 1)
+		L().cf.fractalCLFragmentFile = "clFragments/fractalFormulas/mandelbrot.cl";
+		L().cf.insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/debug_gradient.cl";
+		L().cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/debug_gradient.cl";
+		L().cf.maxIter = 30;
+		L().cf.bailout = 4.f;
+		L().cf.image.size = clSize(64, 32);
+		L().cf.image.center = Complex<double>(0.5, 0.0);
+		L().cf.image.zoom = 2.0;
+		L().cf.image.targetQuality = 1;
+		L().cf.image.updateComplexSubplane();
+		L().cf.image.resetStatus();
+		// Smooth grayscale ramp [0, 399] -> [0, 1] for exact numerical verification.
+		L().cf.gradient = Gradient(400,
+			{ color(0.f, 0.f, 0.f), color(1.f, 1.f, 1.f) },
+			{ 0, 399 });
+		L().cf.gradient.setShift(0.f);
+		L().cf.insideGradientShift = 0.f;
+		L().cf.outsideGradientShift = 0.f;
+		L().cf.insideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+		L().cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+		L().markChanged(Change::Fragments | Change::Size);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+
+		auto cpuTransfer = [](const float x, const int tf) -> float {
+			switch (tf)
+			{
+			default:
+			case 1: return x;
+			case 2: return x * x;
+			case 3: return x * x * x;
+			case 4: return std::sqrt(std::fabs(x));
+			case 5: return std::cbrt(x);
+			case 6: return (x < 88.f) ? std::expm1(x) : 0.f;
+			case 7: return std::copysign(std::log1p(std::fabs(x)), x);
+			case 8: return std::min(std::sin(x), 0x1.fffffep-1f);
+			case 9: return std::min(std::tanh(x), 0x1.fffffep-1f);
+			}
+		};
+		auto cpuLinearR = [&](const float idxIn, const float shift, const int tf) -> float {
+			const float mapped = cpuTransfer(idxIn, tf) - shift;
+			float t = mapped - std::floor(mapped);
+			if (!(t >= 0.f && t < 1.f)) t = 0.f;
+			const int n = L().cf.gradient.fineLength;
+			const float scaled = t * static_cast<float>(n);
+			const float f = std::floor(scaled);
+			const int seg = std::clamp(static_cast<int>(f), 0, n - 1);
+			const float frac = scaled - f;
+			const float c0 = sRGBtoLinear(L().cf.gradient.fineColors[seg].r);
+			const float c1 = sRGBtoLinear(L().cf.gradient.fineColorsEnd[seg].r);
+			return c0 + (c1 - c0) * frac;
+		};
+
+		const int row = 16;
+		const int colsInside[] = { 4, 16, 20 };   // x = -0.375, 0.0, +0.125
+		const int colsOutside[] = { 36, 52 };     // x = +0.625, +1.125
+
+		// 1. Verify all 9 curve transfer functions against CPU reference on inside & outside pixels.
+		for (int tf = static_cast<int>(ColorTransferFunction::Linear);
+			tf < static_cast<int>(ColorTransferFunction::Count); ++tf)
+		{
+			L().cf.insideTransferFunction = tf;
+			L().cf.outsideTransferFunction = tf;
+			L().markChanged(Change::Render);
+			runUntilIdle(app);
+			CHECK(!L().hasError() && L().cf.status.done);
+			const std::vector<color> img = L().layerImageToFloat();
+			for (const int col : colsInside)
+			{
+				const float x = static_cast<float>(col) / 32.f - 0.5f;
+				const color& px = img[row * 64 + col];
+				const float expected = cpuLinearR(x, 0.f, tf);
+				CHECK(std::isfinite(px.r) && std::isfinite(px.g) && std::isfinite(px.b));
+				CHECK(std::fabs(px.r - expected) < 0.01f);
+			}
+			for (const int col : colsOutside)
+			{
+				const float x = static_cast<float>(col) / 32.f - 0.5f;
+				const color& px = img[row * 64 + col];
+				const float expected = cpuLinearR(x, 0.f, tf);
+				CHECK(std::isfinite(px.r) && std::isfinite(px.g) && std::isfinite(px.b));
+				CHECK(std::fabs(px.r - expected) < 0.01f);
+			}
+		}
+
+		// 2. Verify inside and outside transfer functions are independent, including with shifts.
+		L().cf.insideTransferFunction = static_cast<int>(ColorTransferFunction::Sqrt);
+		L().cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::Cube);
+		L().cf.insideGradientShift = 0.25f;
+		L().cf.outsideGradientShift = 0.40f;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			for (const int col : colsInside)
+			{
+				const float x = static_cast<float>(col) / 32.f - 0.5f;
+				const float expected = cpuLinearR(x, 0.25f, static_cast<int>(ColorTransferFunction::Sqrt));
+				CHECK(std::fabs(img[row * 64 + col].r - expected) < 0.01f);
+			}
+			for (const int col : colsOutside)
+			{
+				const float x = static_cast<float>(col) / 32.f - 0.5f;
+				const float expected = cpuLinearR(x, 0.40f, static_cast<int>(ColorTransferFunction::Cube));
+				CHECK(std::fabs(img[row * 64 + col].r - expected) < 0.01f);
+			}
+		}
+
+		// 3. Large positive index: Tanh saturates at right end of gradient (White, NOT wrapping to Red),
+		//    and Exp (> 88) stays finite without NaN/Inf.
+		L().cf.gradient = Gradient(400,
+			{ color(1.f, 1.f, 1.f), color(1.f, 0.f, 0.f),
+			  color(1.f, 0.f, 0.f), color(0.f, 1.f, 0.f),
+			  color(0.f, 1.f, 0.f), color(0.f, 0.f, 1.f),
+			  color(0.f, 0.f, 1.f), color(1.f, 1.f, 1.f) },
+			{ 0, 0, 100, 100, 200, 200, 300, 300 });
+		L().cf.insideGradientShift = 0.f;
+		L().cf.outsideGradientShift = 0.f;
+		L().cf.params.outsideColoringParameterMaps.realParameters["colorDensity"].first = 200.0;
+		L().cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::Tanh);
+		L().cf.insideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			const color& px = img[row * 64 + 36]; // x = 0.625 * 200 = 125 -> tanh saturates at 1- (white)
+			CHECK(px.r > 0.8f && px.g > 0.8f && px.b > 0.8f);
+		}
+
+		L().cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::Exp);
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			const color& px = img[row * 64 + 36]; // x = 125 > 88 -> guarded finite (red)
+			CHECK(std::isfinite(px.r) && std::isfinite(px.g) && std::isfinite(px.b));
+			CHECK(px.r > 0.8f && px.g < 0.1f && px.b < 0.1f);
+		}
+
+		// 4. TransferFunction::None renders the pickable solid RGBA color independently
+		//    for inside and outside (premultiplied linear light, unaffected by index or shift).
+		L().cf.params.outsideColoringParameterMaps.realParameters["colorDensity"].first = 1.0;
+		L().cf.insideGradientShift = 0.37f;
+		L().cf.outsideGradientShift = 0.61f;
+		L().cf.insideTransferFunction = static_cast<int>(ColorTransferFunction::None);
+		L().cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+		const color insideSolid(0.25f, 0.5f, 0.75f, 0.5f);
+		L().cf.insideSolidColor = insideSolid;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			// imgProcessing un-premultiplies back to straight linear RGBA16F.
+			const float expR = sRGBtoLinear(insideSolid.r);
+			const float expG = sRGBtoLinear(insideSolid.g);
+			const float expB = sRGBtoLinear(insideSolid.b);
+			const float expA = insideSolid.a;
+			for (const int col : colsInside)
+			{
+				const color& px = img[row * 64 + col];
+				CHECK(std::fabs(px.r - expR) < 0.01f);
+				CHECK(std::fabs(px.g - expG) < 0.01f);
+				CHECK(std::fabs(px.b - expB) < 0.01f);
+				CHECK(std::fabs(px.a - expA) < 0.01f);
+			}
+			// Outside still uses the 4-band gradient (Linear, shifted by 0.61:
+			// col 36 -> x=0.625, 0.625 - 0.61 = 0.015 -> red).
+			const color& outPx = img[row * 64 + 36];
+			CHECK(outPx.r > 0.8f && outPx.g < 0.1f && outPx.b < 0.1f && outPx.a > 0.99f);
+		}
+
+		// Independent outside solid color (opaque green-ish) + transparent inside solid color (a = 0).
+		L().cf.insideSolidColor = color(1.f, 0.5f, 0.25f, 0.f);
+		L().cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::None);
+		const color outsideSolid(0.f, 0.8f, 0.2f, 1.f);
+		L().cf.outsideSolidColor = outsideSolid;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			for (const int col : colsInside)
+			{
+				const color& px = img[row * 64 + col];
+				CHECK(px.r == 0.f && px.g == 0.f && px.b == 0.f && px.a == 0.f);
+			}
+			const float expR = sRGBtoLinear(outsideSolid.r);
+			const float expG = sRGBtoLinear(outsideSolid.g);
+			const float expB = sRGBtoLinear(outsideSolid.b);
+			for (const int col : colsOutside)
+			{
+				const color& px = img[row * 64 + col];
+				CHECK(std::fabs(px.r - expR) < 0.01f);
+				CHECK(std::fabs(px.g - expG) < 0.01f);
+				CHECK(std::fabs(px.b - expB) < 0.01f);
+				CHECK(std::fabs(px.a - 1.f) < 0.01f);
+			}
+		}
+
+		// Opaque black solid color (0, 0, 0, 1) writes alpha = 1.
+		L().cf.insideSolidColor = color(0.f, 0.f, 0.f, 1.f);
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			const color& px = img[row * 64 + 16];
+			CHECK(px.r == 0.f && px.g == 0.f && px.b == 0.f && std::fabs(px.a - 1.f) < 0.01f);
+		}
 	}
 
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);

@@ -1,7 +1,7 @@
 # case: test_enum_out_of_range
 # fractal: ../tests/fragments/enum_out_of_range.cl
 # inside: clFragments/coloringAlgorithms/gaussian_integer.cl
-# outside: clFragments/coloringAlgorithms/by_iteration.cl
+# outside: clFragments/coloringAlgorithms/smoothMandelbrot.cl
 # useDouble: 0, mode: 0
 # makeCLCode: failed
 # fragment status: fractal=8 inside=0 outside=0

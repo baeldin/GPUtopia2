@@ -249,7 +249,7 @@
     <None Include="vertex_shader.glsl" />
   </ItemGroup>
   <ItemGroup>
-    <Text Include="clFragments\coloringAlgorithms\smoothMandelbroth.cl" />
+    <Text Include="clFragments\coloringAlgorithms\smoothMandelbrot.cl" />
   </ItemGroup>
   <ItemGroup>
     <Image Include="lincatea_256.ico" />

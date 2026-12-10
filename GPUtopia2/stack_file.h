@@ -45,4 +45,10 @@ namespace stackFile
 
 	// Called by layers::beginFrame() before it binds the active layer.
 	void applyRequest(AppState& app);
+
+	// Load `path` (default: "default.clf" in the working directory) into `app`
+	// as the initial startup stack named "Untitled", recording step 0.
+	// Returns false if missing or unreadable so callers can fall back to a
+	// fresh default FractalLayer.
+	bool loadStartupFile(AppState& app, const std::string& path = "default.clf");
 }

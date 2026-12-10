@@ -58,6 +58,8 @@ std::string buildSpecializationFlags(const clFractal& cf)
     std::string flags;
     flags += " -DSPEC_FRACTAL_MODE=" + std::to_string(cf.mode);
     flags += " -DSPEC_FLAME_POINT_SELECTION=" + std::to_string(cf.flamePointSelection);
+    flags += " -DSPEC_INSIDE_TRANSFER=" + std::to_string(sanitizeColorTransferFunction(cf.insideTransferFunction));
+    flags += " -DSPEC_OUTSIDE_TRANSFER=" + std::to_string(sanitizeColorTransferFunction(cf.outsideTransferFunction));
     auto addEnums = [&](const char* prefix, const parameterMapEnum& m) {
         for (const auto& [name, entry] : m)
         {
@@ -262,7 +264,25 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
         Gradient::wrapShift(cf.gradient.shift + cf.outsideGradientShift)
     };
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::GRADIENT_SHIFT), gradientShift, "gradient_shift", cf.verbosity);
-    ls.fractalKernel.argumentCount = 14;
+    const cl_int2 transferFunc = {
+        static_cast<cl_int>(sanitizeColorTransferFunction(cf.insideTransferFunction)),
+        static_cast<cl_int>(sanitizeColorTransferFunction(cf.outsideTransferFunction))
+    };
+    err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::TRANSFER_FUNC), transferFunc, "transfer_func", cf.verbosity);
+    auto toPremulLinear = [](const color& c) -> cl_float4 {
+        const float a = clamp(c.a);
+        return {
+            sRGBtoLinear(c.r) * a,
+            sRGBtoLinear(c.g) * a,
+            sRGBtoLinear(c.b) * a,
+            a
+        };
+    };
+    const cl_float4 insideSolidColor = toPremulLinear(cf.insideSolidColor);
+    const cl_float4 outsideSolidColor = toPremulLinear(cf.outsideSolidColor);
+    err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::INSIDE_SOLID_COLOR), insideSolidColor, "inside_solid_color", cf.verbosity);
+    err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::OUTSIDE_SOLID_COLOR), outsideSolidColor, "outside_solid_color", cf.verbosity);
+    ls.fractalKernel.argumentCount = 17;
     // the image kernel reads and writes the same buffers
     setReusedBufferArgument(ls.imgKernel.kernel, 0, ls.imgIntRGBABuffer, "intImgBuffer", cf.verbosity);
     setReusedBufferArgument(ls.imgKernel.kernel, 2, ls.imgHalfBuffer, "imgHalfColorValues", cf.verbosity);

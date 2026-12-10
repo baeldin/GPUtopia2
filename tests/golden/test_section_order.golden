@@ -1,7 +1,7 @@
 # case: test_section_order
 # fractal: ../tests/fragments/section_order.cl
 # inside: clFragments/coloringAlgorithms/gaussian_integer.cl
-# outside: clFragments/coloringAlgorithms/by_iteration.cl
+# outside: clFragments/coloringAlgorithms/smoothMandelbrot.cl
 # useDouble: 0, mode: 0
 # makeCLCode: failed
 # fragment status: fractal=9 inside=0 outside=0

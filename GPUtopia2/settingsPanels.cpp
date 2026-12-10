@@ -84,6 +84,52 @@ namespace
 		}
 	}
 
+	void drawColoringTransferFunction(int& transferFunction, color& solidColor, FractalLayer& L,
+		bool& colorModified, const char* transferTooltip, const char* solidColorTooltip)
+	{
+		int current = sanitizeColorTransferFunction(transferFunction);
+		if (ImGui::Combo("Transfer Function", &current, colorTransferFunctionNames,
+			static_cast<int>(ColorTransferFunction::Count)))
+		{
+			if (current != transferFunction)
+			{
+				transferFunction = current;
+				L.markChanged(Change::Render);
+			}
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("%s", transferTooltip);
+
+		if (sanitizeColorTransferFunction(transferFunction) == static_cast<int>(ColorTransferFunction::None))
+		{
+			color solidEdit = solidColor;
+			const ImGuiColorEditFlags colorFlags =
+				ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf;
+			if (ImGui::ColorEdit4("Solid Color", &solidEdit.r, colorFlags))
+			{
+				solidEdit = clamp(solidEdit);
+				if (!(solidEdit == solidColor))
+				{
+					solidColor = solidEdit;
+					colorModified = true;
+					L.markChanged(Change::Render | Change::NoHistory);
+				}
+			}
+			if (ImGui::IsItemDeactivatedAfterEdit() && colorModified)
+			{
+				L.historyDirty = true;
+				colorModified = false;
+			}
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("%s", solidColorTooltip);
+		}
+		if (colorModified && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+		{
+			L.historyDirty = true;
+			colorModified = false;
+		}
+	}
+
 	// One widget per parameter, grouped by type: int, real, complex, enum.
 	// 1D (int, real) and 2D (complex) parameters pop up a small explorer icon
 	// beside them when edited, hovered, or currently explored.
@@ -172,19 +218,28 @@ bool insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 	clFractal& cf = L.cf;
 	bool focused = false;
 	static bool shiftSliderModified = false;
+	static bool solidColorModified = false;
 	if (beginFragmentPanel("Inside", "Load Coloring Algorithm", cf.insideColoringCLFragmentFile, L))
 	{
+		drawColoringTransferFunction(cf.insideTransferFunction, cf.insideSolidColor, L, solidColorModified,
+			"Remap the inside coloring index before looking up the gradient, or choose None for a solid color.\nIndependent of outside coloring.",
+			"Solid RGBA color used for inside pixels when Transfer Function is None.");
+		const bool isSolid = sanitizeColorTransferFunction(cf.insideTransferFunction) ==
+			static_cast<int>(ColorTransferFunction::None);
+		ImGui::BeginDisabled(isSolid);
 		drawColoringGradientShift(cf.insideGradientShift, L, shiftSliderModified,
 			"Shift the gradient cyclically (0.0 to 1.0) for inside coloring only.\nIndependent of the Gradient panel's shift.\nCtrl+click to enter an exact value.");
+		ImGui::EndDisabled();
 		ImGui::Text("Parameters");
 		if (drawParameterWidgets(L, ParamSection::Inside, cf.params.insideColoringParameterMaps, explorer))
 			L.markChanged(Change::Render);
 		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	}
-	else if (shiftSliderModified && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+	else if ((shiftSliderModified || solidColorModified) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
 	{
 		L.historyDirty = true;
 		shiftSliderModified = false;
+		solidColorModified = false;
 	}
 	ImGui::End();
 	return focused;
@@ -195,19 +250,28 @@ bool outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 	clFractal& cf = L.cf;
 	bool focused = false;
 	static bool shiftSliderModified = false;
+	static bool solidColorModified = false;
 	if (beginFragmentPanel("Outside", "Load Coloring Algorithm", cf.outsideColoringCLFragmentFile, L))
 	{
+		drawColoringTransferFunction(cf.outsideTransferFunction, cf.outsideSolidColor, L, solidColorModified,
+			"Remap the outside coloring index before looking up the gradient, or choose None for a solid color.\nIndependent of inside coloring.",
+			"Solid RGBA color used for outside pixels when Transfer Function is None.");
+		const bool isSolid = sanitizeColorTransferFunction(cf.outsideTransferFunction) ==
+			static_cast<int>(ColorTransferFunction::None);
+		ImGui::BeginDisabled(isSolid);
 		drawColoringGradientShift(cf.outsideGradientShift, L, shiftSliderModified,
 			"Shift the gradient cyclically (0.0 to 1.0) for outside coloring only.\nIndependent of the Gradient panel's shift.\nCtrl+click to enter an exact value.");
+		ImGui::EndDisabled();
 		ImGui::Text("Parameters");
 		if (drawParameterWidgets(L, ParamSection::Outside, cf.params.outsideColoringParameterMaps, explorer))
 			L.markChanged(Change::Render);
 		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	}
-	else if (shiftSliderModified && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+	else if ((shiftSliderModified || solidColorModified) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
 	{
 		L.historyDirty = true;
 		shiftSliderModified = false;
+		solidColorModified = false;
 	}
 	ImGui::End();
 	return focused;

@@ -138,18 +138,19 @@ struct clFractalImage
 {
 	clSize size = { 1280, 720 };
 	double aspectRatio = (double)size.x / (double)size.y;
-	Complex<double> center = Complex<double>(0., 0.);
-	Complex<double> span = Complex<double>(4., 4. / aspectRatio);
+	Complex<double> center = Complex<double>(-0.5, 0.);
+	Complex<double> span = Complex<double>(4. / 0.75, 4. / 0.75 / aspectRatio);
 	// cl_float4 complexSubplane = { 0.f, 0.f, 4.f, 4.f / aspectRatio };
 	int targetQuality = 3;
 	uint32_t currentQuality = 0;
-	double zoom = 1.;
+	double zoom = 0.75;
 	float angle = 0.f;
 	uint32_t current_sample_count = 0;
 	uint32_t target_sample_count = 1;
 	uint32_t next_update_sample_count = 1;
 	clFractalImage() {
 		aspectRatio = (double)size.x / (double)size.y;
+		updateComplexSubplane();
 	}
 	void updateComplexSubplane();
 	void resetStatus() {
@@ -246,6 +247,37 @@ inline const bool operator==(const flameRenderSettings& lhs, const flameRenderSe
 
 inline const bool operator!=(const flameRenderSettings& lhs, const flameRenderSettings& rhs) { return !(lhs == rhs); }
 
+// Transfer function applied to the coloring index before gradient shift and wrap.
+// Stored as integer values in .clf / clipboard JSON.
+enum class ColorTransferFunction : int
+{
+	None = 0,
+	Linear = 1,
+	Sqr = 2,
+	Cube = 3,
+	Sqrt = 4,
+	CubeRoot = 5,
+	Exp = 6,
+	Log = 7,
+	Sine = 8,
+	Tanh = 9,
+	Count
+};
+
+inline const char* const colorTransferFunctionNames[] = {
+	"None", "Linear", "Sqr", "Cube", "Sqrt", "Cube Root", "Exp", "Log", "Sine", "Tanh"
+};
+static_assert(sizeof(colorTransferFunctionNames) / sizeof(colorTransferFunctionNames[0]) ==
+	static_cast<size_t>(ColorTransferFunction::Count),
+	"colorTransferFunctionNames must stay in step with ColorTransferFunction");
+
+inline int sanitizeColorTransferFunction(const int value)
+{
+	if (value >= 0 && value < static_cast<int>(ColorTransferFunction::Count))
+		return value;
+	return static_cast<int>(ColorTransferFunction::Linear);
+}
+
 class gradientContainer;
 
 class clFractalContainer
@@ -260,12 +292,16 @@ public:
 	bool useDouble = false;
 	int mode = 0;
 	int maxIter = 100;
-	float bailout = 4.f;
+	float bailout = 128.f;
 	flameRenderSettings frs;
 	int flamePointSelection = 0;
 	int flameWarmup = 0;
 	float insideGradientShift = 0.f;
 	float outsideGradientShift = 0.f;
+	int insideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+	int outsideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+	color insideSolidColor = color(0.f, 0.f, 0.f, 1.f);
+	color outsideSolidColor = color(0.f, 0.f, 0.f, 1.f);
 	gradientContainer gradCont;
 	clFractalContainer() {};
 
@@ -274,7 +310,9 @@ public:
 		insideColoringCLfragmentFile, mappings,
 		useDouble, mode, maxIter, bailout, frs,
 		flamePointSelection, flameWarmup,
-		insideGradientShift, outsideGradientShift, gradCont)
+		insideGradientShift, outsideGradientShift,
+		insideTransferFunction, outsideTransferFunction,
+		insideSolidColor, outsideSolidColor, gradCont)
 };
 
 // Fractal class that holds parameters, names of the code fragmens, and the full
@@ -287,7 +325,7 @@ public:
 	clFractalImage image;
 	Gradient gradient = volcano_under_a_glacier2;
 	std::string fractalCLFragmentFile = "clFragments/fractalFormulas/mandelbrot.cl";
-	std::string outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_iteration.cl";
+	std::string outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/smoothMandelbrot.cl";
 	std::string insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/gaussian_integer.cl";
 	std::vector<MappingSlot> mappings;
 	std::string fullCLcode = "";
@@ -299,7 +337,7 @@ public:
 	bool useDouble = false;
 	int mode = 0;
 	int maxIter = 100;
-	float bailout = 4.f;
+	float bailout = 128.f;
 	int samples_per_kernel_run = 1;
 	// brightness, gamma, vibrancy
 	flameRenderSettings frs = { 4.f, 2.f, 1.f };
@@ -307,6 +345,10 @@ public:
 	cl_int flameWarmup = 0;
 	float insideGradientShift = 0.f;
 	float outsideGradientShift = 0.f;
+	int insideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+	int outsideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+	color insideSolidColor = color(0.f, 0.f, 0.f, 1.f);
+	color outsideSolidColor = color(0.f, 0.f, 0.f, 1.f);
 	clFractalStatus status;
 	uint32_t verbosity = 0;
 	clFractal() {}
@@ -370,6 +412,10 @@ public:
 		cfc.flameWarmup = this->flameWarmup;
 		cfc.insideGradientShift = Gradient::normalizeShift(this->insideGradientShift);
 		cfc.outsideGradientShift = Gradient::normalizeShift(this->outsideGradientShift);
+		cfc.insideTransferFunction = sanitizeColorTransferFunction(this->insideTransferFunction);
+		cfc.outsideTransferFunction = sanitizeColorTransferFunction(this->outsideTransferFunction);
+		cfc.insideSolidColor = clamp(this->insideSolidColor);
+		cfc.outsideSolidColor = clamp(this->outsideSolidColor);
 		cfc.gradCont = this->gradient.toExport();
 		return cfc;
 	}

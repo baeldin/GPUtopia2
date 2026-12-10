@@ -261,11 +261,13 @@ namespace layers
 
 	void beginFrame(AppState& app)
 	{
-		// Start with a single layer. (A second default layer on top of it used
-		// to hide every edit made to the selected one below.)
+		// Start with default.clf when present in the working directory,
+		// otherwise fall back to a single default layer.
 		if (app.layers.empty()) {
-			app.layers.push_back(std::make_unique<FractalLayer>());
-			logErr(LogLevel::Trace) << "[LAYERS] Created default layer 0\n";
+			if (!stackFile::loadStartupFile(app)) {
+				app.layers.push_back(std::make_unique<FractalLayer>());
+				logErr(LogLevel::Trace) << "[LAYERS] Created default layer 0\n";
+			}
 		}
 
 		// Deferred layer/group removal (safe: before binding references).

@@ -325,7 +325,7 @@
     </None>
   </ItemGroup>
   <ItemGroup>
-    <Text Include="clFragments\coloringAlgorithms\smoothMandelbroth.cl">
+    <Text Include="clFragments\coloringAlgorithms\smoothMandelbrot.cl">
       <Filter>OpenCL Files\coloring</Filter>
     </Text>
   </ItemGroup>

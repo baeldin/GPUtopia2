@@ -60,6 +60,9 @@ enum class FractalKernelArg : int {
     FRACTAL_MODE = 11,
     BAND_INFO = 12,
     GRADIENT_SHIFT = 13,
+    TRANSFER_FUNC = 14,
+    INSIDE_SOLID_COLOR = 15,
+    OUTSIDE_SOLID_COLOR = 16,
     // Add any further indices here if needed.
 };
 

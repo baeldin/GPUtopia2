@@ -1,0 +1,153 @@
+{
+    "format": "GPUtopia2 layer stack",
+    "version": 3,
+    "activeLayer": 0,
+    "layers": [
+        {
+            "name": "Layer 0",
+            "visible": true,
+            "opacity": 1.0,
+            "blend": "Normal",
+            "linkedNavigation": true,
+            "fractal": {
+                "params": {
+                    "fractalParameterMaps": {
+                        "integerParameters": {},
+                        "boolParameters": {},
+                        "realParameters": {},
+                        "complexParameters": {
+                            "exponent": [
+                                {
+                                    "x": 2.0,
+                                    "y": 0.0
+                                },
+                                0
+                            ]
+                        },
+                        "enumParameters": {
+                            "test": [
+                                {
+                                    "value": 0,
+                                    "labels": [
+                                        "Two",
+                                        "Three",
+                                        "ExponentArgument"
+                                    ]
+                                },
+                                1
+                            ]
+                        }
+                    },
+                    "outsideColoringParameterMaps": {
+                        "integerParameters": {},
+                        "boolParameters": {},
+                        "realParameters": {
+                            "bailout": [
+                                128.0,
+                                5
+                            ],
+                            "colorDensity": [
+                                2.0,
+                                3
+                            ],
+                            "power": [
+                                2.0,
+                                4
+                            ]
+                        },
+                        "complexParameters": {},
+                        "enumParameters": {}
+                    },
+                    "insideColoringParameterMaps": {
+                        "integerParameters": {},
+                        "boolParameters": {},
+                        "realParameters": {
+                            "colorDensity": [
+                                1.0,
+                                2
+                            ]
+                        },
+                        "complexParameters": {},
+                        "enumParameters": {}
+                    }
+                },
+                "image": {
+                    "center": {
+                        "x": -0.5,
+                        "y": 0.0
+                    },
+                    "zoom": 0.75,
+                    "angle": 0.0,
+                    "size": {
+                        "x": 1280,
+                        "y": 720
+                    },
+                    "targetQuality": 3,
+                    "span": {
+                        "x": 5.333333333333333,
+                        "y": 3.0
+                    }
+                },
+                "fractalCLfragmentFile": "clFragments/fractalFormulas/mandelbrot.cl",
+                "outsideColoringCLfragmentFile": "clFragments/coloringAlgorithms/smoothMandelbrot.cl",
+                "insideColoringCLfragmentFile": "clFragments/coloringAlgorithms/gaussian_integer.cl",
+                "mappings": [],
+                "useDouble": false,
+                "mode": 0,
+                "maxIter": 500,
+                "bailout": 128.0,
+                "frs": {
+                    "brightness": 4.0,
+                    "gamma": 2.0,
+                    "vibrancy": 1.0,
+                    "gammaThreshold": 0.009999999776482582,
+                    "highlightPower": 0.0
+                },
+                "flamePointSelection": 0,
+                "flameWarmup": 0,
+                "insideGradientShift": 0.0,
+                "outsideGradientShift": 0.0,
+                "insideTransferFunction": 0,
+                "outsideTransferFunction": 1,
+                "insideSolidColor": {
+                    "r": 0.0,
+                    "g": 0.0,
+                    "b": 0.0,
+                    "a": 1.0
+                },
+                "outsideSolidColor": {
+                    "r": 0.0,
+                    "g": 0.0,
+                    "b": 0.0,
+                    "a": 1.0
+                },
+                "gradCont": {
+                    "name": "Unnamed Gradient",
+                    "length": 400,
+                    "colors": [
+                        16777197,
+                        13478226,
+                        0,
+                        591693,
+                        855453,
+                        5278714,
+                        12975604
+                    ],
+                    "indices": [
+                        0,
+                        33,
+                        122,
+                        152,
+                        199,
+                        286,
+                        376
+                    ],
+                    "alphas": [],
+                    "nodeGroups": [],
+                    "groups": [],
+                    "shift": 0.0
+                }
+            }
+        }
+    ]
+}

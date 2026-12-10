@@ -75,8 +75,8 @@ color4 toColor4(const float4 color)
 color4 getColor(__constant const float4* colors, const float idxIn, const int nColors)
 {
 	float t = idxIn - floor(idxIn);
-	// Guard against tiny negative idxIn rounding to 1.0f in FP32.
-	if (t >= 1.f || t < 0.f)
+	// Guard against tiny negative idxIn rounding to 1.0f in FP32, or NaN/Inf.
+	if (!(t >= 0.f && t < 1.f))
 		t = 0.f;
 	const float scaled = t * (float)nColors;
 	const float f = floor(scaled);
@@ -86,11 +86,52 @@ color4 getColor(__constant const float4* colors, const float idxIn, const int nC
 	return toColor4(c);
 }
 
+// Transfer functions applied to the coloring index before gradient shift and wrap:
+// 0 = None (solid color), 1 = Linear, 2 = Sqr, 3 = Cube, 4 = Sqrt, 5 = CubeRoot,
+// 6 = Exp, 7 = Log, 8 = Sine, 9 = Tanh.
+float applyColorTransfer(const float x, const int transfer)
+{
+	switch (transfer)
+	{
+	default:
+	case 1: // Linear
+		return x;
+	case 2: // Sqr
+		return x * x;
+	case 3: // Cube
+		return x * x * x;
+	case 4: // Sqrt
+		return sqrt(fabs(x));
+	case 5: // CubeRoot
+		return cbrt(x);
+	case 6: // Exp
+		return (x < 88.f) ? expm1(x) : 0.f;
+	case 7: // Log: log(x + 1) for x >= 0, odd C^1 extension for x < 0
+		return copysign(log1p(fabs(x)), x);
+	case 8: // Sine
+		return fmin(sin(x), 0x1.fffffep-1f);
+	case 9: // Tanh
+		return fmin(tanh(x), 0x1.fffffep-1f);
+	}
+}
+
 // Shift-aware gradient lookup: shifts the gradient right by `shift` in [0, 1)
 // so index `idxIn` samples at `idxIn - shift` (wrapping periodically).
 color4 getColorShifted(__constant const float4* colors, const float idxIn, const int nColors, const float shift)
 {
 	return getColor(colors, idxIn - shift, nColors);
+}
+
+// Transfer- and shift-aware gradient lookup: when `transfer == 0` (None), returns
+// the pre-linearized premultiplied `solidColor` directly; otherwise applies the
+// coloring transfer function to `idxIn`, shifts the gradient right by `shift` in
+// [0, 1), and wraps periodically.
+color4 getColorMapped(__constant const float4* colors, const float idxIn, const int nColors,
+	const float shift, const int transfer, const float4 solidColor)
+{
+	if (transfer == 0) // None (solid color)
+		return toColor4(solidColor);
+	return getColor(colors, applyColorTransfer(idxIn, transfer) - shift, nColors);
 }
 
 #ifdef FLAME

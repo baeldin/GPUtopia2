@@ -1,7 +1,7 @@
 # case: test_mapping_missing_section
 # fractal: clFragments/fractalFormulas/mandelbrot.cl
 # inside: clFragments/coloringAlgorithms/gaussian_integer.cl
-# outside: clFragments/coloringAlgorithms/by_iteration.cl
+# outside: clFragments/coloringAlgorithms/smoothMandelbrot.cl
 # mapping[0]: ../tests/fragments/mapping_missing_section.cl
 # useDouble: 0, mode: 0
 # makeCLCode: failed

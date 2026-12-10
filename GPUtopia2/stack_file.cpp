@@ -1,6 +1,8 @@
 #include "stack_file.h"
 
 #include <algorithm>
+#include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -308,6 +310,31 @@ namespace stackFile
 			app.compositeDirty = true;
 			break;
 		}
+		}
+	}
+
+	bool loadStartupFile(AppState& app, const std::string& path)
+	{
+		std::ifstream inFile(path);
+		if (!inFile.good())
+			return false;
+		std::stringstream strStream;
+		strStream << inFile.rdbuf();
+		try
+		{
+			StackSnapshot stack = fromJson(json::parse(strStream.str()), "Untitled");
+			setLayerStack(app, stack, stack.activeKey);
+			app.layers[app.activeLayer]->markChanged(Change::Size | Change::NoHistory);
+			app.history.recordRequested = true;
+			logErr(LogLevel::Trace) << "[FILE] loaded startup file " << path
+				<< " (" << app.layers.size() << " layer(s))\n";
+			return true;
+		}
+		catch (const std::exception& e)
+		{
+			logErr(LogLevel::Warn) << "[FILE] could not load startup file " << path
+				<< ": " << e.what() << "\n";
+			return false;
 		}
 	}
 }
