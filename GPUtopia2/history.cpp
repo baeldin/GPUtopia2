@@ -124,6 +124,19 @@ void setLayerStack(AppState& app, const StackSnapshot& stack, uint64_t selectKey
 	app.selectedGroupId = 0;
 	if (stack.selectedGroupId != 0 && layers::findGroup(app, stack.selectedGroupId) != nullptr)
 		app.selectedGroupId = stack.selectedGroupId;
+	if (!app.layers.empty())
+	{
+		const uint64_t activeKey = app.layers[app.activeLayer]->historyKey;
+		const bool keepMulti = (app.selectedGroupId == 0 && app.selectedLayerKeys.size() > 1 &&
+			std::find(app.selectedLayerKeys.begin(), app.selectedLayerKeys.end(), activeKey) != app.selectedLayerKeys.end());
+		if (!keepMulti)
+			app.selectedLayerKeys = { activeKey };
+		layers::sanitizeSelection(app);
+	}
+	else
+	{
+		app.selectedLayerKeys.clear();
+	}
 	app.blueNoiseDither = stack.blueNoiseDither;
 	app.compositeDirty = true;
 }

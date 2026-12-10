@@ -57,6 +57,7 @@ set(CORE_SOURCES
     GPUtopia2/stack_file.cpp
     GPUtopia2/imageSettings.cpp
     GPUtopia2/info.cpp
+    GPUtopia2/multi_edit.cpp
     GPUtopia2/param_explorer.cpp
     GPUtopia2/sampling.cpp
     GPUtopia2/selectFile.cpp
@@ -244,6 +245,12 @@ if(GPUTOPIA2_BUILD_TESTS)
     add_executable(viewport_input_test tests/viewport_input_test.cpp)
     target_link_libraries(viewport_input_test PRIVATE GPUtopia2Core)
     add_test(NAME viewport_input COMMAND viewport_input_test)
+
+    # Multi-layer selection, fragment/mapping matching, shared values, and numeric parsing tests
+    add_executable(multi_edit_test tests/multi_edit_test.cpp)
+    target_link_libraries(multi_edit_test PRIVATE GPUtopia2Core)
+    add_test(NAME multi_edit COMMAND multi_edit_test)
+    set_tests_properties(multi_edit PROPERTIES SKIP_RETURN_CODE 77)
 
     add_custom_target(update-fragment-goldens
         COMMAND fragment_golden_test ${FRAGMENT_GOLDEN_DIR} --update

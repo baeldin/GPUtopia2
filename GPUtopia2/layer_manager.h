@@ -36,6 +36,21 @@ namespace layers
 	// True if the layer is visible and, when in a group, its group is visible too.
 	bool isEffectivelyVisible(const AppState& app, const FractalLayer& layer);
 
+	// Layer multi-selection helpers (operate on app.selectedLayerKeys / activeLayer).
+	// Select a single fractal layer, clearing any multi-selection and group selection.
+	void selectSingleLayer(AppState& app, int layerIndex);
+	// Shift+click behavior: toggle `layerIndex` in the multi-layer selection.
+	// Keeps at least one layer selected and updates activeLayer when needed.
+	void toggleLayerSelection(AppState& app, int layerIndex);
+	// True if `layerIndex` is currently highlighted as selected in the Layers window.
+	bool isLayerSelected(const AppState& app, int layerIndex);
+	// Drop stale/duplicate keys from app.selectedLayerKeys and guarantee that
+	// app.layers[app.activeLayer]->historyKey is included when layers exist.
+	void sanitizeSelection(AppState& app);
+	// Resolve the current frame's selected layer pointers (stack order, non-empty
+	// whenever app.layers is non-empty; single {frameLayer} when a group is selected).
+	std::vector<FractalLayer*> resolveSelectedLayers(AppState& app);
+
 	// Create the default layer on the first frame, drop layers/groups flagged
 	// for removal, clamp the active index and run per-layer startup (imgKernel
 	// compilation and the initial CL code generation).

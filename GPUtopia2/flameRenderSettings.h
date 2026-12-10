@@ -11,7 +11,9 @@
 #include "gradient.h"
 #include "display.h"
 
+#include <vector>
+
 struct FractalLayer;
 
-// Edits go to L.cf and are marked on L as Change:: flags.
-bool flameRenderSettingsWindow(FractalLayer& L);
+// Edits apply to all selected layers and are marked with Change:: flags.
+bool flameRenderSettingsWindow(const std::vector<FractalLayer*>& selected);

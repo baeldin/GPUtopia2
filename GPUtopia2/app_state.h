@@ -115,6 +115,10 @@ struct AppState
 	std::vector<std::unique_ptr<FractalLayer>> layers;
 	std::vector<LayerGroup> groups;
 	int activeLayer = 0;
+	// Stable historyKeys of all currently selected fractal layers when
+	// selectedGroupId == 0. Always contains app.layers[activeLayer]->historyKey
+	// after sanitization; size > 1 enables multi-layer editing in settings panels.
+	std::vector<uint64_t> selectedLayerKeys;
 	// Non-zero when a group row is selected in the Layers window. Toolbar
 	// actions target the group while activeLayer / frameLayer stay bound to
 	// the last selected fractal layer so settings panels keep working.
@@ -123,10 +127,16 @@ struct AppState
 	// the Layers window changes activeLayer, but the rest of the frame keeps
 	// working on the layer it began with; the switch takes effect next frame.
 	FractalLayer* frameLayer = nullptr;
+	// The selected fractal layers as of the start of the frame (always non-empty
+	// after layers::beginFrame(), and contains frameLayer). When selectedGroupId != 0
+	// this holds only { frameLayer }.
+	std::vector<FractalLayer*> frameSelectedLayers;
 	// True for the frame that starts on a different layer than the last one.
 	// Panels that cache layer state in statics must resync when this is set,
 	// or they write the previous layer's values into the new one.
 	bool layerChanged = false;
+	// True for the frame whose selected layer set differs from the previous frame.
+	bool selectionChanged = false;
 
 	// The GPU compositor's textures and shaders (compositor.cpp); the main
 	// view shows compositor::viewportTexture(). Set when a layer image

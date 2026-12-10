@@ -259,6 +259,121 @@ namespace layers
 		return true;
 	}
 
+	void sanitizeSelection(AppState& app)
+	{
+		if (app.layers.empty())
+		{
+			app.activeLayer = 0;
+			app.selectedLayerKeys.clear();
+			app.selectedGroupId = 0;
+			return;
+		}
+		app.activeLayer = std::clamp(app.activeLayer, 0, (int)app.layers.size() - 1);
+		if (app.selectedGroupId != 0 && findGroup(app, app.selectedGroupId) == nullptr)
+			app.selectedGroupId = 0;
+
+		auto keyExists = [&app](const uint64_t key) -> bool {
+			for (const auto& lp : app.layers)
+				if (lp->historyKey == key) return true;
+			return false;
+		};
+
+		std::vector<uint64_t> cleaned;
+		cleaned.reserve(app.selectedLayerKeys.size() + 1);
+		for (const uint64_t key : app.selectedLayerKeys)
+		{
+			if (!keyExists(key)) continue;
+			if (std::find(cleaned.begin(), cleaned.end(), key) == cleaned.end())
+				cleaned.push_back(key);
+		}
+		const uint64_t activeKey = app.layers[app.activeLayer]->historyKey;
+		if (std::find(cleaned.begin(), cleaned.end(), activeKey) == cleaned.end())
+			cleaned.push_back(activeKey);
+		app.selectedLayerKeys = std::move(cleaned);
+	}
+
+	void selectSingleLayer(AppState& app, const int layerIndex)
+	{
+		if (layerIndex < 0 || layerIndex >= (int)app.layers.size()) return;
+		app.activeLayer = layerIndex;
+		app.selectedGroupId = 0;
+		app.selectedLayerKeys = { app.layers[layerIndex]->historyKey };
+	}
+
+	void toggleLayerSelection(AppState& app, const int layerIndex)
+	{
+		if (layerIndex < 0 || layerIndex >= (int)app.layers.size()) return;
+		sanitizeSelection(app);
+		const uint64_t clickedKey = app.layers[layerIndex]->historyKey;
+
+		if (app.selectedGroupId != 0)
+		{
+			const uint64_t activeKey = app.layers[app.activeLayer]->historyKey;
+			app.selectedGroupId = 0;
+			app.selectedLayerKeys = { activeKey };
+			if (clickedKey != activeKey)
+			{
+				app.selectedLayerKeys.push_back(clickedKey);
+				app.activeLayer = layerIndex;
+			}
+			return;
+		}
+
+		auto it = std::find(app.selectedLayerKeys.begin(), app.selectedLayerKeys.end(), clickedKey);
+		if (it != app.selectedLayerKeys.end())
+		{
+			if (app.selectedLayerKeys.size() <= 1)
+				return; // always keep at least one layer selected
+			app.selectedLayerKeys.erase(it);
+			if (app.activeLayer == layerIndex)
+			{
+				const uint64_t fallbackKey = app.selectedLayerKeys.back();
+				for (int i = 0; i < (int)app.layers.size(); ++i)
+				{
+					if (app.layers[i]->historyKey == fallbackKey)
+					{
+						app.activeLayer = i;
+						break;
+					}
+				}
+			}
+		}
+		else
+		{
+			app.selectedLayerKeys.push_back(clickedKey);
+			app.activeLayer = layerIndex;
+		}
+	}
+
+	bool isLayerSelected(const AppState& app, const int layerIndex)
+	{
+		if (app.selectedGroupId != 0) return false;
+		if (layerIndex < 0 || layerIndex >= (int)app.layers.size()) return false;
+		if (app.selectedLayerKeys.empty())
+			return layerIndex == app.activeLayer;
+		const uint64_t key = app.layers[layerIndex]->historyKey;
+		return std::find(app.selectedLayerKeys.begin(), app.selectedLayerKeys.end(), key) != app.selectedLayerKeys.end();
+	}
+
+	std::vector<FractalLayer*> resolveSelectedLayers(AppState& app)
+	{
+		sanitizeSelection(app);
+		std::vector<FractalLayer*> out;
+		if (app.layers.empty())
+			return out;
+		FractalLayer* activePtr = app.layers[app.activeLayer].get();
+		out.push_back(activePtr);
+		if (app.selectedGroupId != 0 || app.selectedLayerKeys.size() <= 1)
+			return out;
+		for (const auto& lp : app.layers)
+		{
+			if (lp.get() == activePtr) continue;
+			if (std::find(app.selectedLayerKeys.begin(), app.selectedLayerKeys.end(), lp->historyKey) != app.selectedLayerKeys.end())
+				out.push_back(lp.get());
+		}
+		return out;
+	}
+
 	void beginFrame(AppState& app)
 	{
 		// Start with default.clf when present in the working directory,
@@ -320,16 +435,14 @@ namespace layers
 
 		if (app.layers.empty())
 			app.layers.push_back(std::make_unique<FractalLayer>());
-		if (app.activeLayer >= (int)app.layers.size())
-			app.activeLayer = (int)app.layers.size() - 1;
-		if (app.activeLayer < 0)
-			app.activeLayer = 0;
-		if (app.selectedGroupId != 0 && findGroup(app, app.selectedGroupId) == nullptr)
-			app.selectedGroupId = 0;
+		sanitizeSelection(app);
 
 		FractalLayer* const previousFrameLayer = app.frameLayer;
+		const std::vector<FractalLayer*> previousSelected = app.frameSelectedLayers;
 		app.frameLayer = app.layers[app.activeLayer].get();
+		app.frameSelectedLayers = resolveSelectedLayers(app);
 		app.layerChanged = (previousFrameLayer != app.frameLayer);
+		app.selectionChanged = (previousSelected != app.frameSelectedLayers);
 		if (app.layerChanged)
 		{
 			// The gradient window keeps its working copy in statics; this is the
@@ -473,8 +586,7 @@ namespace layers
 		int finalIdx = (int)app.layers.size() - 1;
 		for (int i = 0; i < (int)app.layers.size(); ++i)
 			if (app.layers[i]->historyKey == newKey) { finalIdx = i; break; }
-		app.activeLayer = finalIdx;
-		app.selectedGroupId = 0;
+		selectSingleLayer(app, finalIdx);
 		app.compositeDirty = true;
 		return finalIdx;
 	}
@@ -514,8 +626,7 @@ namespace layers
 		int newIndex = (int)app.layers.size() - 1;
 		for (int i = 0; i < (int)app.layers.size(); ++i)
 			if (app.layers[i]->historyKey == newKey) { newIndex = i; break; }
-		app.activeLayer = newIndex;   // select the copy
-		app.selectedGroupId = 0;
+		selectSingleLayer(app, newIndex);   // select the copy
 		app.compositeDirty = true;
 		app.history.recordRequested = true;
 		logErr(LogLevel::Trace) << "[LAYERS] duplicated " << srcName << " as "
@@ -881,8 +992,7 @@ namespace layers
 
 		applyTopLevel(app, top);
 		for (int i = 0; i < (int)app.layers.size(); ++i)
-			if (app.layers[i]->historyKey == layerKey) { app.activeLayer = i; break; }
-		app.selectedGroupId = 0;
+			if (app.layers[i]->historyKey == layerKey) { selectSingleLayer(app, i); break; }
 		app.compositeDirty = true;
 		app.history.recordRequested = true;
 	}
@@ -976,8 +1086,7 @@ namespace layers
 		int newIndex = (int)app.layers.size() - 1;
 		for (int i = 0; i < (int)app.layers.size(); ++i)
 			if (app.layers[i]->historyKey == newKey) { newIndex = i; break; }
-		app.activeLayer = newIndex;
-		app.selectedGroupId = 0;
+		selectSingleLayer(app, newIndex);
 		app.compositeDirty = true;
 		app.history.recordRequested = true;
 		logErr(LogLevel::Trace) << "[LAYERS] pasted layer " << app.layers[newIndex]->name << "\n";
@@ -1170,7 +1279,7 @@ namespace layers
 			}
 			else
 			{
-				activeLayer = addLayer(app, activeLayer);
+				selectSingleLayer(app, addLayer(app, activeLayer));
 				topLevelMutated = true;
 			}
 		}
@@ -1273,7 +1382,7 @@ namespace layers
 			FractalLayer& li = *layerVec[layerIdx];
 			const bool inGroup = (parentGroup != nullptr);
 			const bool parentHidden = (inGroup && !parentGroup->visible);
-			const bool isSelected = (app.selectedGroupId == 0 && layerIdx == activeLayer);
+			const bool isSelected = isLayerSelected(app, layerIdx);
 			const bool isRenaming = (!renamingIsGroup && renamingId == li.historyKey);
 			const bool hasTargetAbove = hasMaskTargetInTop(app, drawTop, topIdx, childIdx);
 			constexpr float kMaskIndent = 14.f;
@@ -1357,8 +1466,10 @@ namespace layers
 					ImGuiSelectableFlags_AllowItemOverlap;
 				if (ImGui::Selectable("##row", isSelected, flags, ImVec2(0.f, rowHeight)))
 				{
-					activeLayer = layerIdx;
-					app.selectedGroupId = 0;
+					if (ImGui::GetIO().KeyShift)
+						toggleLayerSelection(app, layerIdx);
+					else
+						selectSingleLayer(app, layerIdx);
 				}
 				ImGui::SetItemAllowOverlap();
 
@@ -1443,9 +1554,10 @@ namespace layers
 				if (ImGui::BeginPopupContextItem("##layermenu"))
 				{
 					if (ImGui::IsWindowAppearing())
+					{
 						cachedClipKind = clipboardOps::inspectClipboard();
-					activeLayer = layerIdx;
-					app.selectedGroupId = 0;
+						selectSingleLayer(app, layerIdx);
+					}
 					const bool rowCanUp = inGroup ? (childIdx < (int)drawTop[topIdx].childLayers.size() - 1)
 						: (topIdx < (int)drawTop.size() - 1);
 					const bool rowCanDown = inGroup ? (childIdx > 0) : (topIdx > 0);
@@ -1623,7 +1735,7 @@ namespace layers
 			// Drawn by hand rather than with TableHeadersRow() so every header
 			// can explain what its column does.
 			ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
-			headerWithTooltip(0, "Layer", "Click to select, double-click to rename,\ndrag to reorder or group. Right-click for more.");
+			headerWithTooltip(0, "Layer", "Click to select, Shift+click to multi-select,\ndouble-click to rename, drag to reorder or group.\nRight-click for more.");
 			headerWithTooltip(1, "Show", "Visible. Hidden layers and groups are left out\nof the image and stop rendering.");
 			headerWithTooltip(2, "Link", "Linked navigation: pan, zoom and rotate\nfollow the selected layer.");
 			headerWithTooltip(3, "Blend", "How the layer or group is combined with the\nlayers behind it. Pass Through composites\ngrouped layers directly onto the outer stack.");
@@ -1679,7 +1791,11 @@ namespace layers
 					const ImGuiSelectableFlags flags = ImGuiSelectableFlags_SpanAllColumns |
 						ImGuiSelectableFlags_AllowItemOverlap;
 					if (ImGui::Selectable("##row", isSelected, flags, ImVec2(0.f, rowHeight)))
+					{
 						app.selectedGroupId = G.id;
+						if (activeLayer >= 0 && activeLayer < (int)layerVec.size())
+							app.selectedLayerKeys = { layerVec[activeLayer]->historyKey };
+					}
 					ImGui::SetItemAllowOverlap();
 
 					const ImVec2 rectMin = ImGui::GetItemRectMin();

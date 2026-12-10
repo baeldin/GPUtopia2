@@ -1,5 +1,7 @@
 #include "display.h"
 
+#include <algorithm>
+
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
@@ -128,13 +130,14 @@ namespace
 	void drawPanels(AppState& app, ImFont* font_mono, FrameFocus& focus)
 	{
 		FractalLayer& L = app.active();
+		const std::vector<FractalLayer*>& selected = app.frameSelectedLayers;
 		paramExplorer::beginPanels(app);
-		focus.note(formulaSettingsWindow(L, app.paramExplorer), FocusPanel::Formula);
-		focus.note(outsideSettingsWindow(L, app.paramExplorer), FocusPanel::OutsideColoring);
-		focus.note(insideSettingsWindow(L, app.paramExplorer), FocusPanel::InsideColoring);
-		focus.note(mappingSettingsWindow(L, app.paramExplorer), FocusPanel::Mapping);
+		focus.note(formulaSettingsWindow(selected, app.paramExplorer), FocusPanel::Formula);
+		focus.note(outsideSettingsWindow(selected, app.paramExplorer), FocusPanel::OutsideColoring);
+		focus.note(insideSettingsWindow(selected, app.paramExplorer), FocusPanel::InsideColoring);
+		focus.note(mappingSettingsWindow(selected, app.paramExplorer), FocusPanel::Mapping);
 		focus.note(imageSettingsWindow(app), FocusPanel::None);
-		focus.note(flameRenderSettingsWindow(L), FocusPanel::None);
+		focus.note(flameRenderSettingsWindow(selected), FocusPanel::None);
 		focus.note(infoWindow(app, font_mono), FocusPanel::None);
 		focus.note(gradientWindow(L), FocusPanel::Gradient);
 		focus.note(layers::drawLayerWindow(app), FocusPanel::Layers);
@@ -150,13 +153,33 @@ namespace
 		// status/progress/modal state. Likewise if another result already
 		// landed while we finished drawing, or if deferred state changes wait
 		// for next frame's beginFrame().
-		if (resultsConsumed > 0 || app.gpu.hasPendingResults() || app.compositeDirty || app.layerChanged)
+		if (resultsConsumed > 0 || app.gpu.hasPendingResults() || app.compositeDirty ||
+			app.layerChanged || app.selectionChanged)
 			hint.needsImmediateNextFrame = true;
 
 		if (app.activeLayer >= 0 && app.activeLayer < static_cast<int>(app.layers.size()) &&
 			app.layers[app.activeLayer].get() != app.frameLayer)
 		{
 			hint.needsImmediateNextFrame = true;
+		}
+		else if (app.selectedGroupId == 0 && app.selectedLayerKeys.size() != app.frameSelectedLayers.size())
+		{
+			hint.needsImmediateNextFrame = true;
+		}
+		else if (app.selectedGroupId != 0 && app.frameSelectedLayers.size() > 1)
+		{
+			hint.needsImmediateNextFrame = true;
+		}
+		else if (app.selectedGroupId == 0 && !app.selectedLayerKeys.empty())
+		{
+			for (const FractalLayer* lp : app.frameSelectedLayers)
+			{
+				if (std::find(app.selectedLayerKeys.begin(), app.selectedLayerKeys.end(), lp->historyKey) == app.selectedLayerKeys.end())
+				{
+					hint.needsImmediateNextFrame = true;
+					break;
+				}
+			}
 		}
 
 		if (app.history.requestedSteps != 0 || app.stackRequest.kind != StackRequest::Kind::None)

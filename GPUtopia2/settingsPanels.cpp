@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -10,23 +11,30 @@
 #include "cl_fractal.h"
 #include "clipboard_ops.h"
 #include "fractal_layer.h"
+#include "multi_edit.h"
 #include "param_explorer.h"
 #include "selectFile.h"
 
 namespace
 {
-	// Window header shared by all fragment panels: title, "load fragment" dialog,
-	// the name of the fragment currently in use, and the reload button.
+	// Window header shared by all fragment panels: title, multi-edit banner,
+	// "load fragment" dialog, the name of the shared fragment (or "(Multiple)"
+	// when layers differ), and the reload button.
 	// Returns true when the window is visible/expanded and the caller should
 	// draw its body before calling ImGui::End().
+	template <typename FileGetter>
 	bool beginFragmentPanel(const char* windowTitle, const char* loadButtonLabel,
-		std::string& fragmentFile, FractalLayer& L)
+		const std::vector<FractalLayer*>& selected, FileGetter&& fileGetter, bool& outAllSameFragment)
 	{
+		outAllSameFragment = false;
 		if (!ImGui::Begin(windowTitle))
 			return false;
-		std::string fragmentName = fragmentFile.empty()
-			? "(None)"
-			: std::filesystem::path(fragmentFile).stem().string();
+
+		multiEdit::drawMultiEditBanner(selected.size());
+
+		outAllSameFragment = multiEdit::allSameFragment(selected,
+			[&](const FractalLayer& L) -> const std::string& { return fileGetter(const_cast<FractalLayer&>(L)); });
+
 		if (ImGui::Button(loadButtonLabel))
 		{
 			bool success = false;
@@ -34,90 +42,145 @@ namespace
 			openFileDialog(newFragment, success, "cl", "GPUtopia CL Fragment (*.cl)");
 			if (success)
 			{
-				fragmentFile = newFragment;
-				L.markChanged(Change::Fragments);
+				for (FractalLayer* lp : selected)
+					fileGetter(*lp) = newFragment;
+				multiEdit::markChangedAll(selected, Change::Fragments);
+				outAllSameFragment = true;
 			}
 		}
-		ImGui::TextUnformatted(fragmentName.c_str());
+		if (outAllSameFragment)
+		{
+			const std::string& fragmentFile = fileGetter(*selected[0]);
+			const std::string fragmentName = fragmentFile.empty()
+				? "(None)"
+				: std::filesystem::path(fragmentFile).stem().string();
+			ImGui::TextUnformatted(fragmentName.c_str());
+		}
+		else
+		{
+			ImGui::TextDisabled("(Multiple)");
+		}
 		if (ImGui::Button("Reload CL Fragments"))
-			L.markChanged(Change::Code);
+			multiEdit::markChangedAll(selected, Change::Code);
 		return true;
 	}
 
-	void drawColoringGradientShift(float& shift, FractalLayer& L, bool& sliderModified, const char* tooltip)
+	template <typename ShiftGetter>
+	void drawColoringGradientShift(const std::vector<FractalLayer*>& selected, ShiftGetter&& shiftGetter,
+		bool& sliderModified, const char* tooltip)
 	{
-		float shiftEdit = shift;
+		const auto sharedShift = multiEdit::sharedValue(selected,
+			[&](const FractalLayer& L) { return shiftGetter(const_cast<FractalLayer&>(L)); });
+		float shiftEdit = 0.f;
 		const float resetW = ImGui::CalcTextSize("Reset").x + ImGui::GetStyle().FramePadding.x * 2.f;
 		const float labelW = ImGui::CalcTextSize("Gradient Shift").x;
 		const float pad = ImGui::GetStyle().ItemSpacing.x + ImGui::GetStyle().ItemInnerSpacing.x;
 		ImGui::SetNextItemWidth(std::max(80.f, ImGui::GetContentRegionAvail().x - labelW - resetW - pad));
-		if (ImGui::SliderFloat("Gradient Shift", &shiftEdit, 0.f, 1.f, "%.3f"))
+		if (multiEdit::sliderFloat("Gradient Shift", sharedShift, shiftEdit, 0.f, 1.f, "%.3f"))
 		{
 			shiftEdit = Gradient::normalizeShift(shiftEdit);
-			if (shiftEdit != shift)
+			bool anyChanged = false;
+			for (FractalLayer* lp : selected)
 			{
-				shift = shiftEdit;
+				if (shiftGetter(*lp) != shiftEdit)
+				{
+					shiftGetter(*lp) = shiftEdit;
+					anyChanged = true;
+				}
+			}
+			if (anyChanged)
+			{
 				sliderModified = true;
-				L.markChanged(Change::Render | Change::NoHistory);
+				multiEdit::markChangedAll(selected, Change::Render | Change::NoHistory);
 			}
 		}
 		if (ImGui::IsItemDeactivatedAfterEdit() && sliderModified)
 		{
-			L.historyDirty = true;
+			multiEdit::markHistoryDirtyAll(selected);
 			sliderModified = false;
 		}
 		if (ImGui::IsItemHovered())
 			ImGui::SetTooltip("%s", tooltip);
 		ImGui::SameLine();
-		ImGui::BeginDisabled(shift == 0.f);
+		const bool allZero = sharedShift.has_value() && *sharedShift == 0.f;
+		ImGui::BeginDisabled(allZero);
 		if (ImGui::SmallButton("Reset##col_grad_shift"))
 		{
-			shift = 0.f;
+			for (FractalLayer* lp : selected)
+				shiftGetter(*lp) = 0.f;
 			sliderModified = false;
-			L.markChanged(Change::Render);
+			multiEdit::markChangedAll(selected, Change::Render);
 		}
 		ImGui::EndDisabled();
 		if (sliderModified && !ImGui::IsAnyItemActive())
 		{
-			L.historyDirty = true;
+			multiEdit::markHistoryDirtyAll(selected);
 			sliderModified = false;
 		}
 	}
 
-	void drawColoringTransferFunction(int& transferFunction, color& solidColor, FractalLayer& L,
-		bool& colorModified, const char* transferTooltip, const char* solidColorTooltip)
+	// Returns true when all selected layers have Transfer Function == None (solid color).
+	template <typename TransferGetter, typename SolidColorGetter>
+	bool drawColoringTransferFunction(const std::vector<FractalLayer*>& selected,
+		TransferGetter&& transferGetter, SolidColorGetter&& solidColorGetter,
+		bool& colorModified, const char* colorPopupId,
+		const char* transferTooltip, const char* solidColorTooltip)
 	{
-		int current = sanitizeColorTransferFunction(transferFunction);
-		if (ImGui::Combo("Transfer Function", &current, colorTransferFunctionNames,
-			static_cast<int>(ColorTransferFunction::Count)))
+		auto getSanitizedTf = [&](const FractalLayer& L) {
+			return sanitizeColorTransferFunction(transferGetter(const_cast<FractalLayer&>(L)));
+		};
+		auto sharedTf = multiEdit::sharedValue(selected, getSanitizedTf);
+		int current = 0;
+		if (multiEdit::combo("Transfer Function", sharedTf, colorTransferFunctionNames,
+			static_cast<int>(ColorTransferFunction::Count), current))
 		{
-			if (current != transferFunction)
+			bool anyChanged = false;
+			for (FractalLayer* lp : selected)
 			{
-				transferFunction = current;
-				L.markChanged(Change::Render);
+				if (transferGetter(*lp) != current)
+				{
+					transferGetter(*lp) = current;
+					anyChanged = true;
+				}
 			}
+			if (anyChanged)
+				multiEdit::markChangedAll(selected, Change::Render);
+			sharedTf = current;
 		}
 		if (ImGui::IsItemHovered())
 			ImGui::SetTooltip("%s", transferTooltip);
 
-		if (sanitizeColorTransferFunction(transferFunction) == static_cast<int>(ColorTransferFunction::None))
+		const bool allSolid = sharedTf.has_value() &&
+			*sharedTf == static_cast<int>(ColorTransferFunction::None);
+
+		if (allSolid)
 		{
-			color solidEdit = solidColor;
+			const auto sharedColor = multiEdit::sharedValue(selected,
+				[&](const FractalLayer& L) { return solidColorGetter(const_cast<FractalLayer&>(L)); });
+			color solidEdit;
 			const ImGuiColorEditFlags colorFlags =
 				ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf;
-			if (ImGui::ColorEdit4("Solid Color", &solidEdit.r, colorFlags))
+			if (multiEdit::colorEdit4("Solid Color", sharedColor, solidEdit, colorFlags, colorPopupId))
 			{
 				solidEdit = clamp(solidEdit);
-				if (!(solidEdit == solidColor))
+				bool anyChanged = false;
+				for (FractalLayer* lp : selected)
 				{
-					solidColor = solidEdit;
+					if (!(solidEdit == solidColorGetter(*lp)))
+					{
+						solidColorGetter(*lp) = solidEdit;
+						anyChanged = true;
+					}
+				}
+				if (anyChanged)
+				{
 					colorModified = true;
-					L.markChanged(Change::Render | Change::NoHistory);
+					multiEdit::markChangedAll(selected, Change::Render | Change::NoHistory);
 				}
 			}
 			if (ImGui::IsItemDeactivatedAfterEdit() && colorModified)
 			{
-				L.historyDirty = true;
+				multiEdit::markHistoryDirtyAll(selected);
 				colorModified = false;
 			}
 			if (ImGui::IsItemHovered())
@@ -125,119 +188,279 @@ namespace
 		}
 		if (colorModified && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
 		{
-			L.historyDirty = true;
+			multiEdit::markHistoryDirtyAll(selected);
 			colorModified = false;
 		}
+		return allSolid;
 	}
 
-	// One widget per parameter, grouped by type: int, real, complex, enum.
-	// 1D (int, real) and 2D (complex) parameters pop up a small explorer icon
-	// beside them when edited, hovered, or currently explored.
-	// Returns true if any of them was edited.
-	bool drawParameterWidgets(FractalLayer& L, ParamSection section,
-		parameterMaps& params, ParamExplorerState& explorer, int mappingIndex = -1)
+	// One widget per parameter shared across all selected layers, grouped by
+	// type: int, real, complex, enum.
+	// In single-layer mode, 1D (int, real) and 2D (complex) parameters pop up a
+	// small explorer icon beside them when edited, hovered, or currently explored.
+	// Returns true if any parameter was edited.
+	template <typename ParamsGetter>
+	bool drawParameterWidgets(const std::vector<FractalLayer*>& selected, ParamSection section,
+		ParamsGetter&& paramsGetter, ParamExplorerState& explorer, int mappingIndex = -1)
 	{
+		if (selected.empty())
+			return false;
+		parameterMaps* firstParams = paramsGetter(*selected[0]);
+		if (!firstParams)
+			return false;
+
+		const bool single = (selected.size() == 1);
+		FractalLayer& primary = *selected[0];
 		bool changed = false;
-		for (auto& [key, val] : params.integerParameters)
+
+		for (auto& [key, val] : firstParams->integerParameters)
 		{
-			const bool edited = ImGui::DragInt(key.c_str(), &(val.first), 1, 1, 10000);
+			bool presentInAll = true;
+			std::optional<int> shared = val.first;
+			for (size_t i = 1; i < selected.size(); ++i)
+			{
+				parameterMaps* pm = paramsGetter(*selected[i]);
+				auto it = pm ? pm->integerParameters.find(key) : firstParams->integerParameters.end();
+				if (!pm || it == pm->integerParameters.end()) { presentInAll = false; break; }
+				if (shared.has_value() && it->second.first != *shared)
+					shared.reset();
+			}
+			if (!presentInAll) continue;
+
+			int newVal = 0;
+			const bool edited = multiEdit::dragInt(key.c_str(), shared, newVal, 1.0f, 1, 10000);
 			const bool active = ImGui::IsItemActive() || ImGui::IsItemFocused() || edited;
 			const ImVec2 rMin = ImGui::GetItemRectMin();
 			const ImVec2 rMax = ImGui::GetItemRectMax();
-			changed |= edited;
-			paramExplorer::drawExploreIconButton(explorer, L,
-				ParamRef{ L.id, section, ParamKind::Int, key, mappingIndex }, rMin, rMax, active);
+			if (edited)
+			{
+				for (FractalLayer* lp : selected)
+					paramsGetter(*lp)->integerParameters[key].first = newVal;
+				changed = true;
+			}
+			if (single)
+			{
+				paramExplorer::drawExploreIconButton(explorer, primary,
+					ParamRef{ primary.id, section, ParamKind::Int, key, mappingIndex }, rMin, rMax, active);
+			}
 		}
-		for (auto& [key, val] : params.realParameters)
+
+		for (auto& [key, val] : firstParams->realParameters)
 		{
-			const bool edited = ImGui::InputDouble(key.c_str(), &(val.first));
+			bool presentInAll = true;
+			std::optional<double> shared = val.first;
+			for (size_t i = 1; i < selected.size(); ++i)
+			{
+				parameterMaps* pm = paramsGetter(*selected[i]);
+				auto it = pm ? pm->realParameters.find(key) : firstParams->realParameters.end();
+				if (!pm || it == pm->realParameters.end()) { presentInAll = false; break; }
+				if (shared.has_value() && it->second.first != *shared)
+					shared.reset();
+			}
+			if (!presentInAll) continue;
+
+			double newVal = 0.0;
+			const bool edited = multiEdit::inputDouble(key.c_str(), shared, newVal);
 			const bool active = ImGui::IsItemActive() || ImGui::IsItemFocused() || edited;
 			const ImVec2 rMin = ImGui::GetItemRectMin();
 			const ImVec2 rMax = ImGui::GetItemRectMax();
-			changed |= edited;
-			paramExplorer::drawExploreIconButton(explorer, L,
-				ParamRef{ L.id, section, ParamKind::Real, key, mappingIndex }, rMin, rMax, active);
+			if (edited)
+			{
+				for (FractalLayer* lp : selected)
+					paramsGetter(*lp)->realParameters[key].first = newVal;
+				changed = true;
+			}
+			if (single)
+			{
+				paramExplorer::drawExploreIconButton(explorer, primary,
+					ParamRef{ primary.id, section, ParamKind::Real, key, mappingIndex }, rMin, rMax, active);
+			}
 		}
-		for (auto& [key, val] : params.complexParameters)
+
+		for (auto& [key, val] : firstParams->complexParameters)
 		{
+			bool presentInAll = true;
+			std::optional<double> sharedR = val.first.x;
+			std::optional<double> sharedI = val.first.y;
+			for (size_t i = 1; i < selected.size(); ++i)
+			{
+				parameterMaps* pm = paramsGetter(*selected[i]);
+				auto it = pm ? pm->complexParameters.find(key) : firstParams->complexParameters.end();
+				if (!pm || it == pm->complexParameters.end()) { presentInAll = false; break; }
+				if (sharedR.has_value() && it->second.first.x != *sharedR)
+					sharedR.reset();
+				if (sharedI.has_value() && it->second.first.y != *sharedI)
+					sharedI.reset();
+			}
+			if (!presentInAll) continue;
+
 			const std::string labelR = key + ".R";
 			const std::string labelI = key + ".I";
+			double newR = 0.0;
+			double newI = 0.0;
 			ImGui::BeginGroup();
-			const bool editedR = ImGui::InputDouble(labelR.c_str(), &(val.first.x));
+			const bool editedR = multiEdit::inputDouble(labelR.c_str(), sharedR, newR);
 			const bool activeR = ImGui::IsItemActive() || ImGui::IsItemFocused() || editedR;
-			const bool editedI = ImGui::InputDouble(labelI.c_str(), &(val.first.y));
+			const bool editedI = multiEdit::inputDouble(labelI.c_str(), sharedI, newI);
 			const bool activeI = ImGui::IsItemActive() || ImGui::IsItemFocused() || editedI;
 			ImGui::EndGroup();
 			const ImVec2 rMin = ImGui::GetItemRectMin();
 			const ImVec2 rMax = ImGui::GetItemRectMax();
-			changed |= (editedR || editedI);
-			paramExplorer::drawExploreIconButton(explorer, L,
-				ParamRef{ L.id, section, ParamKind::Complex, key, mappingIndex }, rMin, rMax, activeR || activeI);
-		}
-		for (auto& [key, val] : params.enumParameters)
-		{
-			std::vector<const char*> enumLabels;
-			for (const auto& label : val.first.labels) {
-				enumLabels.push_back(label.c_str());
+			if (editedR)
+			{
+				for (FractalLayer* lp : selected)
+					paramsGetter(*lp)->complexParameters[key].first.x = newR;
+				changed = true;
 			}
-			changed |= ImGui::Combo(key.c_str(), &val.first.value, enumLabels.data(), static_cast<int>(enumLabels.size()));
+			if (editedI)
+			{
+				for (FractalLayer* lp : selected)
+					paramsGetter(*lp)->complexParameters[key].first.y = newI;
+				changed = true;
+			}
+			if (single)
+			{
+				paramExplorer::drawExploreIconButton(explorer, primary,
+					ParamRef{ primary.id, section, ParamKind::Complex, key, mappingIndex }, rMin, rMax, activeR || activeI);
+			}
+		}
+
+		for (auto& [key, val] : firstParams->enumParameters)
+		{
+			bool presentInAll = true;
+			std::optional<int> shared = val.first.value;
+			for (size_t i = 1; i < selected.size(); ++i)
+			{
+				parameterMaps* pm = paramsGetter(*selected[i]);
+				auto it = pm ? pm->enumParameters.find(key) : firstParams->enumParameters.end();
+				if (!pm || it == pm->enumParameters.end() || it->second.first.labels != val.first.labels)
+				{
+					presentInAll = false;
+					break;
+				}
+				if (shared.has_value() && it->second.first.value != *shared)
+					shared.reset();
+			}
+			if (!presentInAll) continue;
+
+			std::vector<const char*> enumLabels;
+			enumLabels.reserve(val.first.labels.size());
+			for (const auto& label : val.first.labels)
+				enumLabels.push_back(label.c_str());
+
+			int newVal = 0;
+			if (multiEdit::combo(key.c_str(), shared, enumLabels.data(), static_cast<int>(enumLabels.size()), newVal))
+			{
+				for (FractalLayer* lp : selected)
+					paramsGetter(*lp)->enumParameters[key].first.value = newVal;
+				changed = true;
+			}
 		}
 		return changed;
 	}
 }
 
-bool formulaSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
+bool formulaSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer)
 {
-	clFractal& cf = L.cf;
+	if (selected.empty())
+		return false;
 	bool focused = false;
-	if (beginFragmentPanel("Formulas", "Load Formula", cf.fractalCLFragmentFile, L))
+	bool allSameFormula = false;
+	if (beginFragmentPanel("Formulas", "Load Formula", selected,
+		[](FractalLayer& L) -> std::string& { return L.cf.fractalCLFragmentFile; }, allSameFormula))
 	{
 		ImGui::SameLine();
 		if (ImGui::Button("Load AA diag"))
 		{
-			cf.fractalCLFragmentFile = "clFragments/diag_AA.cl";
-			cf.insideColoringCLFragmentFile = "clFragments/diag_AA_col.cl";
-			cf.outsideColoringCLFragmentFile = "clFragments/diag_AA_col.cl";
-			L.markChanged(Change::Fragments);
+			for (FractalLayer* lp : selected)
+			{
+				lp->cf.fractalCLFragmentFile = "clFragments/diag_AA.cl";
+				lp->cf.insideColoringCLFragmentFile = "clFragments/diag_AA_col.cl";
+				lp->cf.outsideColoringCLFragmentFile = "clFragments/diag_AA_col.cl";
+			}
+			multiEdit::markChangedAll(selected, Change::Fragments);
+			allSameFormula = true;
 		}
-		if (ImGui::Checkbox("Double Precision", &cf.useDouble))
-			L.markChanged(Change::Code);
-		if (ImGui::DragFloat("Bailout", &cf.bailout, 4., 20000.))
-			L.markChanged(Change::Render);
-		ImGui::Text("Formula Parameters:");
-		if (drawParameterWidgets(L, ParamSection::Formula, cf.params.fractalParameterMaps, explorer))
-			L.markChanged(Change::Render);
+		{
+			bool val = false;
+			const auto shared = multiEdit::sharedValue(selected, [](const FractalLayer& L) { return L.cf.useDouble; });
+			if (multiEdit::checkbox("Double Precision", shared, val))
+			{
+				for (FractalLayer* lp : selected)
+					lp->cf.useDouble = val;
+				multiEdit::markChangedAll(selected, Change::Code);
+			}
+		}
+		{
+			float val = 0.f;
+			const auto shared = multiEdit::sharedValue(selected, [](const FractalLayer& L) { return L.cf.bailout; });
+			if (multiEdit::dragFloat("Bailout", shared, val, 4.f, 20000.f))
+			{
+				for (FractalLayer* lp : selected)
+					lp->cf.bailout = val;
+				multiEdit::markChangedAll(selected, Change::Render);
+			}
+		}
+		if (allSameFormula)
+		{
+			ImGui::Text("Formula Parameters:");
+			if (drawParameterWidgets(selected, ParamSection::Formula,
+				[](FractalLayer& L) { return &L.cf.params.fractalParameterMaps; }, explorer))
+			{
+				multiEdit::markChangedAll(selected, Change::Render);
+			}
+		}
+		else
+		{
+			ImGui::TextDisabled("Different formulas selected.");
+		}
 		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	}
 	ImGui::End();
 	return focused;
 }
 
-bool insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
+bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer)
 {
-	clFractal& cf = L.cf;
+	if (selected.empty())
+		return false;
 	bool focused = false;
 	static bool shiftSliderModified = false;
 	static bool solidColorModified = false;
-	if (beginFragmentPanel("Inside", "Load Coloring Algorithm", cf.insideColoringCLFragmentFile, L))
+	bool allSameColoring = false;
+	if (beginFragmentPanel("Inside", "Load Coloring Algorithm", selected,
+		[](FractalLayer& L) -> std::string& { return L.cf.insideColoringCLFragmentFile; }, allSameColoring))
 	{
-		drawColoringTransferFunction(cf.insideTransferFunction, cf.insideSolidColor, L, solidColorModified,
+		const bool allSolid = drawColoringTransferFunction(selected,
+			[](FractalLayer& L) -> int& { return L.cf.insideTransferFunction; },
+			[](FractalLayer& L) -> color& { return L.cf.insideSolidColor; },
+			solidColorModified, "##inside_mixed_solid_color",
 			"Remap the inside coloring index before looking up the gradient, or choose None for a solid color.\nIndependent of outside coloring.",
 			"Solid RGBA color used for inside pixels when Transfer Function is None.");
-		const bool isSolid = sanitizeColorTransferFunction(cf.insideTransferFunction) ==
-			static_cast<int>(ColorTransferFunction::None);
-		ImGui::BeginDisabled(isSolid);
-		drawColoringGradientShift(cf.insideGradientShift, L, shiftSliderModified,
+		ImGui::BeginDisabled(allSolid);
+		drawColoringGradientShift(selected,
+			[](FractalLayer& L) -> float& { return L.cf.insideGradientShift; },
+			shiftSliderModified,
 			"Shift the gradient cyclically (0.0 to 1.0) for inside coloring only.\nIndependent of the Gradient panel's shift.\nCtrl+click to enter an exact value.");
 		ImGui::EndDisabled();
-		ImGui::Text("Parameters");
-		if (drawParameterWidgets(L, ParamSection::Inside, cf.params.insideColoringParameterMaps, explorer))
-			L.markChanged(Change::Render);
+		if (allSameColoring)
+		{
+			ImGui::Text("Parameters");
+			if (drawParameterWidgets(selected, ParamSection::Inside,
+				[](FractalLayer& L) { return &L.cf.params.insideColoringParameterMaps; }, explorer))
+			{
+				multiEdit::markChangedAll(selected, Change::Render);
+			}
+		}
+		else
+		{
+			ImGui::TextDisabled("Different coloring algorithms selected.");
+		}
 		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	}
 	else if ((shiftSliderModified || solidColorModified) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
 	{
-		L.historyDirty = true;
+		multiEdit::markHistoryDirtyAll(selected);
 		shiftSliderModified = false;
 		solidColorModified = false;
 	}
@@ -245,31 +468,47 @@ bool insideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 	return focused;
 }
 
-bool outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
+bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer)
 {
-	clFractal& cf = L.cf;
+	if (selected.empty())
+		return false;
 	bool focused = false;
 	static bool shiftSliderModified = false;
 	static bool solidColorModified = false;
-	if (beginFragmentPanel("Outside", "Load Coloring Algorithm", cf.outsideColoringCLFragmentFile, L))
+	bool allSameColoring = false;
+	if (beginFragmentPanel("Outside", "Load Coloring Algorithm", selected,
+		[](FractalLayer& L) -> std::string& { return L.cf.outsideColoringCLFragmentFile; }, allSameColoring))
 	{
-		drawColoringTransferFunction(cf.outsideTransferFunction, cf.outsideSolidColor, L, solidColorModified,
+		const bool allSolid = drawColoringTransferFunction(selected,
+			[](FractalLayer& L) -> int& { return L.cf.outsideTransferFunction; },
+			[](FractalLayer& L) -> color& { return L.cf.outsideSolidColor; },
+			solidColorModified, "##outside_mixed_solid_color",
 			"Remap the outside coloring index before looking up the gradient, or choose None for a solid color.\nIndependent of inside coloring.",
 			"Solid RGBA color used for outside pixels when Transfer Function is None.");
-		const bool isSolid = sanitizeColorTransferFunction(cf.outsideTransferFunction) ==
-			static_cast<int>(ColorTransferFunction::None);
-		ImGui::BeginDisabled(isSolid);
-		drawColoringGradientShift(cf.outsideGradientShift, L, shiftSliderModified,
+		ImGui::BeginDisabled(allSolid);
+		drawColoringGradientShift(selected,
+			[](FractalLayer& L) -> float& { return L.cf.outsideGradientShift; },
+			shiftSliderModified,
 			"Shift the gradient cyclically (0.0 to 1.0) for outside coloring only.\nIndependent of the Gradient panel's shift.\nCtrl+click to enter an exact value.");
 		ImGui::EndDisabled();
-		ImGui::Text("Parameters");
-		if (drawParameterWidgets(L, ParamSection::Outside, cf.params.outsideColoringParameterMaps, explorer))
-			L.markChanged(Change::Render);
+		if (allSameColoring)
+		{
+			ImGui::Text("Parameters");
+			if (drawParameterWidgets(selected, ParamSection::Outside,
+				[](FractalLayer& L) { return &L.cf.params.outsideColoringParameterMaps; }, explorer))
+			{
+				multiEdit::markChangedAll(selected, Change::Render);
+			}
+		}
+		else
+		{
+			ImGui::TextDisabled("Different coloring algorithms selected.");
+		}
 		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	}
 	else if ((shiftSliderModified || solidColorModified) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
 	{
-		L.historyDirty = true;
+		multiEdit::markHistoryDirtyAll(selected);
 		shiftSliderModified = false;
 		solidColorModified = false;
 	}
@@ -277,21 +516,35 @@ bool outsideSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 	return focused;
 }
 
-bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
+bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer)
 {
+	if (selected.empty())
+		return false;
 	if (!ImGui::Begin("Mapping"))
 	{
 		ImGui::End();
 		return false;
 	}
 
-	clFractal& cf = L.cf;
-	auto& mappings = cf.mappings;
-	int& selected = L.selectedMapping;
-	if (mappings.empty())
-		selected = -1;
-	else
-		selected = std::clamp(selected, 0, static_cast<int>(mappings.size()) - 1);
+	multiEdit::drawMultiEditBanner(selected.size());
+
+	if (!multiEdit::allSameMappingSequence(selected))
+	{
+		if (ImGui::Button("Reload CL Fragments"))
+			multiEdit::markChangedAll(selected, Change::Code);
+		ImGui::TextDisabled("Selected layers have different mappings.");
+		const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+		ImGui::End();
+		return focused;
+	}
+
+	FractalLayer& primary = *selected[0];
+	auto& mappings = primary.cf.mappings;
+	int selectedSlot = mappings.empty()
+		? -1
+		: std::clamp(primary.selectedMapping, 0, static_cast<int>(mappings.size()) - 1);
+	for (FractalLayer* lp : selected)
+		lp->selectedMapping = selectedSlot;
 
 	auto pickMappingFile = [](std::string& outPath) -> bool {
 		bool success = false;
@@ -313,38 +566,42 @@ bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 		std::string newFragment;
 		if (pickMappingFile(newFragment))
 		{
-			MappingSlot slot;
-			slot.fragmentFile = newFragment;
-			slot.enabled = true;
-			mappings.push_back(std::move(slot));
-			selected = static_cast<int>(mappings.size()) - 1;
-			L.markChanged(Change::Fragments);
+			for (FractalLayer* lp : selected)
+			{
+				MappingSlot slot;
+				slot.fragmentFile = newFragment;
+				slot.enabled = true;
+				lp->cf.mappings.push_back(std::move(slot));
+				lp->selectedMapping = static_cast<int>(lp->cf.mappings.size()) - 1;
+			}
+			selectedSlot = primary.selectedMapping;
+			multiEdit::markChangedAll(selected, Change::Fragments);
 		}
 	}
 	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Add a mapping to the end of the sequence");
 	ImGui::SameLine();
-	ImGui::BeginDisabled(selected < 0);
-	if (ImGui::Button("Replace")) { op = MappingOp::Replace; opIndex = selected; }
+	ImGui::BeginDisabled(selectedSlot < 0);
+	if (ImGui::Button("Replace")) { op = MappingOp::Replace; opIndex = selectedSlot; }
 	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Load a different mapping fragment into the selected slot");
 	ImGui::SameLine();
-	if (ImGui::Button("Duplicate")) { op = MappingOp::Duplicate; opIndex = selected; }
+	if (ImGui::Button("Duplicate")) { op = MappingOp::Duplicate; opIndex = selectedSlot; }
 	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Duplicate the selected mapping and its parameters");
 	ImGui::SameLine();
-	if (ImGui::Button("Remove")) { op = MappingOp::Remove; opIndex = selected; }
+	if (ImGui::Button("Remove")) { op = MappingOp::Remove; opIndex = selectedSlot; }
 	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove the selected mapping");
 	ImGui::EndDisabled();
 	ImGui::SameLine();
-	ImGui::BeginDisabled(selected <= 0);
-	if (ImGui::ArrowButton("##map_up", ImGuiDir_Up)) { op = MappingOp::MoveUp; opIndex = selected; }
+	ImGui::BeginDisabled(selectedSlot <= 0);
+	if (ImGui::ArrowButton("##map_up", ImGuiDir_Up)) { op = MappingOp::MoveUp; opIndex = selectedSlot; }
 	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Apply the selected mapping earlier in the sequence");
 	ImGui::EndDisabled();
 	ImGui::SameLine();
-	ImGui::BeginDisabled(selected < 0 || selected >= static_cast<int>(mappings.size()) - 1);
-	if (ImGui::ArrowButton("##map_down", ImGuiDir_Down)) { op = MappingOp::MoveDown; opIndex = selected; }
+	ImGui::BeginDisabled(selectedSlot < 0 || selectedSlot >= static_cast<int>(mappings.size()) - 1);
+	if (ImGui::ArrowButton("##map_down", ImGuiDir_Down)) { op = MappingOp::MoveDown; opIndex = selectedSlot; }
 	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Apply the selected mapping later in the sequence");
 	ImGui::EndDisabled();
 	if (ImGui::Button("Reload CL Fragments"))
-		L.markChanged(Change::Code);
+		multiEdit::markChangedAll(selected, Change::Code);
 
 	// --- mapping sequence list ---
 	if (mappings.empty())
@@ -386,14 +643,20 @@ bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 					: std::filesystem::path(slot.fragmentFile).stem().string();
 				const ImGuiSelectableFlags flags = ImGuiSelectableFlags_SpanAllColumns |
 					ImGuiSelectableFlags_AllowItemOverlap;
-				if (ImGui::Selectable(stem.c_str(), i == selected, flags))
-					selected = i;
+				if (ImGui::Selectable(stem.c_str(), i == selectedSlot, flags))
+				{
+					selectedSlot = i;
+					for (FractalLayer* lp : selected)
+						lp->selectedMapping = i;
+				}
 				ImGui::SetItemAllowOverlap();
 				if (ImGui::BeginPopupContextItem("##mappingmenu"))
 				{
 					if (ImGui::IsWindowAppearing())
 						cachedClipKind = clipboardOps::inspectClipboard();
-					selected = i;
+					selectedSlot = i;
+					for (FractalLayer* lp : selected)
+						lp->selectedMapping = i;
 					if (ImGui::MenuItem("Copy", "Ctrl+C"))
 						clipboardOps::copyMapping(slot);
 					const bool canPaste = (cachedClipKind == clipboardOps::ContentKind::Mapping);
@@ -416,8 +679,17 @@ bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 				}
 
 				ImGui::TableSetColumnIndex(2);
-				if (ImGui::Checkbox("##en", &slot.enabled))
-					L.markChanged(Change::Code);
+				{
+					const auto sharedEn = multiEdit::sharedValue(selected,
+						[i](const FractalLayer& L) { return L.cf.mappings[i].enabled; });
+					bool newEn = false;
+					if (multiEdit::checkbox("##en", sharedEn, newEn))
+					{
+						for (FractalLayer* lp : selected)
+							lp->cf.mappings[i].enabled = newEn;
+						multiEdit::markChangedAll(selected, Change::Code);
+					}
+				}
 
 				ImGui::PopID();
 			}
@@ -426,7 +698,7 @@ bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 	}
 
 	// Apply deferred list mutation after iterating, keeping ParamExplorer's target aligned.
-	auto keepExplorerIndex = [&](auto fn) {
+	auto keepExplorerIndex = [&](FractalLayer& L, auto fn) {
 		if (explorer.open && explorer.target.layerId == L.id && explorer.target.section == ParamSection::Mapping)
 			fn(explorer.target.mappingIndex);
 		if (explorer.editingParam.layerId == L.id && explorer.editingParam.section == ParamSection::Mapping)
@@ -435,7 +707,9 @@ bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 
 	if (op == MappingOp::Paste)
 	{
-		clipboardOps::pasteMapping(L, &explorer, true);
+		for (size_t k = 0; k < selected.size(); ++k)
+			clipboardOps::pasteMapping(*selected[k], &explorer, k == 0);
+		selectedSlot = primary.selectedMapping;
 	}
 	else if (opIndex >= 0 && opIndex < static_cast<int>(mappings.size()))
 	{
@@ -446,55 +720,77 @@ bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 			std::string newFragment;
 			if (pickMappingFile(newFragment))
 			{
-				mappings[opIndex].fragmentFile = newFragment;
-				mappings[opIndex].enabled = true;
-				L.markChanged(Change::Fragments);
+				for (FractalLayer* lp : selected)
+				{
+					lp->cf.mappings[opIndex].fragmentFile = newFragment;
+					lp->cf.mappings[opIndex].enabled = true;
+				}
+				multiEdit::markChangedAll(selected, Change::Fragments);
 			}
 			break;
 		}
 		case MappingOp::Duplicate:
 		{
-			MappingSlot copy = mappings[opIndex];
-			mappings.insert(mappings.begin() + opIndex + 1, std::move(copy));
-			selected = opIndex + 1;
-			keepExplorerIndex([&](int& idx) { if (idx > opIndex) idx++; });
-			L.markChanged(Change::Code);
+			for (FractalLayer* lp : selected)
+			{
+				MappingSlot copy = lp->cf.mappings[opIndex];
+				lp->cf.mappings.insert(lp->cf.mappings.begin() + opIndex + 1, std::move(copy));
+				lp->selectedMapping = opIndex + 1;
+				keepExplorerIndex(*lp, [&](int& idx) { if (idx > opIndex) idx++; });
+			}
+			selectedSlot = opIndex + 1;
+			multiEdit::markChangedAll(selected, Change::Code);
 			break;
 		}
 		case MappingOp::Remove:
-			mappings.erase(mappings.begin() + opIndex);
-			if (mappings.empty())
-				selected = -1;
-			else if (selected >= static_cast<int>(mappings.size()))
-				selected = static_cast<int>(mappings.size()) - 1;
-			keepExplorerIndex([&](int& idx) {
-				if (idx == opIndex) idx = -1;
-				else if (idx > opIndex) idx--;
-			});
-			L.markChanged(Change::Code);
+			for (FractalLayer* lp : selected)
+			{
+				auto& m = lp->cf.mappings;
+				m.erase(m.begin() + opIndex);
+				if (m.empty())
+					lp->selectedMapping = -1;
+				else if (lp->selectedMapping >= static_cast<int>(m.size()))
+					lp->selectedMapping = static_cast<int>(m.size()) - 1;
+				keepExplorerIndex(*lp, [&](int& idx) {
+					if (idx == opIndex) idx = -1;
+					else if (idx > opIndex) idx--;
+				});
+			}
+			selectedSlot = primary.selectedMapping;
+			multiEdit::markChangedAll(selected, Change::Code);
 			break;
 		case MappingOp::MoveUp:
 			if (opIndex > 0)
 			{
-				std::iter_swap(mappings.begin() + opIndex, mappings.begin() + opIndex - 1);
-				selected = opIndex - 1;
-				keepExplorerIndex([&](int& idx) {
-					if (idx == opIndex) idx = opIndex - 1;
-					else if (idx == opIndex - 1) idx = opIndex;
-				});
-				L.markChanged(Change::Code);
+				for (FractalLayer* lp : selected)
+				{
+					auto& m = lp->cf.mappings;
+					std::iter_swap(m.begin() + opIndex, m.begin() + opIndex - 1);
+					lp->selectedMapping = opIndex - 1;
+					keepExplorerIndex(*lp, [&](int& idx) {
+						if (idx == opIndex) idx = opIndex - 1;
+						else if (idx == opIndex - 1) idx = opIndex;
+					});
+				}
+				selectedSlot = opIndex - 1;
+				multiEdit::markChangedAll(selected, Change::Code);
 			}
 			break;
 		case MappingOp::MoveDown:
 			if (opIndex + 1 < static_cast<int>(mappings.size()))
 			{
-				std::iter_swap(mappings.begin() + opIndex, mappings.begin() + opIndex + 1);
-				selected = opIndex + 1;
-				keepExplorerIndex([&](int& idx) {
-					if (idx == opIndex) idx = opIndex + 1;
-					else if (idx == opIndex + 1) idx = opIndex;
-				});
-				L.markChanged(Change::Code);
+				for (FractalLayer* lp : selected)
+				{
+					auto& m = lp->cf.mappings;
+					std::iter_swap(m.begin() + opIndex, m.begin() + opIndex + 1);
+					lp->selectedMapping = opIndex + 1;
+					keepExplorerIndex(*lp, [&](int& idx) {
+						if (idx == opIndex) idx = opIndex + 1;
+						else if (idx == opIndex + 1) idx = opIndex;
+					});
+				}
+				selectedSlot = opIndex + 1;
+				multiEdit::markChangedAll(selected, Change::Code);
 			}
 			break;
 		case MappingOp::Paste:
@@ -504,21 +800,34 @@ bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 	}
 
 	// --- selected mapping parameters ---
-	if (selected >= 0 && selected < static_cast<int>(mappings.size()))
+	if (selectedSlot >= 0 && selectedSlot < static_cast<int>(mappings.size()))
 	{
 		ImGui::Separator();
-		MappingSlot& slot = mappings[selected];
+		const MappingSlot& slot = mappings[selectedSlot];
 		const std::string stem = slot.fragmentFile.empty()
 			? "(None)"
 			: std::filesystem::path(slot.fragmentFile).stem().string();
-		ImGui::Text("Mapping #%d Parameters (%s):", selected + 1, stem.c_str());
-		if (!slot.enabled)
+		ImGui::Text("Mapping #%d Parameters (%s):", selectedSlot + 1, stem.c_str());
+		bool allDisabled = true;
+		for (const FractalLayer* lp : selected)
+		{
+			if (lp->cf.mappings[selectedSlot].enabled)
+			{
+				allDisabled = false;
+				break;
+			}
+		}
+		if (allDisabled)
 			ImGui::BeginDisabled();
-		ImGui::PushID(selected);
-		if (drawParameterWidgets(L, ParamSection::Mapping, slot.params, explorer, selected))
-			L.markChanged(Change::Render);
+		ImGui::PushID(selectedSlot);
+		if (drawParameterWidgets(selected, ParamSection::Mapping,
+			[selectedSlot](FractalLayer& L) { return &L.cf.mappings[selectedSlot].params; },
+			explorer, selectedSlot))
+		{
+			multiEdit::markChangedAll(selected, Change::Render);
+		}
 		ImGui::PopID();
-		if (!slot.enabled)
+		if (allDisabled)
 			ImGui::EndDisabled();
 	}
 
@@ -528,7 +837,10 @@ bool mappingSettingsWindow(FractalLayer& L, ParamExplorerState& explorer)
 			cachedClipKind = clipboardOps::inspectClipboard();
 		const bool canPaste = (cachedClipKind == clipboardOps::ContentKind::Mapping);
 		if (ImGui::MenuItem("Paste Mapping", "Ctrl+V", false, canPaste))
-			clipboardOps::pasteMapping(L, &explorer, true);
+		{
+			for (size_t k = 0; k < selected.size(); ++k)
+				clipboardOps::pasteMapping(*selected[k], &explorer, k == 0);
+		}
 		ImGui::EndPopup();
 	}
 

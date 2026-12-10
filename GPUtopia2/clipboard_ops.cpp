@@ -584,6 +584,9 @@ namespace clipboardOps
 		try
 		{
 			FractalLayer& L = app.active();
+			std::vector<FractalLayer*> targets = app.frameSelectedLayers;
+			if (targets.empty())
+				targets.push_back(&L);
 			switch (kind)
 			{
 			case ContentKind::FractalStack:
@@ -596,13 +599,16 @@ namespace clipboardOps
 				applyGroupJson(app, parsed);
 				return true;
 			case ContentKind::ColoringAlgorithm:
-				applyColoringJson(L, panel == FocusPanel::InsideColoring, parsed);
+				for (FractalLayer* lp : targets)
+					applyColoringJson(*lp, panel == FocusPanel::InsideColoring, parsed);
 				return true;
 			case ContentKind::FractalFormula:
-				applyFormulaJson(L, parsed);
+				for (FractalLayer* lp : targets)
+					applyFormulaJson(*lp, parsed);
 				return true;
 			case ContentKind::Mapping:
-				applyMappingJson(L, &app.paramExplorer, parsed);
+				for (FractalLayer* lp : targets)
+					applyMappingJson(*lp, &app.paramExplorer, parsed);
 				return true;
 			case ContentKind::Gradient:
 				applyGradientJson(L, parsed);

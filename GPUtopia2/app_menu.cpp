@@ -68,11 +68,26 @@ namespace menu
 			{
 				if (ImGui::MenuItem("Reset Location"))
 				{
-					cf.image.center.x = 0.;
-					cf.image.center.y = 0.;
-					cf.image.zoom = 1.;
-					cf.image.angle = 0.;
-					L.markChanged(Change::Navigation);
+					const auto& selected = app.frameSelectedLayers;
+					if (selected.size() > 1)
+					{
+						for (FractalLayer* lp : selected)
+						{
+							lp->cf.image.center.x = 0.;
+							lp->cf.image.center.y = 0.;
+							lp->cf.image.zoom = 1.;
+							lp->cf.image.angle = 0.;
+							lp->markChanged(Change::Render);
+						}
+					}
+					else
+					{
+						cf.image.center.x = 0.;
+						cf.image.center.y = 0.;
+						cf.image.zoom = 1.;
+						cf.image.angle = 0.;
+						L.markChanged(Change::Navigation);
+					}
 				}
 				ImGui::EndMenu();
 			}

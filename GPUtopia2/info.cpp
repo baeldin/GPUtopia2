@@ -205,8 +205,7 @@ namespace
 				ImGui::AlignTextToFramePadding();
 				if (ImGui::Selectable(li.name.c_str(), isActive))
 				{
-					app.activeLayer = idx;
-					app.selectedGroupId = 0;
+					layers::selectSingleLayer(app, idx);
 				}
 				if (ImGui::IsItemHovered())
 					ImGui::SetTooltip("%s%s", li.name.c_str(), isActive ? " (active)" : " (click to select)");
