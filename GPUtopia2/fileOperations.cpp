@@ -1,4 +1,5 @@
 #include "fileOperations.h"
+#include "history.h"
 #include "selectFile.h"
 
 #include <algorithm>
@@ -50,6 +51,7 @@ bool saveCLFToPath(AppState& app, const std::string& path)
 	if (!outFile)
 		return false;
 	setFractalName(app, getFileFromPath(path));
+	markHistorySaved(app);
 	return true;
 }
 
@@ -87,7 +89,7 @@ void openCLF(AppState& app)
 {
 	StackSnapshot stack;
 	if (readCLF(stack, "Open fractal"))
-		stackFile::requestReplace(app, std::move(stack));
+		stackFile::requestReplace(app, std::move(stack), true);
 }
 
 void importCLF(AppState& app)
@@ -97,7 +99,7 @@ void importCLF(AppState& app)
 		stackFile::requestImport(app, std::move(stack));
 }
 
-void saveCLF(AppState& app)
+bool saveCLF(AppState& app)
 {
 	std::string currentName = "Untitled";
 	if (app.frameLayer != nullptr)
@@ -110,11 +112,14 @@ void saveCLF(AppState& app)
 	bool success = false;
 	std::string path;
 	saveFileDialog(path, success, "clf", "GPUtopia Fractals (*.clf)", currentName);
-	if (success)
+	if (!success)
+		return false;
+	if (!saveCLFToPath(app, path))
 	{
-		if (!saveCLFToPath(app, path))
-			showErrorMessage("Save fractal", "Could not write " + path);
+		showErrorMessage("Save fractal", "Could not write " + path);
+		return false;
 	}
+	return true;
 }
 
 #define STB_IMAGE_IMPLEMENTATION

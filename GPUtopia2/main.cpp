@@ -115,6 +115,7 @@ static void installWakeCallbacks(GLFWwindow* window)
         g_winEvents.geometryChanged = true;
     });
     glfwSetWindowRefreshCallback(window, [](GLFWwindow*) { g_winEvents.anyEvent = true; });
+    glfwSetWindowCloseCallback(window, [](GLFWwindow*) { g_winEvents.anyEvent = true; });
     glfwSetWindowFocusCallback(window, [](GLFWwindow*, int) { g_winEvents.anyEvent = true; });
     glfwSetWindowIconifyCallback(window, [](GLFWwindow*, int) { g_winEvents.anyEvent = true; });
     glfwSetCursorPosCallback(window, [](GLFWwindow*, double, double) { g_winEvents.anyEvent = true; });
@@ -376,30 +377,42 @@ int main(int, char**)
     mainView::setGpuWakeCallback([] { glfwPostEmptyEvent(); });
 
     // Main loop
-    while (!glfwWindowShouldClose(window))
+    while (true)
     {
         bool wokeFromIndefiniteWait = false;
-        switch (nextWait.kind)
+        if (!glfwWindowShouldClose(window))
         {
-        case FrameWaitKind::PollNow:
-            glfwPollEvents();
-            break;
-        case FrameWaitKind::SleepThenPoll:
-            if (nextWait.seconds > 0.0)
-                std::this_thread::sleep_for(std::chrono::duration<double>(nextWait.seconds));
-            glfwPollEvents();
-            break;
-        case FrameWaitKind::WaitEventsTimeout:
-            glfwWaitEventsTimeout(nextWait.seconds);
-            break;
-        case FrameWaitKind::WaitEventsIndefinitely:
-            glfwWaitEvents();
-            wokeFromIndefiniteWait = true;
-            break;
+            switch (nextWait.kind)
+            {
+            case FrameWaitKind::PollNow:
+                glfwPollEvents();
+                break;
+            case FrameWaitKind::SleepThenPoll:
+                if (nextWait.seconds > 0.0)
+                    std::this_thread::sleep_for(std::chrono::duration<double>(nextWait.seconds));
+                glfwPollEvents();
+                break;
+            case FrameWaitKind::WaitEventsTimeout:
+                glfwWaitEventsTimeout(nextWait.seconds);
+                break;
+            case FrameWaitKind::WaitEventsIndefinitely:
+                glfwWaitEvents();
+                wokeFromIndefiniteWait = true;
+                break;
+            }
         }
 
         if (glfwWindowShouldClose(window))
-            break;
+        {
+            if (mainView::requestClose())
+                break;
+            glfwSetWindowShouldClose(window, GLFW_FALSE);
+            if (glfwGetWindowAttrib(window, GLFW_ICONIFIED))
+                glfwRestoreWindow(window);
+            if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND)
+                glfwFocusWindow(window);
+            g_winEvents.anyEvent = true;
+        }
 
         const auto frameStart = std::chrono::steady_clock::now();
 
@@ -426,6 +439,11 @@ int main(int, char**)
 
         // Rendering
         ImGui::Render();
+        if (mainView::shouldExit())
+        {
+            glfwSetWindowShouldClose(window, GLFW_TRUE);
+            break;
+        }
         int display_w = 0, display_h = 0;
         glfwGetFramebufferSize(window, &display_w, &display_h);
         const bool mainVisible = !glfwGetWindowAttrib(window, GLFW_ICONIFIED) && display_w > 0 && display_h > 0;

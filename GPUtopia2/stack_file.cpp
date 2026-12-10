@@ -215,19 +215,19 @@ namespace stackFile
 		return stack;
 	}
 
-	void requestReplace(AppState& app, StackSnapshot stack)
+	void requestReplace(AppState& app, StackSnapshot stack, const bool markClean)
 	{
-		app.stackRequest = { StackRequest::Kind::Replace, std::move(stack) };
+		app.stackRequest = { StackRequest::Kind::Replace, std::move(stack), markClean };
 	}
 
 	void requestImport(AppState& app, StackSnapshot stack)
 	{
-		app.stackRequest = { StackRequest::Kind::Import, std::move(stack) };
+		app.stackRequest = { StackRequest::Kind::Import, std::move(stack), false };
 	}
 
 	void requestNew(AppState& app)
 	{
-		app.stackRequest = { StackRequest::Kind::New, {} };
+		app.stackRequest = { StackRequest::Kind::New, {}, true };
 	}
 
 	void applyRequest(AppState& app)
@@ -243,6 +243,8 @@ namespace stackFile
 			// every layer takes the image size of the selected one
 			app.layers[app.activeLayer]->markChanged(Change::Size | Change::NoHistory);
 			app.history.recordRequested = true;
+			if (request.markClean)
+				app.history.markNextStepSaved = true;
 			logErr(LogLevel::Trace) << "[FILE] replaced the stack with " << app.layers.size() << " layer(s)\n";
 			break;
 		case StackRequest::Kind::Import:
@@ -308,6 +310,7 @@ namespace stackFile
 			app.selectedGroupId = 0;
 			app.blueNoiseDither = false;
 			app.compositeDirty = true;
+			app.history.markNextStepSaved = true;
 			break;
 		}
 		}
@@ -326,6 +329,7 @@ namespace stackFile
 			setLayerStack(app, stack, stack.activeKey);
 			app.layers[app.activeLayer]->markChanged(Change::Size | Change::NoHistory);
 			app.history.recordRequested = true;
+			app.history.markNextStepSaved = true;
 			logErr(LogLevel::Trace) << "[FILE] loaded startup file " << path
 				<< " (" << app.layers.size() << " layer(s))\n";
 			return true;

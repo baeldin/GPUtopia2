@@ -8,6 +8,7 @@
 #include <string>
 
 #include "clipboard_ops.h"
+#include "display.h"
 #include "fileOperations.h"
 #include "history.h"
 #include "layer_manager.h"
@@ -259,6 +260,173 @@ int main()
 	{
 		// Constructing AppState requires OpenCL (GpuWorker); pure tests A..F still ran.
 		std::printf("  NOTE: skipped AppState fractal name test (%s)\n", e.what());
+	}
+
+	std::printf("H Unsaved-changes tracking and close-prompt decisions across startup, edits, save, open, new, and undo/redo\n");
+	{
+		std::unique_ptr<AppState> appOwner;
+		try
+		{
+			appOwner = std::make_unique<AppState>();
+		}
+		catch (const std::exception& e)
+		{
+			std::printf("  NOTE: skipped AppState close-prompt test (%s)\n", e.what());
+		}
+		if (appOwner)
+		{
+			AppState& app = *appOwner;
+			auto syncFrameLayer = [&app]() {
+				app.frameLayer = app.layers[app.activeLayer].get();
+			};
+
+			auto L0 = std::make_unique<FractalLayer>();
+			L0->needsStartup = false;
+			L0->imgKernelRequested = true;
+			app.layers.push_back(std::move(L0));
+			app.activeLayer = 0;
+			syncFrameLayer();
+
+			// Before step 0 is recorded, nothing has been edited yet.
+			CHECK(!hasUnsavedChanges(app));
+
+			// Step 0 (startup default fractal) is clean and must not trigger the close prompt.
+			app.history.recordRequested = true;
+			recordHistoryStep(app);
+			CHECK(!hasUnsavedChanges(app));
+			CHECK(mainView::requestAppClose(app));
+			CHECK(!app.closePromptOpen && app.exitRequested);
+			app.exitRequested = false;
+
+			// A pending unrecorded edit already marks the document dirty.
+			app.layers[0]->markChanged(Change::Render);
+			CHECK(hasUnsavedChanges(app));
+			CHECK(!mainView::requestAppClose(app));
+			CHECK(app.closePromptOpen && !app.exitRequested);
+			app.closePromptOpen = false;
+			app.layers[0]->pendingChanges = Change::None;
+
+			// Recording an edit (step 1) makes the document dirty and triggers the close prompt.
+			app.layers[0]->cf.maxIter = 750;
+			app.layers[0]->historyDirty = true;
+			recordHistoryStep(app);
+			CHECK(hasUnsavedChanges(app));
+			CHECK(!mainView::requestAppClose(app));
+			CHECK(app.closePromptOpen && !app.exitRequested);
+			app.closePromptOpen = false;
+
+			// Undoing back to the untouched startup step restores clean state; redoing makes it dirty again.
+			undo(app);
+			applyRequestedHistorySteps(app);
+			syncFrameLayer();
+			CHECK(!hasUnsavedChanges(app));
+			CHECK(mainView::requestAppClose(app));
+			CHECK(!app.closePromptOpen && app.exitRequested);
+			app.exitRequested = false;
+
+			redo(app);
+			applyRequestedHistorySteps(app);
+			syncFrameLayer();
+			CHECK(hasUnsavedChanges(app));
+
+			// Failed save must keep the document dirty.
+			const std::filesystem::path tmpDir = std::filesystem::temp_directory_path() / "gputopia2_close_prompt_test";
+			std::filesystem::create_directories(tmpDir);
+			const std::filesystem::path savedPath = tmpDir / "saved_fractal.clf";
+			CHECK(!saveCLFToPath(app, (tmpDir / "missing_dir" / "fail.clf").string()));
+			CHECK(hasUnsavedChanges(app));
+
+			// Successful save clears unsaved changes so closing no longer prompts.
+			CHECK(saveCLFToPath(app, savedPath.string()));
+			CHECK(!hasUnsavedChanges(app));
+			CHECK(mainView::requestAppClose(app));
+			CHECK(!app.closePromptOpen && app.exitRequested);
+			app.exitRequested = false;
+
+			// Editing after save makes it dirty again; undoing back to the saved step makes it clean.
+			app.layers[0]->cf.maxIter = 900;
+			app.layers[0]->historyDirty = true;
+			recordHistoryStep(app);
+			CHECK(hasUnsavedChanges(app));
+			undo(app);
+			applyRequestedHistorySteps(app);
+			syncFrameLayer();
+			CHECK(!hasUnsavedChanges(app));
+
+			// Undoing past the saved step and branching history to the same index must stay dirty
+			// (revision ID distinguishes the new step from the previously saved step at index 1).
+			undo(app);
+			applyRequestedHistorySteps(app);
+			syncFrameLayer();
+			CHECK(hasUnsavedChanges(app));
+			app.layers[0]->cf.maxIter = 1234;
+			app.layers[0]->historyDirty = true;
+			recordHistoryStep(app);
+			CHECK(app.history.index == 1);
+			CHECK(hasUnsavedChanges(app));
+
+			// Opening a .clf file (markClean = true) resets unsaved changes until edited.
+			std::ifstream inFile(savedPath);
+			std::stringstream buf;
+			buf << inFile.rdbuf();
+			const json savedJson = json::parse(buf.str());
+			stackFile::requestReplace(app, stackFile::fromJson(savedJson, "saved_fractal"), true);
+			stackFile::applyRequest(app);
+			syncFrameLayer();
+			app.layers[0]->pendingChanges = Change::None;
+			recordHistoryStep(app);
+			CHECK(!hasUnsavedChanges(app));
+
+			// Undoing File -> Open back to the earlier unsaved step makes it dirty again; redoing returns to clean.
+			undo(app);
+			applyRequestedHistorySteps(app);
+			syncFrameLayer();
+			CHECK(hasUnsavedChanges(app));
+			redo(app);
+			applyRequestedHistorySteps(app);
+			syncFrameLayer();
+			CHECK(!hasUnsavedChanges(app));
+
+			// Pasting a full stack from clipboard (markClean = false) marks the document dirty.
+			clipboardOps::applyStackJson(app, savedJson);
+			stackFile::applyRequest(app);
+			syncFrameLayer();
+			app.layers[0]->pendingChanges = Change::None;
+			recordHistoryStep(app);
+			CHECK(hasUnsavedChanges(app));
+
+			// Save again, then Import as layer -> importing modifies the open fractal, so it must be dirty.
+			CHECK(saveCLFToPath(app, savedPath.string()));
+			CHECK(!hasUnsavedChanges(app));
+			stackFile::requestImport(app, stackFile::fromJson(savedJson, "imported"));
+			stackFile::applyRequest(app);
+			syncFrameLayer();
+			for (auto& lp : app.layers)
+				lp->needsStartup = false;
+			recordHistoryStep(app);
+			CHECK(hasUnsavedChanges(app));
+
+			// File -> New starts a fresh unmodified default fractal (clean until changed).
+			newCLF(app);
+			stackFile::applyRequest(app);
+			syncFrameLayer();
+			app.layers[0]->needsStartup = false;
+			app.layers[0]->historyDirty = true;
+			recordHistoryStep(app);
+			CHECK(!hasUnsavedChanges(app));
+			CHECK(mainView::requestAppClose(app));
+			CHECK(!app.closePromptOpen && app.exitRequested);
+			app.exitRequested = false;
+
+			// Editing the new fractal makes it dirty.
+			app.layers[0]->cf.maxIter = 600;
+			app.layers[0]->historyDirty = true;
+			recordHistoryStep(app);
+			CHECK(hasUnsavedChanges(app));
+
+			std::error_code ec;
+			std::filesystem::remove_all(tmpDir, ec);
+		}
 	}
 
 	if (failures)

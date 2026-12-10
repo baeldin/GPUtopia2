@@ -49,6 +49,7 @@ struct GroupSnapshot
 // layer groups, and what was selected.
 struct StackSnapshot
 {
+	uint64_t revision = 0;
 	std::vector<LayerSnapshot> layers;
 	std::vector<GroupSnapshot> groups;
 	uint64_t activeKey = 0;
@@ -64,6 +65,13 @@ struct StackHistory
 {
 	std::vector<StackSnapshot> steps;
 	int index = -1;
+	uint64_t nextRevision = 1;
+	// Revision of the last saved (or freshly loaded / startup) state.
+	uint64_t savedRevision = 0;
+	// When true, the next recorded history step becomes savedRevision
+	// (initial startup, File -> Open, File -> New, or a Save issued before
+	// that frame's step is recorded).
+	bool markNextStepSaved = true;
 	// A layer operation this frame is a step of its own, recorded with the
 	// fractal changes at the end of layerSync::applyChanges().
 	bool recordRequested = false;
@@ -79,6 +87,7 @@ struct StackRequest
 {
 	enum class Kind { None, Replace, Import, New } kind = Kind::None;
 	StackSnapshot stack;
+	bool markClean = false;
 };
 
 // Which UI window currently owns Copy / Paste. Updated as panels draw each
@@ -141,6 +150,8 @@ struct AppState
 	bool viewportNeedsRefresh = false; // request follow-up frame after zoom/scroll update
 	bool infoWindowVisible = false; // Info window was expanded/visible this frame
 	bool showErrorWindow = true;
+	bool closePromptOpen = false;
+	bool exitRequested = false;
 	FocusPanel focusedPanel = FocusPanel::None;
 
 	// Valid from layers::beginFrame() onwards.

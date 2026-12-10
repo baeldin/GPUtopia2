@@ -83,8 +83,9 @@ namespace input
 		clFractal& cf = L.cf;
 		ImGuiIO& io = ImGui::GetIO();
 		// While a text field has the keyboard, Ctrl+Z and friends are its own
-		// (ImGui's text undo), not the application's.
-		if (io.WantTextInput)
+		// (ImGui's text undo), not the application's. Ignore shortcuts while
+		// the close confirmation prompt is open as well.
+		if (io.WantTextInput || app.closePromptOpen)
 			return;
 		// Check if Ctrl is held and the key was just pressed (without auto-repeat):
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N, false))

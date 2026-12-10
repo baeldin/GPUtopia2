@@ -22,6 +22,8 @@ bool saveCLFToPath(AppState& app, const std::string& path);
 void newCLF(AppState& app);
 void openCLF(AppState& app);
 void importCLF(AppState& app);
-void saveCLF(AppState& app);
+// Ask for a path and save the current stack as a .clf file.
+// Returns true if the file was written successfully, false if cancelled or failed.
+bool saveCLF(AppState& app);
 // Save 8-bit RGBA pixels (rows top first) as an RGB PNG, asking for the file name.
 void savePNG(const std::vector<uint8_t>& rgba, const clSize& size, const std::string& defaultName = "Untitled");

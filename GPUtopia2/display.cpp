@@ -7,8 +7,10 @@
 #include "app_state.h"
 #include "cl_error_window.h"
 #include "compositor.h"
+#include "fileOperations.h"
 #include "flameRenderSettings.h"
 #include "gradientWindow.h"
+#include "history.h"
 #include "imageSettings.h"
 #include "info.h"
 #include "layer_manager.h"
@@ -37,6 +39,79 @@ namespace
 			}
 		}
 	};
+
+	std::string currentFractalName(const AppState& app)
+	{
+		std::string name;
+		if (app.frameLayer != nullptr)
+			name = app.frameLayer->cf.name;
+		else if (app.activeLayer >= 0 && app.activeLayer < static_cast<int>(app.layers.size()))
+			name = app.layers[app.activeLayer]->cf.name;
+		else if (!app.layers.empty())
+			name = app.layers[0]->cf.name;
+		return name.empty() ? std::string("Untitled") : name;
+	}
+
+	void drawClosePrompt(AppState& app)
+	{
+		constexpr const char* kClosePromptPopup = "Unsaved Changes";
+		if (app.closePromptOpen && !ImGui::IsPopupOpen(kClosePromptPopup))
+			ImGui::OpenPopup(kClosePromptPopup);
+
+		if (const ImGuiViewport* vp = ImGui::GetMainViewport())
+		{
+			ImGui::SetNextWindowViewport(vp->ID);
+			ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+		}
+
+		bool open = true;
+		const ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+		if (ImGui::BeginPopupModal(kClosePromptPopup, &open, flags))
+		{
+			const std::string name = currentFractalName(app);
+			ImGui::Text("Save changes to \"%s\" before closing?", name.c_str());
+			ImGui::Spacing();
+			ImGui::Separator();
+			ImGui::Spacing();
+
+			const float buttonW = 100.0f;
+			if (ImGui::Button("Save", ImVec2(buttonW, 0.0f)))
+			{
+				if (saveCLF(app))
+				{
+					app.closePromptOpen = false;
+					app.exitRequested = true;
+					ImGui::CloseCurrentPopup();
+				}
+				else
+				{
+					app.viewportNeedsRefresh = true;
+				}
+			}
+			ImGui::SetItemDefaultFocus();
+			ImGui::SameLine();
+			if (ImGui::Button("Discard", ImVec2(buttonW, 0.0f)))
+			{
+				app.closePromptOpen = false;
+				app.exitRequested = true;
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Cancel", ImVec2(buttonW, 0.0f)))
+			{
+				app.closePromptOpen = false;
+				ImGui::CloseCurrentPopup();
+			}
+
+			if (app.closePromptOpen && (!open || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+			{
+				app.closePromptOpen = false;
+				ImGui::CloseCurrentPopup();
+			}
+
+			ImGui::EndPopup();
+		}
+	}
 
 	// Stop rendering and raise the error log when anything failed to build or parse.
 	bool drawErrorLog(AppState& app, ImFont* font_mono)
@@ -171,6 +246,33 @@ namespace mainView
 			g_appInstance->gpu.setResultCallback(g_gpuWakeCallback);
 	}
 
+	bool requestAppClose(AppState& app)
+	{
+		if (app.exitRequested)
+			return true;
+		if (!hasUnsavedChanges(app))
+		{
+			app.closePromptOpen = false;
+			app.exitRequested = true;
+			return true;
+		}
+		app.closePromptOpen = true;
+		app.viewportNeedsRefresh = true;
+		return false;
+	}
+
+	bool requestClose()
+	{
+		if (!g_appInstance)
+			return true;
+		return requestAppClose(*g_appInstance);
+	}
+
+	bool shouldExit()
+	{
+		return g_appInstance && g_appInstance->exitRequested;
+	}
+
 	FrameRefreshHint mainViewPort(ImFont* font_mono)
 	{
 		static AppState app;
@@ -184,7 +286,8 @@ namespace mainView
 		app.viewportNeedsRefresh = false;
 
 		layers::beginFrame(app);
-		scheduler::showCompileModal(app);
+		if (!app.closePromptOpen)
+			scheduler::showCompileModal(app);
 
 		FrameFocus focus;
 		focus.note(drawErrorLog(app, font_mono), FocusPanel::None);
@@ -239,6 +342,7 @@ namespace mainView
 			}
 		}
 		ImGui::End();
+		drawClosePrompt(app);
 
 		// Update focusedPanel whenever a regular window holds focus. While a
 		// menu bar or context popup is open, no regular window is focused, so

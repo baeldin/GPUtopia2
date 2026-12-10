@@ -39,7 +39,9 @@ namespace stackFile
 	// Replace the whole stack, add layers on top of it, or start over with
 	// one default layer. Carried out at the start of the next frame
 	// (applyRequest), and undone as one step.
-	void requestReplace(AppState& app, StackSnapshot stack);
+	// Pass markClean = true when replacing from a saved file on disk (Open),
+	// and false when replacing with unsaved content (e.g. clipboard paste).
+	void requestReplace(AppState& app, StackSnapshot stack, bool markClean = false);
 	void requestImport(AppState& app, StackSnapshot stack);
 	void requestNew(AppState& app);
 

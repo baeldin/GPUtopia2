@@ -86,6 +86,7 @@ int main()
 	CHECK(app.layers.size() == 1);
 	// Startup loads default.clf (kept named "Untitled" so Save As won't overwrite it).
 	CHECK(L().cf.name == "Untitled");
+	CHECK(!hasUnsavedChanges(app));
 	CHECK(L().cf.image.center.x == -0.5 && L().cf.image.center.y == 0.0);
 	CHECK(L().cf.image.zoom == 0.75);
 	CHECK(L().cf.bailout == 128.f);
@@ -106,6 +107,7 @@ int main()
 	layers::addLayer(app, 0);
 	runUntilIdle(app);
 	CHECK(app.layers.size() == 2);
+	CHECK(hasUnsavedChanges(app));
 	CHECK(&L() == app.layers[0].get());
 	for (auto& lp : app.layers)
 	{

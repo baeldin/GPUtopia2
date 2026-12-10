@@ -22,3 +22,10 @@ void setLayerStack(AppState& app, const StackSnapshot& stack, uint64_t selectKey
 // Record a step if a layer changed (FractalLayer::historyDirty) or a layer
 // operation asked for one. Called at the end of layerSync::applyChanges().
 void recordHistoryStep(AppState& app);
+
+// Mark the current document state as clean/saved (after saving to disk).
+void markHistorySaved(AppState& app);
+
+// True if the open fractal has changes since the last save (or since startup /
+// opening a file / creating a new fractal).
+bool hasUnsavedChanges(const AppState& app);

@@ -258,8 +258,69 @@ void recordHistoryStep(AppState& app)
 	if (step.fractalName.empty())
 		step.fractalName = "Untitled";
 	// A change after an undo drops the steps that could have been redone.
+	step.revision = h.nextRevision++;
 	h.steps.resize(h.index + 1);
 	h.steps.push_back(std::move(step));
 	h.index++;
+	if (h.markNextStepSaved)
+	{
+		h.savedRevision = h.steps[h.index].revision;
+		h.markNextStepSaved = false;
+	}
 	logOut(LogLevel::Trace) << "[HISTORY] recorded step " << h.index << "\n";
+}
+
+namespace
+{
+	bool hasPendingHistoryChanges(const AppState& app)
+	{
+		if (app.history.recordRequested)
+			return true;
+		for (const auto& lp : app.layers)
+		{
+			if (!lp || lp->pendingRemoval)
+				continue;
+			if (lp->historyDirty)
+				return true;
+			if (lp->pendingChanges != Change::None && !(lp->pendingChanges & Change::NoHistory))
+				return true;
+			if (lp->needsStartup && lp->startFromDefaults)
+				return true;
+		}
+		return false;
+	}
+}
+
+void markHistorySaved(AppState& app)
+{
+	StackHistory& h = app.history;
+	const bool hasCurrentStep = (h.index >= 0 && h.index < static_cast<int>(h.steps.size()));
+	if (hasCurrentStep)
+		h.savedRevision = h.steps[h.index].revision;
+	h.markNextStepSaved = (!hasCurrentStep || hasPendingHistoryChanges(app));
+}
+
+bool hasUnsavedChanges(const AppState& app)
+{
+	const StackHistory& h = app.history;
+	if (h.index < 0 || h.index >= static_cast<int>(h.steps.size()))
+		return false;
+
+	if (app.stackRequest.kind == StackRequest::Kind::Import)
+		return true;
+	if (app.stackRequest.kind == StackRequest::Kind::Replace && !app.stackRequest.markClean)
+		return true;
+	if (app.stackRequest.kind == StackRequest::Kind::New ||
+		(app.stackRequest.kind == StackRequest::Kind::Replace && app.stackRequest.markClean))
+	{
+		return false;
+	}
+
+	if (h.steps[h.index].revision != h.savedRevision)
+		return true;
+
+	if (!h.markNextStepSaved && hasPendingHistoryChanges(app))
+		return true;
+
+	return false;
 }
