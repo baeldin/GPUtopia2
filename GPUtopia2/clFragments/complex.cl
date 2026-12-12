@@ -259,8 +259,23 @@ inline complex ccbrt(const complex z)
 // pow functions for complex exponents and bases
 inline complex __attribute__((overloadable)) cpow(const real x, const complex z)
 {
-	const real logx = log(x);
-	return cexp((complex)(z.x * logx, z.y * logx));
+	if (x == (real)0)
+	{
+		if (z.x > (real)0)
+			return (complex)((real)0, (real)0);
+		if (z.x == (real)0 && z.y == (real)0)
+			return (complex)((real)1, (real)0);
+		if (z.y == (real)0)
+			return (complex)(pow(x, z.x), (real)0);
+	}
+	if (x > (real)0)
+	{
+		if (z.y == (real)0)
+			return (complex)(pow(x, z.x), (real)0);
+		const real logx = log(x);
+		return cexp((complex)(z.x * logx, z.y * logx));
+	}
+	return cexp(cmul(z, (complex)(log(fabs(x)), (real)3.141592653589793238462643383279502884)));
 }
 inline complex __attribute__((overloadable)) cpow(const complex z, const real x)
 {
