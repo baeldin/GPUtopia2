@@ -192,6 +192,9 @@ int main(int argc, char** argv)
     glfwMakeContextCurrent(w);
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) { std::printf("SKIP: failed to load OpenGL\n"); return 77; }
     AppState app;
+    // Blend reference checks below compare against an undithered CPU reference;
+    // blue-noise dithering (active by default) is verified in its own section below.
+    app.blueNoiseDither = false;
     layers::beginFrame(app); // the default layer
     while (app.layers.size() < 4) app.layers.push_back(std::make_unique<FractalLayer>());
     const char* modeNames[] = { "Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn",

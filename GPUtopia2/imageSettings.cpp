@@ -27,16 +27,6 @@ bool imageSettingsWindow(AppState& app)
 		static double ymax = 5.0;
 
 		{
-			int val = 0;
-			const auto shared = multiEdit::sharedValue(selected, [](const FractalLayer& L) { return L.cf.maxIter; });
-			if (multiEdit::inputInt("Iterations", shared, val, 1, 100))
-			{
-				for (FractalLayer* lp : selected)
-					lp->cf.maxIter = val;
-				multiEdit::markChangedAll(selected, Change::Render);
-			}
-		}
-		{
 			double val = 0.0;
 			const auto shared = multiEdit::sharedValue(selected, [](const FractalLayer& L) { return L.cf.image.zoom; });
 			if (multiEdit::inputDouble("Zoom", shared, val, 0.1, 10.0))

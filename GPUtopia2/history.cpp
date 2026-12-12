@@ -36,8 +36,12 @@ namespace
 			cf.paramsFractalFile = previous.paramsFractalFile;
 			cf.paramsInsideFile = previous.paramsInsideFile;
 			cf.paramsOutsideFile = previous.paramsOutsideFile;
+			cf.defaultParams = previous.defaultParams;
 			for (size_t i = 0; i < cf.mappings.size(); ++i)
+			{
 				cf.mappings[i].paramsFile = previous.mappings[i].paramsFile;
+				cf.mappings[i].defaultParams = previous.mappings[i].defaultParams;
+			}
 		}
 		else
 			changes |= Change::Code; // keeps the parameters restored from history

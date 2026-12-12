@@ -118,6 +118,17 @@ namespace multiEdit
 			if (lp) lp->historyDirty = true;
 	}
 
+	void clearActiveEdit()
+	{
+		g_mixedText.activeId = 0;
+		g_mixedText.buf[0] = '\0';
+		if (ImGuiContext* ctx = ImGui::GetCurrentContext())
+		{
+			ImGui::ClearActiveID();
+			ctx->TempInputId = 0;
+		}
+	}
+
 	bool parseIntText(const char* text, int& out)
 	{
 		if (!text) return false;

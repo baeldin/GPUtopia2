@@ -10,6 +10,7 @@ using json = nlohmann::ordered_json;
 #include "gradient.h"
 #include "sampling.h"
 #include "complex_number.h"
+#include "fragment_parser.h"
 
 // Default gradient for a new fractal; defined in test_gradients.cpp.
 extern const Gradient volcano_under_a_glacier2;
@@ -40,6 +41,44 @@ inline const bool operator==(const enumParameter& lhs, const enumParameter& rhs)
 
 typedef std::map<std::string, std::pair<enumParameter, int>> parameterMapEnum;
 
+// Built-in function parameter displayed as a dropdown in the UI and specialized
+// at OpenCL compile time via -DSPEC_<kernelName>=<index>. Serialized by name in
+// JSON so saved .clf files stay valid if new functions are added later.
+struct funcParameter
+{
+	int value = 22; // index into fragment::builtinFunctionNames() ("ident")
+};
+
+inline void to_json(json& j, const funcParameter& p)
+{
+	const auto& names = fragment::builtinFunctionNames();
+	j = names[fragment::sanitizeBuiltinFunction(p.value)];
+}
+
+inline void from_json(const json& j, funcParameter& p)
+{
+	if (j.is_string())
+	{
+		const int idx = fragment::findBuiltinFunction(j.get<std::string>());
+		p.value = (idx >= 0) ? idx : fragment::sanitizeBuiltinFunction(-1);
+	}
+	else if (j.is_number_integer())
+	{
+		p.value = fragment::sanitizeBuiltinFunction(j.get<int>());
+	}
+	else
+	{
+		p.value = fragment::sanitizeBuiltinFunction(-1);
+	}
+}
+
+inline const bool operator==(const funcParameter& lhs, const funcParameter& rhs)
+{
+	return (lhs.value == rhs.value);
+}
+
+typedef std::map<std::string, funcParameter> parameterMapFunc;
+
 inline const bool operator==(const cl_int2& lhs, const cl_int2& rhs)
 {
 	return
@@ -67,8 +106,9 @@ struct parameterMaps
 	parameterMapReal realParameters;
 	parameterMapComplex complexParameters;	
 	parameterMapEnum enumParameters;
-	NLOHMANN_DEFINE_TYPE_INTRUSIVE(parameterMaps, integerParameters, boolParameters,
-		realParameters, complexParameters, enumParameters);
+	parameterMapFunc funcParameters;
+	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(parameterMaps, integerParameters, boolParameters,
+		realParameters, complexParameters, enumParameters, funcParameters);
 };
 
 
@@ -79,7 +119,8 @@ inline const bool operator==(const parameterMaps& lhs, const parameterMaps& rhs)
 		lhs.boolParameters == rhs.boolParameters &&
 		lhs.realParameters == rhs.realParameters &&
 		lhs.complexParameters == rhs.complexParameters &&
-		lhs.enumParameters == rhs.enumParameters);
+		lhs.enumParameters == rhs.enumParameters &&
+		lhs.funcParameters == rhs.funcParameters);
 }
 
 struct MappingSlot
@@ -89,6 +130,8 @@ struct MappingSlot
 	parameterMaps params;
 	// Fragment file `params` was last generated from (not saved).
 	std::string paramsFile;
+	// Default parameter values parsed from `fragmentFile` (not saved).
+	parameterMaps defaultParams;
 	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(MappingSlot, fragmentFile, enabled, params);
 };
 
@@ -116,6 +159,15 @@ inline const bool operator==(const paramCollector& lhs, const paramCollector& rh
 		lhs.insideColoringParameterMaps == rhs.insideColoringParameterMaps &&
 		lhs.outsideColoringParameterMaps == rhs.outsideColoringParameterMaps);
 }
+
+// True when every parameter present in both `current` and `defaults` already
+// holds its default value.
+bool parametersMatchDefaults(const parameterMaps& current, const parameterMaps& defaults);
+
+// Reset every parameter in `current` that has a matching entry in `defaults`
+// back to its default value (preserving kernel argument indices and enum labels).
+// Returns true if at least one parameter changed.
+bool resetParametersToDefaults(parameterMaps& current, const parameterMaps& defaults);
 
 struct clSize
 {
@@ -333,22 +385,28 @@ public:
 	// a fragment file changes, only that fragment's parameters start from
 	// their defaults; the others keep their values.
 	std::string paramsFractalFile, paramsInsideFile, paramsOutsideFile;
+	// Default parameter values parsed from the current fragments (not saved).
+	paramCollector defaultParams;
 	std::vector<float> timings;
+	static constexpr float defaultBailout = 128.f;
+	static constexpr float defaultGradientShift = 0.f;
+	static constexpr int defaultTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+	static color defaultSolidColor() { return color(0.f, 0.f, 0.f, 1.f); }
 	bool useDouble = false;
 	int mode = 0;
 	int maxIter = 100;
-	float bailout = 128.f;
+	float bailout = defaultBailout;
 	int samples_per_kernel_run = 1;
 	// brightness, gamma, vibrancy
 	flameRenderSettings frs = { 4.f, 2.f, 1.f };
 	cl_int flamePointSelection = 0;
 	cl_int flameWarmup = 0;
-	float insideGradientShift = 0.f;
-	float outsideGradientShift = 0.f;
-	int insideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
-	int outsideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
-	color insideSolidColor = color(0.f, 0.f, 0.f, 1.f);
-	color outsideSolidColor = color(0.f, 0.f, 0.f, 1.f);
+	float insideGradientShift = defaultGradientShift;
+	float outsideGradientShift = defaultGradientShift;
+	int insideTransferFunction = defaultTransferFunction;
+	int outsideTransferFunction = defaultTransferFunction;
+	color insideSolidColor = defaultSolidColor();
+	color outsideSolidColor = defaultSolidColor();
 	clFractalStatus status;
 	uint32_t verbosity = 0;
 	clFractal() {}

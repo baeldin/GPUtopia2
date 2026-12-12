@@ -161,8 +161,7 @@ namespace stackFile
 		j["format"] = "GPUtopia2 layer stack";
 		j["version"] = 3;
 		j["activeLayer"] = active;
-		if (app.blueNoiseDither)
-			j["blueNoiseDither"] = true;
+		j["blueNoiseDither"] = app.blueNoiseDither;
 		j["layers"] = std::move(entries);
 		return j;
 	}
@@ -211,7 +210,7 @@ namespace stackFile
 		const int active = std::clamp(j.value("activeLayer", (int)stack.layers.size() - 1),
 			0, (int)stack.layers.size() - 1);
 		stack.activeKey = stack.layers[active].key;
-		stack.blueNoiseDither = j.value("blueNoiseDither", false);
+		stack.blueNoiseDither = j.value("blueNoiseDither", true);
 		return stack;
 	}
 
@@ -308,7 +307,7 @@ namespace stackFile
 			app.layers.push_back(std::move(L));
 			app.activeLayer = 0;
 			app.selectedGroupId = 0;
-			app.blueNoiseDither = false;
+			app.blueNoiseDither = true;
 			app.compositeDirty = true;
 			app.history.markNextStepSaved = true;
 			break;

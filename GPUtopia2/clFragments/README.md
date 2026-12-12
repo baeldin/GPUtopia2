@@ -58,6 +58,18 @@ One parameter per line, ending with `;`:
 | `real` (`float` and `double` mean the same) | a number: `0.5`, `.1f`, `2.` | number field |
 | `complex` | `(re, im)`: `(2., 0.)` | two number fields |
 | `enum` | the index of the default label, then the labels in braces: `0 {Square, Cube, Power}` | drop-down |
+| `func` | a built-in function name (optional trailing `()`): `sqr`, `sin`, `ident` | drop-down of 29 functions |
+
+The built-in functions available for `func` parameters are:
+`sin`, `sinh`, `asin`, `asinh`, `cos`, `cosh`, `acos`, `acosh`, `tan`, `tanh`,
+`atan`, `atanh`, `cotan`, `cotanh`, `sqr`, `sqrt`, `log`, `exp`, `abs`
+(modulus `(|z|, 0)` for complex, `fabs(x)` for real), `cabs` (component-wise
+`(|x|, |y|)` for complex, `fabs(x)` for real), `conj`, `flip`, `ident`, `zero`,
+`recip`, `ceil`, `floor`, `trunc`, `round`.
+
+Each `func` parameter is overloaded for both `complex` (`complex -> complex`)
+and `real` (`real -> real`) arguments, is specialized at compile time, and may
+be called as `@fn1(z)` in any section including `__functions:`.
 
 Blank lines and `//` comments are allowed between parameters. Parameter names
 must be unique within a fragment.

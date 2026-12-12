@@ -114,10 +114,12 @@ namespace
 		src.cf.params.fractalParameterMaps.realParameters["scale"] = { 2.25, 1 };
 		src.cf.params.fractalParameterMaps.complexParameters["seed"] = { Complex<double>(-0.4, 0.6), 2 };
 		src.cf.params.fractalParameterMaps.enumParameters["variant"] = { enumParameter{ 1, { "A", "B" } }, 3 };
+		src.cf.params.fractalParameterMaps.funcParameters["fn1"] = funcParameter{ fragment::findBuiltinFunction("cabs") };
 
 		const json j = clipboardOps::serializeFormula(src.cf);
 		CHECK(clipboardOps::classifyJson(j) == clipboardOps::ContentKind::FractalFormula);
 		CHECK(clipboardOps::classifyText(j.dump(4)) == clipboardOps::ContentKind::FractalFormula);
+		CHECK(j.at("params").at("funcParameters").at("fn1") == "cabs");
 
 		FractalLayer dst;
 		dst.cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/abs.cl";
@@ -133,6 +135,15 @@ namespace
 		CHECK(dst.cf.params.fractalParameterMaps.complexParameters.at("seed").first.x == -0.4);
 		CHECK(dst.cf.params.fractalParameterMaps.complexParameters.at("seed").first.y == 0.6);
 		CHECK(dst.cf.params.fractalParameterMaps.enumParameters.at("variant").first.value == 1);
+		CHECK(dst.cf.params.fractalParameterMaps.funcParameters.at("fn1").value == fragment::findBuiltinFunction("cabs"));
+
+		// Legacy JSON without funcParameters loads cleanly with an empty funcParameters map.
+		json legacy = j;
+		legacy["params"].erase("funcParameters");
+		FractalLayer legacyDst;
+		clipboardOps::applyFormulaJson(legacyDst, legacy);
+		CHECK(legacyDst.cf.params.fractalParameterMaps.funcParameters.empty());
+		CHECK(legacyDst.cf.params.fractalParameterMaps.integerParameters.at("power").first == 5);
 		CHECK((dst.pendingChanges & Change::Code) != 0);
 		// Coloring files must remain untouched.
 		CHECK(dst.cf.outsideColoringCLFragmentFile == "clFragments/coloringAlgorithms/abs.cl");

@@ -15,6 +15,38 @@ namespace fragment
 		bool isBlank(const char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v'; }
 	}
 
+	const std::vector<std::string>& builtinFunctionNames()
+	{
+		static const std::vector<std::string> names = {
+			"sin", "sinh", "asin", "asinh",
+			"cos", "cosh", "acos", "acosh",
+			"tan", "tanh", "atan", "atanh",
+			"cotan", "cotanh",
+			"sqr", "sqrt", "log", "exp",
+			"abs", "cabs", "conj", "flip",
+			"ident", "zero", "recip",
+			"ceil", "floor", "trunc", "round"
+		};
+		return names;
+	}
+
+	int findBuiltinFunction(const std::string& name)
+	{
+		const auto& names = builtinFunctionNames();
+		for (size_t i = 0; i < names.size(); ++i)
+			if (names[i] == name)
+				return static_cast<int>(i);
+		return -1;
+	}
+
+	int sanitizeBuiltinFunction(const int index)
+	{
+		const auto& names = builtinFunctionNames();
+		if (index >= 0 && index < static_cast<int>(names.size()))
+			return index;
+		return findBuiltinFunction("ident");
+	}
+
 	std::vector<Token> tokenize(const std::string& s)
 	{
 		std::vector<Token> tokens;
@@ -418,6 +450,17 @@ namespace fragment
 						if (!isPunct(v, pos++, ",")) return false;
 					}
 					break;
+				case ParameterType::Func:
+					if (pos >= v.size() || v[pos]->kind != TokenKind::Identifier) return false;
+					p.integer = findBuiltinFunction(v[pos++]->text);
+					if (p.integer < 0) return false;
+					// Allow optional trailing () as in Ultra Fractal (`sqr()`).
+					if (isPunct(v, pos, "("))
+					{
+						pos++;
+						if (!isPunct(v, pos++, ")")) return false;
+					}
+					break;
 				}
 				return pos == v.size();
 			}
@@ -437,10 +480,11 @@ namespace fragment
 				else if (type == "real" || type == "float" || type == "double") p.type = ParameterType::Real;
 				else if (type == "complex") p.type = ParameterType::Complex;
 				else if (type == "enum") p.type = ParameterType::Enum;
+				else if (type == "func") p.type = ParameterType::Func;
 				else if (type == "bool")
 					return fail(InvalidParameter, line, "bool parameters are not supported yet; use 'enum parameter <name> = 0 {Off, On};'");
 				else
-					return fail(InvalidParameter, line, "unknown parameter type '" + type + "'; use int, real, float, double, complex or enum");
+					return fail(InvalidParameter, line, "unknown parameter type '" + type + "'; use int, real, float, double, complex, enum or func");
 				if (v.size() < 2 || v[1]->text != "parameter")
 					return fail(InvalidParameter, line, "expected 'parameter' after '" + type + "'");
 				if (v.size() < 3 || v[2]->kind != TokenKind::Identifier)
@@ -466,7 +510,8 @@ namespace fragment
 						{ ParameterType::Int, "a whole number such as 10" },
 						{ ParameterType::Real, "a number such as 0.5" },
 						{ ParameterType::Complex, "(re, im) such as (0.5, 0.)" },
-						{ ParameterType::Enum, "the default's index and the labels, such as 0 {First, Second}" } };
+						{ ParameterType::Enum, "the default's index and the labels, such as 0 {First, Second}" },
+						{ ParameterType::Func, "a built-in function name such as sqr, sin or ident" } };
 					return fail(InvalidParameter, line, "'" + valueText + "' is not a valid default for " + type + " parameter '" +
 						p.name + "'; expected " + examples.at(p.type));
 				}
@@ -719,13 +764,13 @@ namespace fragment
 					const Token& t = tokens[i];
 					if (t.kind == TokenKind::Punct && t.text == "@")
 					{
-						if (isFunctions)
-							return fail(InvalidCode, t.line, "parameters can't be used in __functions:; pass them to the function as arguments");
 						if (i + 1 >= s.end || tokens[i + 1].kind != TokenKind::Identifier)
 							return fail(InvalidCode, t.line, "'@' has to be followed by a parameter name");
 						const Parameter* p = parameter(tokens[i + 1].text);
 						if (!p)
 							return fail(InvalidCode, t.line, "'@" + tokens[i + 1].text + "' is not a parameter of this fragment");
+						if (isFunctions && p->type != ParameterType::Func)
+							return fail(InvalidCode, t.line, "parameters can't be used in __functions:; pass them to the function as arguments");
 						out += p->kernelName;
 						i++;
 						continue;

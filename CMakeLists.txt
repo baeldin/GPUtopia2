@@ -252,6 +252,12 @@ if(GPUTOPIA2_BUILD_TESTS)
     add_test(NAME multi_edit COMMAND multi_edit_test)
     set_tests_properties(multi_edit PROPERTIES SKIP_RETURN_CODE 77)
 
+    # Parameter default tracking, double-click reset, and Reset Parameters UI tests (needs no GPU)
+    add_executable(param_reset_test tests/param_reset_test.cpp)
+    target_link_libraries(param_reset_test PRIVATE GPUtopia2Core)
+    add_test(NAME param_reset COMMAND param_reset_test
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2)
+
     add_custom_target(update-fragment-goldens
         COMMAND fragment_golden_test ${FRAGMENT_GOLDEN_DIR} --update
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2

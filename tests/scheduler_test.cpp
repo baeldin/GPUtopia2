@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <thread>
 
@@ -1289,6 +1291,144 @@ int main()
 			const color& px = img[row * 64 + 16];
 			CHECK(px.r == 0.f && px.g == 0.f && px.b == 0.f && std::fabs(px.a - 1.f) < 0.01f);
 		}
+	}
+
+	std::printf("XV Function parameters: complex/real overloads, __functions:, abs vs cabs, all 29 builtins\n");
+	{
+		const std::filesystem::path tmpFormula =
+			std::filesystem::temp_directory_path() / "gputopia_func_param_test.cl";
+		{
+			std::ofstream out(tmpFormula);
+			out <<
+				"__parameters:\n"
+				"func parameter fnC = sqr;\n"
+				"func parameter fnR = ident();\n"
+				"enum parameter mode = 0 {ComplexOnly, RealOnly, BothInHelper};\n"
+				"__init:\n"
+				"    complex z = z0;\n"
+				"__loop:\n"
+				"    if (@mode == 0)\n"
+				"        z = @fnC(z0);\n"
+				"    else if (@mode == 1)\n"
+				"        z = (complex)(@fnR(z0.x), (real)0);\n"
+				"    else\n"
+				"        z = helperEval(z0);\n"
+				"__bailout:\n"
+				"    bailedOut = false;\n"
+				"__functions:\n"
+				"complex helperEval(const complex w)\n"
+				"{\n"
+				"    const complex c = @fnC(w);\n"
+				"    const real r = @fnR(w.x);\n"
+				"    return (complex)(c.x + r, c.y);\n"
+				"}\n";
+		}
+
+		newCLF(app);
+		runUntilIdle(app);
+		L().cf.fractalCLFragmentFile = tmpFormula.string();
+		L().cf.insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_z.x.cl";
+		L().cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_z.x.cl";
+		L().cf.maxIter = 1;
+		L().cf.image.size = clSize(16, 16);
+		// Center at (-0.3, -0.4) with huge zoom so every pixel has z0 ≈ (-0.3, -0.4).
+		L().cf.image.center = Complex<double>(-0.3, -0.4);
+		L().cf.image.zoom = 1e6;
+		L().cf.image.updateComplexSubplane();
+		L().cf.image.targetQuality = 1;
+		L().cf.image.resetStatus();
+		// Exact 0..1 sRGB grayscale ramp so pixel brightness directly reflects index in [0, 1).
+		Gradient gray;
+		gray.fineLength = 400;
+		gray.fineColors.resize(400);
+		gray.fineColorsEnd.resize(400);
+		for (int k = 0; k < 400; ++k)
+		{
+			const float v0 = static_cast<float>(k) / 400.f;
+			const float v1 = static_cast<float>(k + 1) / 400.f;
+			gray.fineColors[k] = color(v0, v0, v0, 1.f);
+			gray.fineColorsEnd[k] = color(v1, v1, v1, 1.f);
+		}
+		L().cf.gradient = gray;
+		L().markChanged(Change::Fragments);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+		CHECK(L().cf.params.fractalParameterMaps.funcParameters.at("fnC").value == fragment::findBuiltinFunction("sqr"));
+		CHECK(L().cf.params.fractalParameterMaps.funcParameters.at("fnR").value == fragment::findBuiltinFunction("ident"));
+
+		auto centerRed = [&]() -> float {
+			const std::vector<color> img = L().layerImageToFloat();
+			return img[8 * 16 + 8].r;
+		};
+
+		// GPUtopia2 convention: abs((-0.3, -0.4)) = (0.5, 0.0); cabs((-0.3, -0.4)) = (0.3, 0.4).
+		L().cf.params.fractalParameterMaps.enumParameters["mode"].first.value = 0; // ComplexOnly
+		L().cf.params.fractalParameterMaps.funcParameters["fnC"].value = fragment::findBuiltinFunction("abs");
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		CHECK(std::fabs(centerRed() - sRGBtoLinear(0.5f)) < 0.02f);
+
+		L().cf.params.fractalParameterMaps.funcParameters["fnC"].value = fragment::findBuiltinFunction("cabs");
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		CHECK(std::fabs(centerRed() - sRGBtoLinear(0.3f)) < 0.02f);
+
+		// Check imaginary component with by_z.y: abs gives y=0.0, cabs gives y=0.4.
+		L().cf.insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_z.y.cl";
+		L().markChanged(Change::Fragments);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		// Reloading coloring kept formula's fnC = cabs!
+		CHECK(L().cf.params.fractalParameterMaps.funcParameters.at("fnC").value == fragment::findBuiltinFunction("cabs"));
+		CHECK(std::fabs(centerRed() - sRGBtoLinear(0.4f)) < 0.02f);
+
+		L().cf.params.fractalParameterMaps.funcParameters["fnC"].value = fragment::findBuiltinFunction("abs");
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		CHECK(centerRed() < 0.01f);
+
+		// Real overload: fnR(-0.3) -> sqr gives 0.09, abs gives 0.3, flip gives 0.0.
+		L().cf.insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_z.x.cl";
+		L().cf.params.fractalParameterMaps.enumParameters["mode"].first.value = 1; // RealOnly
+		L().cf.params.fractalParameterMaps.funcParameters["fnR"].value = fragment::findBuiltinFunction("sqr");
+		L().markChanged(Change::Fragments);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		CHECK(std::fabs(centerRed() - sRGBtoLinear(0.09f)) < 0.02f);
+
+		L().cf.params.fractalParameterMaps.funcParameters["fnR"].value = fragment::findBuiltinFunction("abs");
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		CHECK(std::fabs(centerRed() - sRGBtoLinear(0.3f)) < 0.02f);
+
+		// Compile & run all 29 built-in functions through BothInHelper (exercises
+		// complex overload, real overload, and __functions: simultaneously).
+		L().cf.params.fractalParameterMaps.enumParameters["mode"].first.value = 2; // BothInHelper
+		const int nFuncs = static_cast<int>(fragment::builtinFunctionNames().size());
+		CHECK(nFuncs == 29);
+		for (int i = 0; i < nFuncs; ++i)
+		{
+			L().cf.params.fractalParameterMaps.funcParameters["fnC"].value = i;
+			L().cf.params.fractalParameterMaps.funcParameters["fnR"].value = i;
+			L().markChanged(Change::Render);
+			runUntilIdle(app);
+			CHECK(!L().hasError() && L().cf.status.done);
+		}
+
+		// Also verify double precision compiles cleanly with func parameters.
+		L().cf.useDouble = true;
+		L().cf.params.fractalParameterMaps.funcParameters["fnC"].value = fragment::findBuiltinFunction("sin");
+		L().cf.params.fractalParameterMaps.funcParameters["fnR"].value = fragment::findBuiltinFunction("cotanh");
+		L().markChanged(Change::Code);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+
+		std::error_code ec;
+		std::filesystem::remove(tmpFormula, ec);
 	}
 
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);

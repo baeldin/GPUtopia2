@@ -12,7 +12,8 @@
     "boolParameters": {},
     "realParameters": {},
     "complexParameters": {},
-    "enumParameters": {}
+    "enumParameters": {},
+    "funcParameters": {}
   },
   "outsideColoringParameterMaps": {
     "integerParameters": {
@@ -46,7 +47,8 @@
         },
         5
       ]
-    }
+    },
+    "funcParameters": {}
   },
   "insideColoringParameterMaps": {
     "integerParameters": {
@@ -80,7 +82,8 @@
         },
         1
       ]
-    }
+    },
+    "funcParameters": {}
   }
 }
 ## kernel
@@ -118,6 +121,7 @@ inline float2 __attribute__((overloadable)) _fast_sincos_f(const float2 x, float
 <<included: clFragments/colors.cl>>
 <<included: clFragments/anti_aliasing.cl>>
 <<included: clFragments/complex.cl>>
+
 
 
 //=| functions which are usable in the init, loop, and bailout parts
@@ -184,7 +188,8 @@ __kernel void computeLoop(
     const float2 gradient_shift,       // 13: {insideShift, outsideShift} in [0, 1)
     const int2 transfer_func_arg,      // 14: {insideTransfer, outsideTransfer}
     const float4 inside_solid_color,   // 15: premultiplied linear RGBA for inside None transfer
-    const float4 outside_solid_color,  // 16: premultiplied linear RGBA for outside None transfer
+    const float4 outside_solid_color   // 16: premultiplied linear RGBA for outside None transfer
+,
     const int ciPar_diag_sample_count,
     const int ciPar_pattern_arg,
     const real ciPar_dot_size,

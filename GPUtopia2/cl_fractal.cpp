@@ -72,3 +72,92 @@ clFractal::clFractal(const clFractalContainer& cfc)
 	this->outsideSolidColor = clamp(cfc.outsideSolidColor);
 	this->gradient = Gradient(cfc.gradCont);
 }
+
+bool parametersMatchDefaults(const parameterMaps& current, const parameterMaps& defaults)
+{
+	auto scalarMatches = [](const auto& curMap, const auto& defMap) {
+		for (const auto& [key, entry] : curMap)
+		{
+			const auto it = defMap.find(key);
+			if (it != defMap.end() && !(entry.first == it->second.first))
+				return false;
+		}
+		return true;
+	};
+	if (!scalarMatches(current.integerParameters, defaults.integerParameters)) return false;
+	if (!scalarMatches(current.boolParameters, defaults.boolParameters)) return false;
+	if (!scalarMatches(current.realParameters, defaults.realParameters)) return false;
+	if (!scalarMatches(current.complexParameters, defaults.complexParameters)) return false;
+	for (const auto& [key, entry] : current.enumParameters)
+	{
+		const auto it = defaults.enumParameters.find(key);
+		if (it != defaults.enumParameters.end())
+		{
+			const int defVal = it->second.first.value;
+			if (defVal >= 0 && defVal < static_cast<int>(entry.first.labels.size()) &&
+				entry.first.value != defVal)
+			{
+				return false;
+			}
+		}
+	}
+	for (const auto& [key, entry] : current.funcParameters)
+	{
+		const auto it = defaults.funcParameters.find(key);
+		if (it != defaults.funcParameters.end())
+		{
+			const int defVal = fragment::sanitizeBuiltinFunction(it->second.value);
+			if (fragment::sanitizeBuiltinFunction(entry.value) != defVal)
+				return false;
+		}
+	}
+	return true;
+}
+
+bool resetParametersToDefaults(parameterMaps& current, const parameterMaps& defaults)
+{
+	bool changed = false;
+	auto resetScalar = [&changed](auto& curMap, const auto& defMap) {
+		for (auto& [key, entry] : curMap)
+		{
+			const auto it = defMap.find(key);
+			if (it != defMap.end() && !(entry.first == it->second.first))
+			{
+				entry.first = it->second.first;
+				changed = true;
+			}
+		}
+	};
+	resetScalar(current.integerParameters, defaults.integerParameters);
+	resetScalar(current.boolParameters, defaults.boolParameters);
+	resetScalar(current.realParameters, defaults.realParameters);
+	resetScalar(current.complexParameters, defaults.complexParameters);
+	for (auto& [key, entry] : current.enumParameters)
+	{
+		const auto it = defaults.enumParameters.find(key);
+		if (it != defaults.enumParameters.end())
+		{
+			const int defVal = it->second.first.value;
+			if (defVal >= 0 && defVal < static_cast<int>(entry.first.labels.size()) &&
+				entry.first.value != defVal)
+			{
+				entry.first.value = defVal;
+				changed = true;
+			}
+		}
+	}
+	for (auto& [key, entry] : current.funcParameters)
+	{
+		const auto it = defaults.funcParameters.find(key);
+		if (it != defaults.funcParameters.end())
+		{
+			const int defVal = fragment::sanitizeBuiltinFunction(it->second.value);
+			if (fragment::sanitizeBuiltinFunction(entry.value) != defVal)
+			{
+				entry.value = defVal;
+				changed = true;
+			}
+		}
+	}
+	return changed;
+}

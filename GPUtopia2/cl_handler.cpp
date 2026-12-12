@@ -50,6 +50,12 @@ namespace
 				it->second.first.value < (int)entry.first.labels.size())
 				entry.first.value = it->second.first.value;
 		}
+		for (auto& [name, entry] : fresh.funcParameters)
+		{
+			const auto it = old.funcParameters.find(name);
+			if (it != old.funcParameters.end())
+				entry.value = fragment::sanitizeBuiltinFunction(it->second.value);
+		}
 	}
 
 	void replaceAll(std::string& text, const std::string& marker, const std::string& replacement)
@@ -106,15 +112,29 @@ namespace
 	}
 
 	// Add a fragment's parameters to its parameter maps and to the kernel's
-	// argument list. `index` counts kernel arguments over all three fragments.
+	// argument list. `index` counts kernel arguments over all fragments.
 	// Enum and complex parameters are bound via `<kernelName>_arg` and aliased
 	// at the top of computeLoop so the worker can specialize them at compile time
 	// with `-DSPEC_<kernelName>*` without changing the kernel signature.
+	// Func parameters are specialized purely at compile time as overloaded
+	// inline functions emitted before __functions:, so they take no kernel arg.
 	void addParameters(const std::vector<fragment::Parameter>& parameters, parameterMaps& maps,
-		int& index, std::string& kernelArguments, std::string& enumSpecializations)
+		int& index, std::string& kernelArguments, std::string& enumSpecializations,
+		std::string& funcSpecializations)
 	{
 		for (const fragment::Parameter& p : parameters)
 		{
+			if (p.type == fragment::ParameterType::Func)
+			{
+				const int defIdx = fragment::sanitizeBuiltinFunction(p.integer);
+				maps.funcParameters[p.name] = funcParameter{ defIdx };
+				funcSpecializations += "#ifndef SPEC_" + p.kernelName + "\n"
+					"#define SPEC_" + p.kernelName + " " + std::to_string(defIdx) + "\n"
+					"#endif\n"
+					"inline complex __attribute__((overloadable)) " + p.kernelName + "(const complex z) { return _GPUTOPIA_APPLY_COMPLEX(SPEC_" + p.kernelName + ", z); }\n"
+					"inline real __attribute__((overloadable)) " + p.kernelName + "(const real x) { return _GPUTOPIA_APPLY_REAL(SPEC_" + p.kernelName + ", x); }\n";
+				continue;
+			}
 			std::string type = "int";
 			std::string argName = p.kernelName;
 			switch (p.type)
@@ -146,6 +166,8 @@ namespace
 					"#else\n"
 					"    const int " + p.kernelName + " = " + argName + ";\n"
 					"#endif\n";
+				break;
+			case fragment::ParameterType::Func:
 				break;
 			}
 			if (!kernelArguments.empty()) kernelArguments += ",\n";
@@ -211,24 +233,25 @@ bool clFractal::makeCLCode(const bool newFiles)
 	paramCollector pc;
 	std::string kernelArguments;
 	std::string enumSpecializations;
+	std::string funcSpecializations;
 	int index = 0;
-	addParameters(formula.parameters, pc.fractalParameterMaps, index, kernelArguments, enumSpecializations);
-	addParameters(inside.parameters, pc.insideColoringParameterMaps, index, kernelArguments, enumSpecializations);
-	addParameters(outside.parameters, pc.outsideColoringParameterMaps, index, kernelArguments, enumSpecializations);
+	addParameters(formula.parameters, pc.fractalParameterMaps, index, kernelArguments, enumSpecializations, funcSpecializations);
+	addParameters(inside.parameters, pc.insideColoringParameterMaps, index, kernelArguments, enumSpecializations, funcSpecializations);
+	addParameters(outside.parameters, pc.outsideColoringParameterMaps, index, kernelArguments, enumSpecializations, funcSpecializations);
 
 	std::vector<parameterMaps> freshMappingParams(mappingCount);
 	for (size_t i = 0; i < mappingCount; ++i)
 	{
 		if (this->mappings[i].enabled)
 		{
-			addParameters(mappingResults[i].parameters, freshMappingParams[i], index, kernelArguments, enumSpecializations);
+			addParameters(mappingResults[i].parameters, freshMappingParams[i], index, kernelArguments, enumSpecializations, funcSpecializations);
 		}
 		else if (mappingFileOK[i] && mappingResults[i].status == fragment::Ok)
 		{
 			// Populate mapping parameter defaults for the UI without adding unused kernel arguments.
 			int unusedIndex = 0;
-			std::string unusedArgs, unusedSpecs;
-			addParameters(mappingResults[i].parameters, freshMappingParams[i], unusedIndex, unusedArgs, unusedSpecs);
+			std::string unusedArgs, unusedSpecs, unusedFuncs;
+			addParameters(mappingResults[i].parameters, freshMappingParams[i], unusedIndex, unusedArgs, unusedSpecs, unusedFuncs);
 		}
 	}
 
@@ -253,6 +276,7 @@ bool clFractal::makeCLCode(const bool newFiles)
 	replaceAll(code, "//@__AA", readCLFragmentFromFile("clFragments/anti_aliasing.cl"));
 	replaceAll(code, "//@__COLORING", readCLFragmentFromFile("clFragments/colors.cl"));
 	replaceAll(code, "//@__COMPLEX", readCLFragmentFromFile("clFragments/complex.cl"));
+	replaceAll(code, "//@__funcSpecializations", funcSpecializations);
 
 	std::string allMappingFunctions;
 	std::string allMappingCode;
@@ -300,10 +324,13 @@ bool clFractal::makeCLCode(const bool newFiles)
 	replaceAll(code, "//@__coloringOutsideFinal", outside.sections.at("final"));
 	replaceAll(code, "//@__coloringInsideFunctions", inside.sections.at("functions"));
 	replaceAll(code, "//@__coloringOutsideFunctions", outside.sections.at("functions"));
-	replaceAll(code, "//@__kernelArguments", kernelArguments);
+	replaceAll(code, "//@__kernelArguments", kernelArguments.empty() ? std::string() : (",\n" + kernelArguments));
 	replaceAll(code, "//@__enumSpecializations", enumSpecializations);
 
 	this->fullCLcode = code;
+	// Preserve the freshly parsed default values before overlaying the user's
+	// current parameter values, so the UI can reset individual or all parameters.
+	this->defaultParams = pc;
 	// The kernel argument indices come from this parse: they shift when
 	// another fragment's parameter count changes. The values are kept for
 	// every fragment that is still the one they were set for; with new files,
@@ -322,6 +349,7 @@ bool clFractal::makeCLCode(const bool newFiles)
 	for (size_t i = 0; i < mappingCount; ++i)
 	{
 		MappingSlot& slot = this->mappings[i];
+		slot.defaultParams = freshMappingParams[i];
 		if (!newFiles || slot.fragmentFile == slot.paramsFile)
 			keepValues(freshMappingParams[i], slot.params);
 		slot.params = std::move(freshMappingParams[i]);

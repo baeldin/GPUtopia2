@@ -5,7 +5,7 @@
 # useDouble: 0, mode: 0
 # makeCLCode: failed
 # fragment status: fractal=8 inside=0 outside=0
-# fractal message: line 3: unknown parameter type 'vector'; use int, real, float, double, complex or enum
+# fractal message: line 3: unknown parameter type 'vector'; use int, real, float, double, complex, enum or func
 ## parameters
 {
   "fractalParameterMaps": {
@@ -13,21 +13,24 @@
     "boolParameters": {},
     "realParameters": {},
     "complexParameters": {},
-    "enumParameters": {}
+    "enumParameters": {},
+    "funcParameters": {}
   },
   "outsideColoringParameterMaps": {
     "integerParameters": {},
     "boolParameters": {},
     "realParameters": {},
     "complexParameters": {},
-    "enumParameters": {}
+    "enumParameters": {},
+    "funcParameters": {}
   },
   "insideColoringParameterMaps": {
     "integerParameters": {},
     "boolParameters": {},
     "realParameters": {},
     "complexParameters": {},
-    "enumParameters": {}
+    "enumParameters": {},
+    "funcParameters": {}
   }
 }
 ## kernel

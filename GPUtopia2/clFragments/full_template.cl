@@ -32,6 +32,7 @@ inline float2 __attribute__((overloadable)) _fast_sincos_f(const float2 x, float
 //@__COLORING
 //@__AA
 //@__COMPLEX
+//@__funcSpecializations
 
 //@__mappingFunctions
 //@__formulaFunctions
@@ -98,7 +99,7 @@ __kernel void computeLoop(
     const float2 gradient_shift,       // 13: {insideShift, outsideShift} in [0, 1)
     const int2 transfer_func_arg,      // 14: {insideTransfer, outsideTransfer}
     const float4 inside_solid_color,   // 15: premultiplied linear RGBA for inside None transfer
-    const float4 outside_solid_color,  // 16: premultiplied linear RGBA for outside None transfer
+    const float4 outside_solid_color   // 16: premultiplied linear RGBA for outside None transfer
 //@__kernelArguments)
 {
 #ifdef SPEC_FLAME_POINT_SELECTION

@@ -58,6 +58,11 @@ namespace multiEdit
 	void markChangedAll(const std::vector<FractalLayer*>& layers, unsigned changes);
 	void markHistoryDirtyAll(const std::vector<FractalLayer*>& layers);
 
+	// Cancel any active ImGui widget edit (including Drag/Slider TempInputText
+	// and the mixed-value numeric text buffer) so programmatic resets display
+	// immediately without stale text remaining active.
+	void clearActiveEdit();
+
 	// Strict numeric parsers for empty/mixed input boxes. Return false on empty
 	// input, trailing non-whitespace characters, NaN/Inf, or int overflow.
 	bool parseIntText(const char* text, int& out);

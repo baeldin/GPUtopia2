@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include "cl_fractal.h"
 #include "clipboard_ops.h"
@@ -17,6 +18,49 @@
 
 namespace
 {
+	void cancelActiveWidgetEdit(const bool closePopups = false)
+	{
+		multiEdit::clearActiveEdit();
+		if (closePopups)
+			ImGui::ClosePopupsOverWindow(ImGui::GetCurrentWindow(), false);
+	}
+
+	// True when the user left-double-clicked within the bounding rect (widget
+	// frame or label) of an enabled item in the currently hovered window.
+	// Ctrl+double-click is ignored so Ctrl+click text editing is not stolen.
+	bool isItemDoubleClickedForReset(const ImVec2& rMin, const ImVec2& rMax,
+		const bool allowBlockedByPopup = false)
+	{
+		if (!ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+			return false;
+		if (ImGui::GetIO().KeyCtrl)
+			return false;
+		if (ImGuiContext* ctx = ImGui::GetCurrentContext();
+			ctx && (ctx->CurrentItemFlags & ImGuiItemFlags_Disabled))
+		{
+			return false;
+		}
+		ImGuiHoveredFlags winFlags = ImGuiHoveredFlags_AllowWhenBlockedByActiveItem;
+		if (allowBlockedByPopup)
+			winFlags |= ImGuiHoveredFlags_AllowWhenBlockedByPopup;
+		if (!ImGui::IsWindowHovered(winFlags))
+			return false;
+		return ImGui::IsMouseHoveringRect(rMin, rMax);
+	}
+
+	// Button placed right next to "Reload CL Fragments" to reset all parameters
+	// in the current fragment panel back to their defaults.
+	bool drawResetParametersButton(const bool allAtDefault, const char* tooltip)
+	{
+		ImGui::SameLine();
+		ImGui::BeginDisabled(allAtDefault);
+		const bool clicked = ImGui::Button("Reset Parameters");
+		ImGui::EndDisabled();
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("%s", tooltip);
+		return clicked;
+	}
+
 	// Window header shared by all fragment panels: title, multi-edit banner,
 	// "load fragment" dialog, the name of the shared fragment (or "(Multiple)"
 	// when layers differ), and the reload button.
@@ -76,7 +120,26 @@ namespace
 		const float labelW = ImGui::CalcTextSize("Gradient Shift").x;
 		const float pad = ImGui::GetStyle().ItemSpacing.x + ImGui::GetStyle().ItemInnerSpacing.x;
 		ImGui::SetNextItemWidth(std::max(80.f, ImGui::GetContentRegionAvail().x - labelW - resetW - pad));
-		if (multiEdit::sliderFloat("Gradient Shift", sharedShift, shiftEdit, 0.f, 1.f, "%.3f"))
+		const bool edited = multiEdit::sliderFloat("Gradient Shift", sharedShift, shiftEdit, 0.f, 1.f, "%.3f");
+		const ImVec2 sliderMin = ImGui::GetItemRectMin();
+		const ImVec2 sliderMax = ImGui::GetItemRectMax();
+		if (isItemDoubleClickedForReset(sliderMin, sliderMax))
+		{
+			cancelActiveWidgetEdit();
+			bool anyChanged = false;
+			for (FractalLayer* lp : selected)
+			{
+				if (shiftGetter(*lp) != clFractal::defaultGradientShift)
+				{
+					shiftGetter(*lp) = clFractal::defaultGradientShift;
+					anyChanged = true;
+				}
+			}
+			sliderModified = false;
+			if (anyChanged)
+				multiEdit::markChangedAll(selected, Change::Render);
+		}
+		else if (edited)
 		{
 			shiftEdit = Gradient::normalizeShift(shiftEdit);
 			bool anyChanged = false;
@@ -102,12 +165,12 @@ namespace
 		if (ImGui::IsItemHovered())
 			ImGui::SetTooltip("%s", tooltip);
 		ImGui::SameLine();
-		const bool allZero = sharedShift.has_value() && *sharedShift == 0.f;
+		const bool allZero = sharedShift.has_value() && *sharedShift == clFractal::defaultGradientShift;
 		ImGui::BeginDisabled(allZero);
 		if (ImGui::SmallButton("Reset##col_grad_shift"))
 		{
 			for (FractalLayer* lp : selected)
-				shiftGetter(*lp) = 0.f;
+				shiftGetter(*lp) = clFractal::defaultGradientShift;
 			sliderModified = false;
 			multiEdit::markChangedAll(selected, Change::Render);
 		}
@@ -131,8 +194,27 @@ namespace
 		};
 		auto sharedTf = multiEdit::sharedValue(selected, getSanitizedTf);
 		int current = 0;
-		if (multiEdit::combo("Transfer Function", sharedTf, colorTransferFunctionNames,
-			static_cast<int>(ColorTransferFunction::Count), current))
+		const bool tfEdited = multiEdit::combo("Transfer Function", sharedTf, colorTransferFunctionNames,
+			static_cast<int>(ColorTransferFunction::Count), current);
+		const ImVec2 tfMin = ImGui::GetItemRectMin();
+		const ImVec2 tfMax = ImGui::GetItemRectMax();
+		if (isItemDoubleClickedForReset(tfMin, tfMax, /*allowBlockedByPopup=*/true))
+		{
+			cancelActiveWidgetEdit(/*closePopups=*/true);
+			bool anyChanged = false;
+			for (FractalLayer* lp : selected)
+			{
+				if (sanitizeColorTransferFunction(transferGetter(*lp)) != clFractal::defaultTransferFunction)
+				{
+					transferGetter(*lp) = clFractal::defaultTransferFunction;
+					anyChanged = true;
+				}
+			}
+			if (anyChanged)
+				multiEdit::markChangedAll(selected, Change::Render);
+			sharedTf = clFractal::defaultTransferFunction;
+		}
+		else if (tfEdited)
 		{
 			bool anyChanged = false;
 			for (FractalLayer* lp : selected)
@@ -160,7 +242,27 @@ namespace
 			color solidEdit;
 			const ImGuiColorEditFlags colorFlags =
 				ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf;
-			if (multiEdit::colorEdit4("Solid Color", sharedColor, solidEdit, colorFlags, colorPopupId))
+			const bool colorEdited = multiEdit::colorEdit4("Solid Color", sharedColor, solidEdit, colorFlags, colorPopupId);
+			const ImVec2 colMin = ImGui::GetItemRectMin();
+			const ImVec2 colMax = ImGui::GetItemRectMax();
+			if (isItemDoubleClickedForReset(colMin, colMax, /*allowBlockedByPopup=*/true))
+			{
+				cancelActiveWidgetEdit(/*closePopups=*/true);
+				const color defCol = clFractal::defaultSolidColor();
+				bool anyChanged = false;
+				for (FractalLayer* lp : selected)
+				{
+					if (!(solidColorGetter(*lp) == defCol))
+					{
+						solidColorGetter(*lp) = defCol;
+						anyChanged = true;
+					}
+				}
+				colorModified = false;
+				if (anyChanged)
+					multiEdit::markChangedAll(selected, Change::Render);
+			}
+			else if (colorEdited)
 			{
 				solidEdit = clamp(solidEdit);
 				bool anyChanged = false;
@@ -195,13 +297,16 @@ namespace
 	}
 
 	// One widget per parameter shared across all selected layers, grouped by
-	// type: int, real, complex, enum.
+	// type: int, real, complex, enum, func.
+	// Double-clicking any parameter widget (or its label) resets it to the
+	// default value parsed from the fragment.
 	// In single-layer mode, 1D (int, real) and 2D (complex) parameters pop up a
 	// small explorer icon beside them when edited, hovered, or currently explored.
 	// Returns true if any parameter was edited.
-	template <typename ParamsGetter>
+	template <typename ParamsGetter, typename DefaultsGetter>
 	bool drawParameterWidgets(const std::vector<FractalLayer*>& selected, ParamSection section,
-		ParamsGetter&& paramsGetter, ParamExplorerState& explorer, int mappingIndex = -1)
+		ParamsGetter&& paramsGetter, DefaultsGetter&& defaultsGetter,
+		ParamExplorerState& explorer, int mappingIndex = -1)
 	{
 		if (selected.empty())
 			return false;
@@ -229,15 +334,35 @@ namespace
 
 			int newVal = 0;
 			const bool edited = multiEdit::dragInt(key.c_str(), shared, newVal, 1.0f, 1, 10000);
-			const bool active = ImGui::IsItemActive() || ImGui::IsItemFocused() || edited;
 			const ImVec2 rMin = ImGui::GetItemRectMin();
 			const ImVec2 rMax = ImGui::GetItemRectMax();
-			if (edited)
+			const bool resetDblClick = isItemDoubleClickedForReset(rMin, rMax);
+			if (resetDblClick)
+			{
+				cancelActiveWidgetEdit();
+				for (FractalLayer* lp : selected)
+				{
+					const parameterMaps* defPm = defaultsGetter(*lp);
+					if (!defPm) continue;
+					const auto defIt = defPm->integerParameters.find(key);
+					if (defIt != defPm->integerParameters.end())
+					{
+						int& cur = paramsGetter(*lp)->integerParameters[key].first;
+						if (cur != defIt->second.first)
+						{
+							cur = defIt->second.first;
+							changed = true;
+						}
+					}
+				}
+			}
+			else if (edited)
 			{
 				for (FractalLayer* lp : selected)
 					paramsGetter(*lp)->integerParameters[key].first = newVal;
 				changed = true;
 			}
+			const bool active = !resetDblClick && (ImGui::IsItemActive() || ImGui::IsItemFocused() || edited);
 			if (single)
 			{
 				paramExplorer::drawExploreIconButton(explorer, primary,
@@ -261,15 +386,35 @@ namespace
 
 			double newVal = 0.0;
 			const bool edited = multiEdit::inputDouble(key.c_str(), shared, newVal);
-			const bool active = ImGui::IsItemActive() || ImGui::IsItemFocused() || edited;
 			const ImVec2 rMin = ImGui::GetItemRectMin();
 			const ImVec2 rMax = ImGui::GetItemRectMax();
-			if (edited)
+			const bool resetDblClick = isItemDoubleClickedForReset(rMin, rMax);
+			if (resetDblClick)
+			{
+				cancelActiveWidgetEdit();
+				for (FractalLayer* lp : selected)
+				{
+					const parameterMaps* defPm = defaultsGetter(*lp);
+					if (!defPm) continue;
+					const auto defIt = defPm->realParameters.find(key);
+					if (defIt != defPm->realParameters.end())
+					{
+						double& cur = paramsGetter(*lp)->realParameters[key].first;
+						if (cur != defIt->second.first)
+						{
+							cur = defIt->second.first;
+							changed = true;
+						}
+					}
+				}
+			}
+			else if (edited)
 			{
 				for (FractalLayer* lp : selected)
 					paramsGetter(*lp)->realParameters[key].first = newVal;
 				changed = true;
 			}
+			const bool active = !resetDblClick && (ImGui::IsItemActive() || ImGui::IsItemFocused() || edited);
 			if (single)
 			{
 				paramExplorer::drawExploreIconButton(explorer, primary,
@@ -300,19 +445,66 @@ namespace
 			double newI = 0.0;
 			ImGui::BeginGroup();
 			const bool editedR = multiEdit::inputDouble(labelR.c_str(), sharedR, newR);
-			const bool activeR = ImGui::IsItemActive() || ImGui::IsItemFocused() || editedR;
+			const ImVec2 rMinR = ImGui::GetItemRectMin();
+			const ImVec2 rMaxR = ImGui::GetItemRectMax();
+			const bool resetR = isItemDoubleClickedForReset(rMinR, rMaxR);
+			if (resetR)
+				cancelActiveWidgetEdit();
+			const bool activeR = !resetR && (ImGui::IsItemActive() || ImGui::IsItemFocused() || editedR);
+
 			const bool editedI = multiEdit::inputDouble(labelI.c_str(), sharedI, newI);
-			const bool activeI = ImGui::IsItemActive() || ImGui::IsItemFocused() || editedI;
+			const ImVec2 rMinI = ImGui::GetItemRectMin();
+			const ImVec2 rMaxI = ImGui::GetItemRectMax();
+			const bool resetI = isItemDoubleClickedForReset(rMinI, rMaxI);
+			if (resetI)
+				cancelActiveWidgetEdit();
+			const bool activeI = !resetI && (ImGui::IsItemActive() || ImGui::IsItemFocused() || editedI);
 			ImGui::EndGroup();
 			const ImVec2 rMin = ImGui::GetItemRectMin();
 			const ImVec2 rMax = ImGui::GetItemRectMax();
-			if (editedR)
+			if (resetR)
+			{
+				for (FractalLayer* lp : selected)
+				{
+					const parameterMaps* defPm = defaultsGetter(*lp);
+					if (!defPm) continue;
+					const auto defIt = defPm->complexParameters.find(key);
+					if (defIt != defPm->complexParameters.end())
+					{
+						double& cur = paramsGetter(*lp)->complexParameters[key].first.x;
+						if (cur != defIt->second.first.x)
+						{
+							cur = defIt->second.first.x;
+							changed = true;
+						}
+					}
+				}
+			}
+			else if (editedR)
 			{
 				for (FractalLayer* lp : selected)
 					paramsGetter(*lp)->complexParameters[key].first.x = newR;
 				changed = true;
 			}
-			if (editedI)
+			if (resetI)
+			{
+				for (FractalLayer* lp : selected)
+				{
+					const parameterMaps* defPm = defaultsGetter(*lp);
+					if (!defPm) continue;
+					const auto defIt = defPm->complexParameters.find(key);
+					if (defIt != defPm->complexParameters.end())
+					{
+						double& cur = paramsGetter(*lp)->complexParameters[key].first.y;
+						if (cur != defIt->second.first.y)
+						{
+							cur = defIt->second.first.y;
+							changed = true;
+						}
+					}
+				}
+			}
+			else if (editedI)
 			{
 				for (FractalLayer* lp : selected)
 					paramsGetter(*lp)->complexParameters[key].first.y = newI;
@@ -349,11 +541,93 @@ namespace
 				enumLabels.push_back(label.c_str());
 
 			int newVal = 0;
-			if (multiEdit::combo(key.c_str(), shared, enumLabels.data(), static_cast<int>(enumLabels.size()), newVal))
+			const bool edited = multiEdit::combo(key.c_str(), shared, enumLabels.data(), static_cast<int>(enumLabels.size()), newVal);
+			const ImVec2 rMin = ImGui::GetItemRectMin();
+			const ImVec2 rMax = ImGui::GetItemRectMax();
+			if (isItemDoubleClickedForReset(rMin, rMax, /*allowBlockedByPopup=*/true))
+			{
+				cancelActiveWidgetEdit(/*closePopups=*/true);
+				for (FractalLayer* lp : selected)
+				{
+					const parameterMaps* defPm = defaultsGetter(*lp);
+					if (!defPm) continue;
+					const auto defIt = defPm->enumParameters.find(key);
+					if (defIt != defPm->enumParameters.end())
+					{
+						enumParameter& cur = paramsGetter(*lp)->enumParameters[key].first;
+						const int defVal = defIt->second.first.value;
+						if (defVal >= 0 && defVal < static_cast<int>(cur.labels.size()) && cur.value != defVal)
+						{
+							cur.value = defVal;
+							changed = true;
+						}
+					}
+				}
+			}
+			else if (edited)
 			{
 				for (FractalLayer* lp : selected)
 					paramsGetter(*lp)->enumParameters[key].first.value = newVal;
 				changed = true;
+			}
+		}
+
+		if (!firstParams->funcParameters.empty())
+		{
+			const auto& names = fragment::builtinFunctionNames();
+			std::vector<const char*> funcLabels;
+			funcLabels.reserve(names.size());
+			for (const auto& name : names)
+				funcLabels.push_back(name.c_str());
+
+			for (auto& [key, val] : firstParams->funcParameters)
+			{
+				bool presentInAll = true;
+				std::optional<int> shared = fragment::sanitizeBuiltinFunction(val.value);
+				for (size_t i = 1; i < selected.size(); ++i)
+				{
+					parameterMaps* pm = paramsGetter(*selected[i]);
+					auto it = pm ? pm->funcParameters.find(key) : firstParams->funcParameters.end();
+					if (!pm || it == pm->funcParameters.end())
+					{
+						presentInAll = false;
+						break;
+					}
+					if (shared.has_value() && fragment::sanitizeBuiltinFunction(it->second.value) != *shared)
+						shared.reset();
+				}
+				if (!presentInAll) continue;
+
+				int newVal = 0;
+				const bool edited = multiEdit::combo(key.c_str(), shared, funcLabels.data(), static_cast<int>(funcLabels.size()), newVal);
+				const ImVec2 rMin = ImGui::GetItemRectMin();
+				const ImVec2 rMax = ImGui::GetItemRectMax();
+				if (isItemDoubleClickedForReset(rMin, rMax, /*allowBlockedByPopup=*/true))
+				{
+					cancelActiveWidgetEdit(/*closePopups=*/true);
+					for (FractalLayer* lp : selected)
+					{
+						const parameterMaps* defPm = defaultsGetter(*lp);
+						if (!defPm) continue;
+						const auto defIt = defPm->funcParameters.find(key);
+						if (defIt != defPm->funcParameters.end())
+						{
+							const int defVal = fragment::sanitizeBuiltinFunction(defIt->second.value);
+							int& cur = paramsGetter(*lp)->funcParameters[key].value;
+							if (fragment::sanitizeBuiltinFunction(cur) != defVal)
+							{
+								cur = defVal;
+								changed = true;
+							}
+						}
+					}
+				}
+				else if (edited)
+				{
+					for (FractalLayer* lp : selected)
+						paramsGetter(*lp)->funcParameters[key].value = newVal;
+					changed = true;
+				}
 			}
 		}
 		return changed;
@@ -369,6 +643,34 @@ bool formulaSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 	if (beginFragmentPanel("Formulas", "Load Formula", selected,
 		[](FractalLayer& L) -> std::string& { return L.cf.fractalCLFragmentFile; }, allSameFormula))
 	{
+		bool allFormulaDefault = true;
+		for (const FractalLayer* lp : selected)
+		{
+			if (lp->cf.bailout != clFractal::defaultBailout ||
+				!parametersMatchDefaults(lp->cf.params.fractalParameterMaps, lp->cf.defaultParams.fractalParameterMaps))
+			{
+				allFormulaDefault = false;
+				break;
+			}
+		}
+		if (drawResetParametersButton(allFormulaDefault,
+			"Reset bailout and all formula parameters to their default values"))
+		{
+			cancelActiveWidgetEdit();
+			bool anyChanged = false;
+			for (FractalLayer* lp : selected)
+			{
+				if (lp->cf.bailout != clFractal::defaultBailout)
+				{
+					lp->cf.bailout = clFractal::defaultBailout;
+					anyChanged = true;
+				}
+				if (resetParametersToDefaults(lp->cf.params.fractalParameterMaps, lp->cf.defaultParams.fractalParameterMaps))
+					anyChanged = true;
+			}
+			if (anyChanged)
+				multiEdit::markChangedAll(selected, Change::Render);
+		}
 		ImGui::SameLine();
 		if (ImGui::Button("Load AA diag"))
 		{
@@ -380,6 +682,16 @@ bool formulaSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 			}
 			multiEdit::markChangedAll(selected, Change::Fragments);
 			allSameFormula = true;
+		}
+		{
+			int val = 0;
+			const auto shared = multiEdit::sharedValue(selected, [](const FractalLayer& L) { return L.cf.maxIter; });
+			if (multiEdit::inputInt("Iterations", shared, val, 1, 100))
+			{
+				for (FractalLayer* lp : selected)
+					lp->cf.maxIter = val;
+				multiEdit::markChangedAll(selected, Change::Render);
+			}
 		}
 		{
 			bool val = false;
@@ -394,7 +706,25 @@ bool formulaSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 		{
 			float val = 0.f;
 			const auto shared = multiEdit::sharedValue(selected, [](const FractalLayer& L) { return L.cf.bailout; });
-			if (multiEdit::dragFloat("Bailout", shared, val, 4.f, 20000.f))
+			const bool edited = multiEdit::dragFloat("Bailout", shared, val, 4.f, 20000.f);
+			const ImVec2 rMin = ImGui::GetItemRectMin();
+			const ImVec2 rMax = ImGui::GetItemRectMax();
+			if (isItemDoubleClickedForReset(rMin, rMax))
+			{
+				cancelActiveWidgetEdit();
+				bool anyChanged = false;
+				for (FractalLayer* lp : selected)
+				{
+					if (lp->cf.bailout != clFractal::defaultBailout)
+					{
+						lp->cf.bailout = clFractal::defaultBailout;
+						anyChanged = true;
+					}
+				}
+				if (anyChanged)
+					multiEdit::markChangedAll(selected, Change::Render);
+			}
+			else if (edited)
 			{
 				for (FractalLayer* lp : selected)
 					lp->cf.bailout = val;
@@ -405,7 +735,8 @@ bool formulaSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 		{
 			ImGui::Text("Formula Parameters:");
 			if (drawParameterWidgets(selected, ParamSection::Formula,
-				[](FractalLayer& L) { return &L.cf.params.fractalParameterMaps; }, explorer))
+				[](FractalLayer& L) { return &L.cf.params.fractalParameterMaps; },
+				[](const FractalLayer& L) { return &L.cf.defaultParams.fractalParameterMaps; }, explorer))
 			{
 				multiEdit::markChangedAll(selected, Change::Render);
 			}
@@ -431,23 +762,70 @@ bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplo
 	if (beginFragmentPanel("Inside", "Load Coloring Algorithm", selected,
 		[](FractalLayer& L) -> std::string& { return L.cf.insideColoringCLFragmentFile; }, allSameColoring))
 	{
+		const color defSolid = clFractal::defaultSolidColor();
+		bool allInsideDefault = true;
+		for (const FractalLayer* lp : selected)
+		{
+			if (sanitizeColorTransferFunction(lp->cf.insideTransferFunction) != clFractal::defaultTransferFunction ||
+				!(lp->cf.insideSolidColor == defSolid) ||
+				lp->cf.insideGradientShift != clFractal::defaultGradientShift ||
+				!parametersMatchDefaults(lp->cf.params.insideColoringParameterMaps, lp->cf.defaultParams.insideColoringParameterMaps))
+			{
+				allInsideDefault = false;
+				break;
+			}
+		}
+		if (drawResetParametersButton(allInsideDefault,
+			"Reset all inside coloring parameters to their default values"))
+		{
+			cancelActiveWidgetEdit(/*closePopups=*/true);
+			bool anyChanged = false;
+			for (FractalLayer* lp : selected)
+			{
+				if (sanitizeColorTransferFunction(lp->cf.insideTransferFunction) != clFractal::defaultTransferFunction)
+				{
+					lp->cf.insideTransferFunction = clFractal::defaultTransferFunction;
+					anyChanged = true;
+				}
+				if (!(lp->cf.insideSolidColor == defSolid))
+				{
+					lp->cf.insideSolidColor = defSolid;
+					anyChanged = true;
+				}
+				if (lp->cf.insideGradientShift != clFractal::defaultGradientShift)
+				{
+					lp->cf.insideGradientShift = clFractal::defaultGradientShift;
+					anyChanged = true;
+				}
+				if (resetParametersToDefaults(lp->cf.params.insideColoringParameterMaps,
+					lp->cf.defaultParams.insideColoringParameterMaps))
+				{
+					anyChanged = true;
+				}
+			}
+			shiftSliderModified = false;
+			solidColorModified = false;
+			if (anyChanged)
+				multiEdit::markChangedAll(selected, Change::Render);
+		}
 		const bool allSolid = drawColoringTransferFunction(selected,
 			[](FractalLayer& L) -> int& { return L.cf.insideTransferFunction; },
 			[](FractalLayer& L) -> color& { return L.cf.insideSolidColor; },
 			solidColorModified, "##inside_mixed_solid_color",
-			"Remap the inside coloring index before looking up the gradient, or choose None for a solid color.\nIndependent of outside coloring.",
-			"Solid RGBA color used for inside pixels when Transfer Function is None.");
+			"Remap the inside coloring index before looking up the gradient, or choose None for a solid color.\nIndependent of outside coloring.\nDouble-click to reset to default.",
+			"Solid RGBA color used for inside pixels when Transfer Function is None.\nDouble-click to reset to default.");
 		ImGui::BeginDisabled(allSolid);
 		drawColoringGradientShift(selected,
 			[](FractalLayer& L) -> float& { return L.cf.insideGradientShift; },
 			shiftSliderModified,
-			"Shift the gradient cyclically (0.0 to 1.0) for inside coloring only.\nIndependent of the Gradient panel's shift.\nCtrl+click to enter an exact value.");
+			"Shift the gradient cyclically (0.0 to 1.0) for inside coloring only.\nIndependent of the Gradient panel's shift.\nCtrl+click to enter an exact value. Double-click to reset.");
 		ImGui::EndDisabled();
 		if (allSameColoring)
 		{
 			ImGui::Text("Parameters");
 			if (drawParameterWidgets(selected, ParamSection::Inside,
-				[](FractalLayer& L) { return &L.cf.params.insideColoringParameterMaps; }, explorer))
+				[](FractalLayer& L) { return &L.cf.params.insideColoringParameterMaps; },
+				[](const FractalLayer& L) { return &L.cf.defaultParams.insideColoringParameterMaps; }, explorer))
 			{
 				multiEdit::markChangedAll(selected, Change::Render);
 			}
@@ -479,23 +857,70 @@ bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 	if (beginFragmentPanel("Outside", "Load Coloring Algorithm", selected,
 		[](FractalLayer& L) -> std::string& { return L.cf.outsideColoringCLFragmentFile; }, allSameColoring))
 	{
+		const color defSolid = clFractal::defaultSolidColor();
+		bool allOutsideDefault = true;
+		for (const FractalLayer* lp : selected)
+		{
+			if (sanitizeColorTransferFunction(lp->cf.outsideTransferFunction) != clFractal::defaultTransferFunction ||
+				!(lp->cf.outsideSolidColor == defSolid) ||
+				lp->cf.outsideGradientShift != clFractal::defaultGradientShift ||
+				!parametersMatchDefaults(lp->cf.params.outsideColoringParameterMaps, lp->cf.defaultParams.outsideColoringParameterMaps))
+			{
+				allOutsideDefault = false;
+				break;
+			}
+		}
+		if (drawResetParametersButton(allOutsideDefault,
+			"Reset all outside coloring parameters to their default values"))
+		{
+			cancelActiveWidgetEdit(/*closePopups=*/true);
+			bool anyChanged = false;
+			for (FractalLayer* lp : selected)
+			{
+				if (sanitizeColorTransferFunction(lp->cf.outsideTransferFunction) != clFractal::defaultTransferFunction)
+				{
+					lp->cf.outsideTransferFunction = clFractal::defaultTransferFunction;
+					anyChanged = true;
+				}
+				if (!(lp->cf.outsideSolidColor == defSolid))
+				{
+					lp->cf.outsideSolidColor = defSolid;
+					anyChanged = true;
+				}
+				if (lp->cf.outsideGradientShift != clFractal::defaultGradientShift)
+				{
+					lp->cf.outsideGradientShift = clFractal::defaultGradientShift;
+					anyChanged = true;
+				}
+				if (resetParametersToDefaults(lp->cf.params.outsideColoringParameterMaps,
+					lp->cf.defaultParams.outsideColoringParameterMaps))
+				{
+					anyChanged = true;
+				}
+			}
+			shiftSliderModified = false;
+			solidColorModified = false;
+			if (anyChanged)
+				multiEdit::markChangedAll(selected, Change::Render);
+		}
 		const bool allSolid = drawColoringTransferFunction(selected,
 			[](FractalLayer& L) -> int& { return L.cf.outsideTransferFunction; },
 			[](FractalLayer& L) -> color& { return L.cf.outsideSolidColor; },
 			solidColorModified, "##outside_mixed_solid_color",
-			"Remap the outside coloring index before looking up the gradient, or choose None for a solid color.\nIndependent of inside coloring.",
-			"Solid RGBA color used for outside pixels when Transfer Function is None.");
+			"Remap the outside coloring index before looking up the gradient, or choose None for a solid color.\nIndependent of inside coloring.\nDouble-click to reset to default.",
+			"Solid RGBA color used for outside pixels when Transfer Function is None.\nDouble-click to reset to default.");
 		ImGui::BeginDisabled(allSolid);
 		drawColoringGradientShift(selected,
 			[](FractalLayer& L) -> float& { return L.cf.outsideGradientShift; },
 			shiftSliderModified,
-			"Shift the gradient cyclically (0.0 to 1.0) for outside coloring only.\nIndependent of the Gradient panel's shift.\nCtrl+click to enter an exact value.");
+			"Shift the gradient cyclically (0.0 to 1.0) for outside coloring only.\nIndependent of the Gradient panel's shift.\nCtrl+click to enter an exact value. Double-click to reset.");
 		ImGui::EndDisabled();
 		if (allSameColoring)
 		{
 			ImGui::Text("Parameters");
 			if (drawParameterWidgets(selected, ParamSection::Outside,
-				[](FractalLayer& L) { return &L.cf.params.outsideColoringParameterMaps; }, explorer))
+				[](FractalLayer& L) { return &L.cf.params.outsideColoringParameterMaps; },
+				[](const FractalLayer& L) { return &L.cf.defaultParams.outsideColoringParameterMaps; }, explorer))
 			{
 				multiEdit::markChangedAll(selected, Change::Render);
 			}
@@ -532,6 +957,8 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 	{
 		if (ImGui::Button("Reload CL Fragments"))
 			multiEdit::markChangedAll(selected, Change::Code);
+		drawResetParametersButton(/*allAtDefault=*/true,
+			"Select layers with matching mappings to reset mapping parameters");
 		ImGui::TextDisabled("Selected layers have different mappings.");
 		const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 		ImGui::End();
@@ -555,7 +982,7 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 		return success;
 	};
 
-	enum class MappingOp { None, Replace, Duplicate, Remove, MoveUp, MoveDown, Paste };
+	enum class MappingOp { None, Replace, Duplicate, ResetParams, Remove, MoveUp, MoveDown, Paste };
 	MappingOp op = MappingOp::None;
 	int opIndex = -1;
 	static clipboardOps::ContentKind cachedClipKind = clipboardOps::ContentKind::None;
@@ -602,6 +1029,28 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 	ImGui::EndDisabled();
 	if (ImGui::Button("Reload CL Fragments"))
 		multiEdit::markChangedAll(selected, Change::Code);
+	{
+		bool slotAtDefault = (selectedSlot < 0);
+		if (selectedSlot >= 0)
+		{
+			slotAtDefault = true;
+			for (const FractalLayer* lp : selected)
+			{
+				const MappingSlot& s = lp->cf.mappings[selectedSlot];
+				if (!parametersMatchDefaults(s.params, s.defaultParams))
+				{
+					slotAtDefault = false;
+					break;
+				}
+			}
+		}
+		if (drawResetParametersButton(slotAtDefault,
+			"Reset all parameters of the selected mapping to their default values"))
+		{
+			op = MappingOp::ResetParams;
+			opIndex = selectedSlot;
+		}
+	}
 
 	// --- mapping sequence list ---
 	if (mappings.empty())
@@ -674,6 +1123,20 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 						op = MappingOp::MoveDown; opIndex = i;
 					}
 					ImGui::Separator();
+					bool rowAtDefault = true;
+					for (const FractalLayer* lp : selected)
+					{
+						const MappingSlot& s = lp->cf.mappings[i];
+						if (!parametersMatchDefaults(s.params, s.defaultParams))
+						{
+							rowAtDefault = false;
+							break;
+						}
+					}
+					if (ImGui::MenuItem("Reset Parameters", nullptr, false, !rowAtDefault))
+					{
+						op = MappingOp::ResetParams; opIndex = i;
+					}
 					if (ImGui::MenuItem("Remove")) { op = MappingOp::Remove; opIndex = i; }
 					ImGui::EndPopup();
 				}
@@ -740,6 +1203,20 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 			}
 			selectedSlot = opIndex + 1;
 			multiEdit::markChangedAll(selected, Change::Code);
+			break;
+		}
+		case MappingOp::ResetParams:
+		{
+			cancelActiveWidgetEdit();
+			bool anyChanged = false;
+			for (FractalLayer* lp : selected)
+			{
+				MappingSlot& s = lp->cf.mappings[opIndex];
+				if (resetParametersToDefaults(s.params, s.defaultParams))
+					anyChanged = true;
+			}
+			if (anyChanged)
+				multiEdit::markChangedAll(selected, Change::Render);
 			break;
 		}
 		case MappingOp::Remove:
@@ -822,6 +1299,7 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 		ImGui::PushID(selectedSlot);
 		if (drawParameterWidgets(selected, ParamSection::Mapping,
 			[selectedSlot](FractalLayer& L) { return &L.cf.mappings[selectedSlot].params; },
+			[selectedSlot](const FractalLayer& L) { return &L.cf.mappings[selectedSlot].defaultParams; },
 			explorer, selectedSlot))
 		{
 			multiEdit::markChangedAll(selected, Change::Render);

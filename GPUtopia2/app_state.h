@@ -54,7 +54,7 @@ struct StackSnapshot
 	std::vector<GroupSnapshot> groups;
 	uint64_t activeKey = 0;
 	uint64_t selectedGroupId = 0;
-	bool blueNoiseDither = false;
+	bool blueNoiseDither = true;
 	std::string fractalName = "Untitled";
 };
 
@@ -144,7 +144,7 @@ struct AppState
 	// or stacking order changed, to composite again.
 	std::shared_ptr<compositor::GpuState> gpuComposite;
 	bool compositeDirty = false;
-	bool blueNoiseDither = false;
+	bool blueNoiseDither = true;
 
 	StackHistory history;
 	StackRequest stackRequest;

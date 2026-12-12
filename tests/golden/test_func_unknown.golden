@@ -1,0 +1,36 @@
+# case: test_func_unknown
+# fractal: ../tests/fragments/func_unknown.cl
+# inside: clFragments/coloringAlgorithms/gaussian_integer.cl
+# outside: clFragments/coloringAlgorithms/smoothMandelbrot.cl
+# useDouble: 0, mode: 0
+# makeCLCode: failed
+# fragment status: fractal=8 inside=0 outside=0
+# fractal message: line 2: 'not_a_function' is not a valid default for func parameter 'fn1'; expected a built-in function name such as sqr, sin or ident
+## parameters
+{
+  "fractalParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {},
+    "funcParameters": {}
+  },
+  "outsideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {},
+    "funcParameters": {}
+  },
+  "insideColoringParameterMaps": {
+    "integerParameters": {},
+    "boolParameters": {},
+    "realParameters": {},
+    "complexParameters": {},
+    "enumParameters": {},
+    "funcParameters": {}
+  }
+}
+## kernel

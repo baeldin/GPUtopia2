@@ -319,32 +319,33 @@ namespace
 		CHECK(app.groups[1].blend == BlendMode::Multiply);
 		CHECK(app.groups[1].opacity == 0.75f);
 
-		// Blue-noise dithering flag: serialization, legacy default, undo/redo, and New reset.
-		CHECK(!app.blueNoiseDither);
-		CHECK(!stackFile::toJson(app).contains("blueNoiseDither"));
-		app.blueNoiseDither = true;
+		// Blue-noise dithering flag: defaults to true, serialization, legacy default, undo/redo, and New reset.
+		CHECK(app.blueNoiseDither);
+		CHECK(stackFile::toJson(app).value("blueNoiseDither", false) == true);
+		app.blueNoiseDither = false;
 		app.history.recordRequested = true;
 		recordHistoryStep(app);
-		const json savedDither = stackFile::toJson(app);
-		CHECK(savedDither.value("blueNoiseDither", false) == true);
-		const StackSnapshot loadedDither = stackFile::fromJson(savedDither, "fallback");
-		CHECK(loadedDither.blueNoiseDither == true);
-		AppState restoredDither;
-		setLayerStack(restoredDither, loadedDither, loadedDither.activeKey);
-		CHECK(restoredDither.blueNoiseDither == true);
-		// Legacy JSON without blueNoiseDither defaults to false.
-		CHECK(loadedV2.blueNoiseDither == false);
+		const json savedNoDither = stackFile::toJson(app);
+		CHECK(savedNoDither.contains("blueNoiseDither"));
+		CHECK(savedNoDither.value("blueNoiseDither", true) == false);
+		const StackSnapshot loadedNoDither = stackFile::fromJson(savedNoDither, "fallback");
+		CHECK(loadedNoDither.blueNoiseDither == false);
+		AppState restoredNoDither;
+		setLayerStack(restoredNoDither, loadedNoDither, loadedNoDither.activeKey);
+		CHECK(restoredNoDither.blueNoiseDither == false);
+		// Legacy JSON without blueNoiseDither defaults to true.
+		CHECK(loadedV2.blueNoiseDither == true);
 		// Undo/redo toggles blueNoiseDither back and forth.
 		undo(app);
 		applyRequestedHistorySteps(app);
-		CHECK(!app.blueNoiseDither);
+		CHECK(app.blueNoiseDither);
 		redo(app);
 		applyRequestedHistorySteps(app);
-		CHECK(app.blueNoiseDither);
-		// New stack resets blueNoiseDither to false.
-		stackFile::requestNew(restoredDither);
-		stackFile::applyRequest(restoredDither);
-		CHECK(!restoredDither.blueNoiseDither);
+		CHECK(!app.blueNoiseDither);
+		// New stack resets blueNoiseDither to true.
+		stackFile::requestNew(restoredNoDither);
+		stackFile::applyRequest(restoredNoDither);
+		CHECK(restoredNoDither.blueNoiseDither);
 	}
 
 	void testLayerMasks()

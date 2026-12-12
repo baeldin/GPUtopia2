@@ -14,21 +14,24 @@
     "boolParameters": {},
     "realParameters": {},
     "complexParameters": {},
-    "enumParameters": {}
+    "enumParameters": {},
+    "funcParameters": {}
   },
   "outsideColoringParameterMaps": {
     "integerParameters": {},
     "boolParameters": {},
     "realParameters": {},
     "complexParameters": {},
-    "enumParameters": {}
+    "enumParameters": {},
+    "funcParameters": {}
   },
   "insideColoringParameterMaps": {
     "integerParameters": {},
     "boolParameters": {},
     "realParameters": {},
     "complexParameters": {},
-    "enumParameters": {}
+    "enumParameters": {},
+    "funcParameters": {}
   }
 }
 ## mappings
@@ -41,7 +44,8 @@
       "boolParameters": {},
       "realParameters": {},
       "complexParameters": {},
-      "enumParameters": {}
+      "enumParameters": {},
+      "funcParameters": {}
     }
   }
 ]

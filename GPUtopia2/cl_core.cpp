@@ -70,6 +70,16 @@ std::string buildSpecializationFlags(const clFractal& cf)
             flags += std::to_string(entry.first.value);
         }
     };
+    auto addFuncs = [&](const char* prefix, const parameterMapFunc& m) {
+        for (const auto& [name, entry] : m)
+        {
+            flags += " -DSPEC_";
+            flags += prefix;
+            flags += name;
+            flags += "=";
+            flags += std::to_string(fragment::sanitizeBuiltinFunction(entry.value));
+        }
+    };
     // Specialize complex parameters when imag == 0: exact small integers 0..4
     // let cpow() collapse to pure multiplication (no transcendental/FP64 bloat),
     // and any real-only value drops the general complex-exponent branch.
@@ -101,6 +111,9 @@ std::string buildSpecializationFlags(const clFractal& cf)
     addEnums("fPar_", cf.params.fractalParameterMaps.enumParameters);
     addEnums("ciPar_", cf.params.insideColoringParameterMaps.enumParameters);
     addEnums("coPar_", cf.params.outsideColoringParameterMaps.enumParameters);
+    addFuncs("fPar_", cf.params.fractalParameterMaps.funcParameters);
+    addFuncs("ciPar_", cf.params.insideColoringParameterMaps.funcParameters);
+    addFuncs("coPar_", cf.params.outsideColoringParameterMaps.funcParameters);
     addComplexSpecs("fPar_", cf.params.fractalParameterMaps.complexParameters);
     addComplexSpecs("ciPar_", cf.params.insideColoringParameterMaps.complexParameters);
     addComplexSpecs("coPar_", cf.params.outsideColoringParameterMaps.complexParameters);
@@ -110,6 +123,7 @@ std::string buildSpecializationFlags(const clFractal& cf)
             continue;
         const std::string prefix = "m" + std::to_string(i) + "Par_";
         addEnums(prefix.c_str(), cf.mappings[i].params.enumParameters);
+        addFuncs(prefix.c_str(), cf.mappings[i].params.funcParameters);
         addComplexSpecs(prefix.c_str(), cf.mappings[i].params.complexParameters);
     }
     return flags;

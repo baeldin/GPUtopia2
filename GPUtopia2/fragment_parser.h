@@ -39,7 +39,13 @@ namespace fragment
 		std::string function;
 	};
 
-	enum class ParameterType { Int, Real, Complex, Enum };
+	enum class ParameterType { Int, Real, Complex, Enum, Func };
+
+	// Built-in functions selectable by `func` parameters. Indices match the
+	// `_GPUTOPIA_CFN_<id>` / `_GPUTOPIA_RFN_<id>` dispatch tables in complex.cl.
+	const std::vector<std::string>& builtinFunctionNames();
+	int findBuiltinFunction(const std::string& name);
+	int sanitizeBuiltinFunction(int index);
 
 	struct Parameter
 	{
@@ -48,7 +54,7 @@ namespace fragment
 		std::string kernelName; // with the fragment's prefix: the kernel argument
 		int line = 0;
 		// the default value; which member is used depends on the type
-		int integer = 0;        // Int, and the index of the default label for Enum
+		int integer = 0;        // Int, default label index for Enum, or builtin function index for Func
 		double real = 0.;       // Real, and the real part for Complex
 		double imag = 0.;       // Complex
 		std::vector<std::string> labels; // Enum
