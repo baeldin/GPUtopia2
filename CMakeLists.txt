@@ -51,6 +51,8 @@ set(CORE_SOURCES
     GPUtopia2/fractal_navigation.cpp
     GPUtopia2/fragment_parser.cpp
     GPUtopia2/gradient.cpp
+    GPUtopia2/gradient_ugr.cpp
+    GPUtopia2/gradient_browser.cpp
     GPUtopia2/gpu_worker.cpp
     GPUtopia2/gradientWindow.cpp
     GPUtopia2/history.cpp
@@ -213,6 +215,11 @@ if(GPUTOPIA2_BUILD_TESTS)
     add_executable(gradient_test tests/gradient_test.cpp)
     target_link_libraries(gradient_test PRIVATE GPUtopia2Core)
     add_test(NAME gradient COMMAND gradient_test)
+
+    # Ultra Fractal .ugr gradient import/export and browser state tests (needs no GPU)
+    add_executable(ugr_gradient_test tests/ugr_gradient_test.cpp)
+    target_link_libraries(ugr_gradient_test PRIVATE GPUtopia2Core)
+    add_test(NAME ugr_gradient COMMAND ugr_gradient_test)
 
     # Parameter explorer math, parameter read/write, and preview sizing tests (needs no GPU)
     add_executable(param_explorer_test tests/param_explorer_test.cpp)

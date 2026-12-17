@@ -12,6 +12,7 @@
 #include "fileOperations.h"
 #include "flameRenderSettings.h"
 #include "gradientWindow.h"
+#include "gradient_browser.h"
 #include "history.h"
 #include "imageSettings.h"
 #include "info.h"
@@ -139,7 +140,8 @@ namespace
 		focus.note(imageSettingsWindow(app), FocusPanel::None);
 		focus.note(flameRenderSettingsWindow(selected), FocusPanel::None);
 		focus.note(infoWindow(app, font_mono), FocusPanel::None);
-		focus.note(gradientWindow(L), FocusPanel::Gradient);
+		focus.note(gradientWindow(app), FocusPanel::Gradient);
+		focus.note(gradientBrowser::drawBrowserWindow(app), FocusPanel::Gradient);
 		focus.note(layers::drawLayerWindow(app), FocusPanel::Layers);
 		focus.note(paramExplorer::drawExplorerWindow(app), FocusPanel::None);
 	}
@@ -186,6 +188,9 @@ namespace
 			hint.needsImmediateNextFrame = true;
 
 		if (app.paramExplorer.focusExplorer || app.paramExplorer.focusPreview || app.paramExplorer.textureDirty)
+			hint.needsImmediateNextFrame = true;
+
+		if (app.gradientBrowser.focusWindow || app.gradientBrowser.texturesDirty)
 			hint.needsImmediateNextFrame = true;
 
 		if (app.viewportNeedsRefresh)

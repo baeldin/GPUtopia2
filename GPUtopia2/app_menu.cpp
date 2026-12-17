@@ -3,6 +3,7 @@
 #include "clipboard_ops.h"
 #include "compositor.h"
 #include "fileOperations.h"
+#include "gradient_browser.h"
 #include "history.h"
 
 namespace menu
@@ -26,6 +27,13 @@ namespace menu
 					saveCLF(app);
 				if (ImGui::MenuItem("Export Image", "Ctrl+E"))
 					savePNG(compositor::readViewport(app), cf.image.size, cf.name);
+				ImGui::Separator();
+				if (ImGui::MenuItem("Import Gradient..."))
+					gradientBrowser::openImportDialog(app);
+				if (ImGui::MenuItem("Export Gradient..."))
+					gradientBrowser::exportGradientDialog(app);
+				if (ImGui::MenuItem("Append Gradient to .ugr..."))
+					gradientBrowser::appendGradientDialog(app);
 				ImGui::EndMenu();
 			}
 			if (ImGui::BeginMenu("Edit"))

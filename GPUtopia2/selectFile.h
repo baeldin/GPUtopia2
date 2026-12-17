@@ -21,4 +21,5 @@ void saveFileDialog(std::string& fileName,
     bool& success,
     const std::string& defaultExt = "clf",
     const std::string& filterDescription = "GPUtopia Fractal (*.clf)",
-    const std::string& defaultName = "Untitled");
+    const std::string& defaultName = "Untitled",
+    const std::string& defaultDir = "");

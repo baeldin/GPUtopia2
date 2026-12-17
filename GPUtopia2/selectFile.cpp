@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <tinyfiledialogs.h>
 
 std::string suggestedSaveFileName(const std::string& baseName,
@@ -62,12 +63,15 @@ void saveFileDialog(std::string& fileName,
     bool& success,
     const std::string& defaultExt,
     const std::string& filterDescription,
-    const std::string& defaultName)
+    const std::string& defaultName,
+    const std::string& defaultDir)
 {
     success = false;
     std::string pattern = "*." + defaultExt;
     const char* filterPatterns[] = { pattern.c_str() };
-    const std::string defaultFile = suggestedSaveFileName(defaultName, defaultExt);
+    std::string defaultFile = suggestedSaveFileName(defaultName, defaultExt);
+    if (!defaultDir.empty())
+        defaultFile = (std::filesystem::path(defaultDir) / defaultFile).string();
     const char* result = tinyfd_saveFileDialog(
         "Save File",
         defaultFile.c_str(),

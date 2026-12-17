@@ -12,8 +12,8 @@
 #include "display.h"
 #include "clipboard.h"
 
-struct FractalLayer;
+struct AppState;
 
-// Edits go to L.cf and are marked on L as Change:: flags.
+// Edits go to app.active().cf and are marked as Change:: flags.
 // Returns true when the window (or a child) currently has focus.
-bool gradientWindow(FractalLayer& L);
+bool gradientWindow(AppState& app);

@@ -9,8 +9,10 @@
 #include <string>
 #include <vector>
 
+#include "app_state.h"
 #include "clipboard_ops.h"
 #include "fractal_layer.h"
+#include "gradient_browser.h"
 #include "selectFile.h"
 #include "test_gradients.h" // built-in gradients offered in the preset combo
 
@@ -26,6 +28,8 @@ namespace
 		int highlightedGroupId = 0;
 		int editingGroupId = 0;
 		char editingGroupName[64] = {};
+		bool editingGradientName = false;
+		char gradientNameBuf[128] = {};
 
 		// Drag state across the 4 RGBA channel strips.
 		int dragChannel = -1; // -1 = none, 0 = R, 1 = G, 2 = B, 3 = A
@@ -274,6 +278,8 @@ namespace
 		state.highlightedGroupId = 0;
 		state.editingGroupId = 0;
 		state.editingGroupName[0] = '\0';
+		state.editingGradientName = false;
+		std::snprintf(state.gradientNameBuf, sizeof(state.gradientNameBuf), "%s", state.workGradient.name.c_str());
 		state.dragChannel = -1;
 		state.dragNode = -1;
 		state.dragModified = false;
@@ -811,8 +817,9 @@ namespace
 	}
 }
 
-bool gradientWindow(FractalLayer& L)
+bool gradientWindow(AppState& app)
 {
+	FractalLayer& L = app.active();
 	clFractal& cf = L.cf;
 	static GradientEditorState state;
 
@@ -852,14 +859,60 @@ bool gradientWindow(FractalLayer& L)
 		cf.gradient.isNew = false;
 		adoptGradient(state, cf.gradient, L.id);
 	}
-	else if (state.layerId != L.id || cf.gradient != state.workGradient)
+	else if (state.layerId != L.id || cf.gradient != state.workGradient || cf.gradient.name != state.workGradient.name)
 	{
-		// Replaced underneath us (layer switch, file load, undo/redo, paste).
+		// Replaced underneath us (layer switch, file load, undo/redo, paste, gradient import).
 		adoptGradient(state, cf.gradient, L.id);
 	}
 
 	bool openContextMenu = false;
 	int nextHighlightedGroup = 0;
+
+	// Gradient name + Ultra Fractal (.ugr) file import/export toolbar.
+	{
+		const float importW = ImGui::CalcTextSize("Import...").x + ImGui::GetStyle().FramePadding.x * 2.f;
+		const float exportW = ImGui::CalcTextSize("Export...").x + ImGui::GetStyle().FramePadding.x * 2.f;
+		const float labelW = ImGui::CalcTextSize("Name").x;
+		const float spacing = ImGui::GetStyle().ItemSpacing.x;
+		const float inputW = std::max(80.f, ImGui::GetContentRegionAvail().x - labelW - importW - exportW - spacing * 3.f);
+
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted("Name");
+		ImGui::SameLine();
+		if (!state.editingGradientName)
+			std::snprintf(state.gradientNameBuf, sizeof(state.gradientNameBuf), "%s", state.workGradient.name.c_str());
+		ImGui::SetNextItemWidth(inputW);
+		if (ImGui::InputText("##grad_name", state.gradientNameBuf, sizeof(state.gradientNameBuf)))
+			state.editingGradientName = true;
+		if (ImGui::IsItemDeactivatedAfterEdit())
+		{
+			std::string newName(state.gradientNameBuf);
+			if (newName.empty())
+				newName = "Unnamed Gradient";
+			state.editingGradientName = false;
+			if (newName != state.workGradient.name)
+			{
+				state.workGradient.name = std::move(newName);
+				commitGradientMetadata(state, L);
+			}
+		}
+		else if (state.editingGradientName && !ImGui::IsItemActive())
+		{
+			state.editingGradientName = false;
+		}
+
+		ImGui::SameLine();
+		if (ImGui::Button("Import..."))
+			gradientBrowser::openImportDialog(app);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Import gradient(s) from an Ultra Fractal (.ugr) file.\nMulti-gradient files open a preview browser.");
+
+		ImGui::SameLine();
+		if (ImGui::Button("Export..."))
+			gradientBrowser::exportGradientDialog(app);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Export the current gradient to an Ultra Fractal (.ugr) file.\nRight-click the gradient panel to append to an existing .ugr file.");
+	}
 
 	// Whole-gradient cyclic shift (non-destructive; applies to the entire layer).
 	// Placed above the RGB/Alpha strips so edits flush into the channel textures
@@ -1242,7 +1295,10 @@ bool gradientWindow(FractalLayer& L)
 	};
 	if (ImGui::Combo("Gradient", &state.presetIndex, items, IM_ARRAYSIZE(items)))
 	{
-		adoptGradient(state, presets[state.presetIndex], L.id);
+		Gradient chosen = presets[state.presetIndex];
+		if (chosen.name.empty() || chosen.name == "Unnamed Gradient")
+			chosen.name = items[state.presetIndex];
+		adoptGradient(state, chosen, L.id);
 		commitGradient(state, L, true);
 	}
 
@@ -1301,6 +1357,13 @@ bool gradientWindow(FractalLayer& L)
 			if (clipboardOps::pasteGradient(L, true))
 				adoptGradient(state, L.cf.gradient, L.id);
 		}
+		ImGui::Separator();
+		if (ImGui::MenuItem("Import Gradient..."))
+			gradientBrowser::openImportDialog(app);
+		if (ImGui::MenuItem("Export Gradient..."))
+			gradientBrowser::exportGradientDialog(app);
+		if (ImGui::MenuItem("Append Gradient to .ugr..."))
+			gradientBrowser::appendGradientDialog(app);
 		ImGui::Separator();
 		if (ImGui::MenuItem("Invert"))
 		{
