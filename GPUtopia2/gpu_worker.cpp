@@ -20,6 +20,11 @@ namespace
 	// - Fast kernels (<30 ms/sample): run the whole image in one launch and
 	//   batch multiple samples per launch to amortize launch/sync overhead.
 	constexpr double targetSliceSeconds = 0.03;
+	// Periodically drain both overlapped band queues so the graphics ring
+	// (OpenGL compositor + desktop) always gets a scheduling window well below
+	// OS GPU-reset watchdogs (Linux amdgpu lockup_timeout and Windows WDDM TDR
+	// both default to 2000 ms), especially when cl_khr_priority_hints is absent.
+	constexpr double bandDrainIntervalSeconds = 0.15;
 	constexpr int minBandPixels = 16 * WG_SIZE;
 	constexpr int firstBandPixels = 128 * WG_SIZE;
 	constexpr int maxAutoSamplesPerRun = 1024;
@@ -321,6 +326,7 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 			cl::Event pending[2];
 			int pendingTileRows[2] = { 0, 0 };
 			clock::time_point enqueueTime[2];
+			auto lastDrain = sampleStart;
 			int band = 0;
 			for (int firstTileRow = 0; firstTileRow < numTileRows; band++)
 			{
@@ -333,6 +339,21 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 					pending[slot].wait();
 					const double gpuSec = eventGpuSeconds(pending[slot], enqueueTime[slot]);
 					ls.launchTileRows = adaptBandRows(ls.launchTileRows, pendingTileRows[slot], gpuSec, minBandTileRows, numTileRows);
+					pending[slot] = cl::Event();
+				}
+				const int other = 1 - slot;
+				if (pending[other]() &&
+					std::chrono::duration<double>(clock::now() - lastDrain).count() >= bandDrainIntervalSeconds)
+				{
+					pending[other].wait();
+					if (pendingTileRows[other] >= minBandTileRows)
+					{
+						const double gpuSec = eventGpuSeconds(pending[other], enqueueTime[other]);
+						ls.launchTileRows = adaptBandRows(ls.launchTileRows, pendingTileRows[other], gpuSec, minBandTileRows, numTileRows);
+					}
+					pending[other] = cl::Event();
+					lastDrain = clock::now();
+					if (cancelled()) { result.cancelled = true; break; }
 				}
 				const int tileRows = std::min(ls.launchTileRows, numTileRows - firstTileRow);
 				const cl::Event* waitEvent = (slot == 1 && ls.setupDone()) ? &ls.setupDone : nullptr;
