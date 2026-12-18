@@ -4,6 +4,7 @@
 #include <iostream>
 
 #include "compositor.h"
+#include "element_browser.h"
 #include "layer_manager.h"
 #include "log.h"
 #include "param_explorer.h"
@@ -133,6 +134,11 @@ namespace scheduler
 				paramExplorer::applyGpuResult(app, r);
 				return;
 			}
+			if (app.elementBrowser.previewLayerId != 0 && r.layer == app.elementBrowser.previewLayerId)
+			{
+				elementBrowser::applyGpuResult(app, r);
+				return;
+			}
 			FractalLayer* lp = findLayer(app, r.layer);
 			if (!lp) return; // the layer was removed meanwhile
 			FractalLayer& L = *lp;
@@ -212,6 +218,7 @@ namespace scheduler
 			applyResult(app, r);
 
 		paramExplorer::stepPreview(app);
+		elementBrowser::stepPreview(app);
 
 		for (auto& lp : app.layers) {
 			FractalLayer& li = *lp;

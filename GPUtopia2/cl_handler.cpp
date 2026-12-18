@@ -199,11 +199,11 @@ bool clFractal::makeCLCode(const bool newFiles)
 	}
 
 	const fragment::Result formula = fragment::parse(readCLFragmentFromFile(fractalCLFragmentFile),
-		fragment::Kind::Formula, formulaPrefixes);
+		fragment::Kind::Formula, formulaPrefixes, fractalCLFragmentEntry);
 	const fragment::Result inside = fragment::parse(readCLFragmentFromFile(insideColoringCLFragmentFile),
-		fragment::Kind::Coloring, insideColoringPrefixes);
+		fragment::Kind::Coloring, insideColoringPrefixes, insideColoringCLFragmentEntry);
 	const fragment::Result outside = fragment::parse(readCLFragmentFromFile(outsideColoringCLFragmentFile),
-		fragment::Kind::Coloring, outsideColoringPrefixes);
+		fragment::Kind::Coloring, outsideColoringPrefixes, outsideColoringCLFragmentEntry);
 
 	std::vector<fragment::Result> mappingResults(mappingCount);
 	this->status.mappingFragmentStatuses.assign(mappingCount, 0);
@@ -212,7 +212,7 @@ bool clFractal::makeCLCode(const bool newFiles)
 	{
 		if (mappingFileOK[i])
 			mappingResults[i] = fragment::parse(readCLFragmentFromFile(this->mappings[i].fragmentFile),
-				fragment::Kind::Mapping, mappingPrefixes(i));
+				fragment::Kind::Mapping, mappingPrefixes(i), this->mappings[i].fragmentEntry);
 		if (this->mappings[i].enabled)
 		{
 			this->status.mappingFragmentStatuses[i] = mappingResults[i].status;
@@ -331,29 +331,47 @@ bool clFractal::makeCLCode(const bool newFiles)
 	// Preserve the freshly parsed default values before overlaying the user's
 	// current parameter values, so the UI can reset individual or all parameters.
 	this->defaultParams = pc;
+	// When a multi-entry file was opened without specifying an entry name,
+	// record the resolved entry name so UI labels and saved .clf files stay explicit.
+	if (fractalCLFragmentEntry.empty() && !formula.resolvedEntry.empty())
+		fractalCLFragmentEntry = formula.resolvedEntry;
+	if (insideColoringCLFragmentEntry.empty() && !inside.resolvedEntry.empty())
+		insideColoringCLFragmentEntry = inside.resolvedEntry;
+	if (outsideColoringCLFragmentEntry.empty() && !outside.resolvedEntry.empty())
+		outsideColoringCLFragmentEntry = outside.resolvedEntry;
+	for (size_t i = 0; i < mappingCount; ++i)
+	{
+		if (this->mappings[i].fragmentEntry.empty() && !mappingResults[i].resolvedEntry.empty())
+			this->mappings[i].fragmentEntry = mappingResults[i].resolvedEntry;
+	}
+
 	// The kernel argument indices come from this parse: they shift when
 	// another fragment's parameter count changes. The values are kept for
 	// every fragment that is still the one they were set for; with new files,
 	// the fragments that changed start from their defaults.
-	if (!newFiles || fractalCLFragmentFile == paramsFractalFile)
+	if (!newFiles || (fractalCLFragmentFile == paramsFractalFile && fractalCLFragmentEntry == paramsFractalEntry))
 		keepValues(pc.fractalParameterMaps, params.fractalParameterMaps);
-	if (!newFiles || insideColoringCLFragmentFile == paramsInsideFile)
+	if (!newFiles || (insideColoringCLFragmentFile == paramsInsideFile && insideColoringCLFragmentEntry == paramsInsideEntry))
 		keepValues(pc.insideColoringParameterMaps, params.insideColoringParameterMaps);
-	if (!newFiles || outsideColoringCLFragmentFile == paramsOutsideFile)
+	if (!newFiles || (outsideColoringCLFragmentFile == paramsOutsideFile && outsideColoringCLFragmentEntry == paramsOutsideEntry))
 		keepValues(pc.outsideColoringParameterMaps, params.outsideColoringParameterMaps);
 	this->params = pc;
 	paramsFractalFile = fractalCLFragmentFile;
+	paramsFractalEntry = fractalCLFragmentEntry;
 	paramsInsideFile = insideColoringCLFragmentFile;
+	paramsInsideEntry = insideColoringCLFragmentEntry;
 	paramsOutsideFile = outsideColoringCLFragmentFile;
+	paramsOutsideEntry = outsideColoringCLFragmentEntry;
 
 	for (size_t i = 0; i < mappingCount; ++i)
 	{
 		MappingSlot& slot = this->mappings[i];
 		slot.defaultParams = freshMappingParams[i];
-		if (!newFiles || slot.fragmentFile == slot.paramsFile)
+		if (!newFiles || (slot.fragmentFile == slot.paramsFile && slot.fragmentEntry == slot.paramsEntry))
 			keepValues(freshMappingParams[i], slot.params);
 		slot.params = std::move(freshMappingParams[i]);
 		slot.paramsFile = slot.fragmentFile;
+		slot.paramsEntry = slot.fragmentEntry;
 	}
 	return true;
 }

@@ -20,8 +20,12 @@ namespace multiEdit
 	// (e.g. relative "clFragments/..." vs absolute from openFileDialog) as equal.
 	bool sameFragmentFile(const std::string& a, const std::string& b);
 
+	// Compare two (fragmentFile, fragmentEntry) pairs.
+	bool sameFragmentRef(const std::string& fileA, const std::string& entryA,
+		const std::string& fileB, const std::string& entryB);
+
 	// True if all layers have the exact same mapping sequence (same count and
-	// matching fragment files at every slot in order).
+	// matching fragment files and entries at every slot in order).
 	bool allSameMappingSequence(const std::vector<FractalLayer*>& layers);
 
 	// Return the shared value across `layers` if every layer agrees, else nullopt.
@@ -50,6 +54,21 @@ namespace multiEdit
 		for (size_t i = 1; i < layers.size(); ++i)
 		{
 			if (!sameFragmentFile(first, getter(*layers[i])))
+				return false;
+		}
+		return true;
+	}
+
+	template <typename FileGetter, typename EntryGetter>
+	bool allSameFragmentRef(const std::vector<FractalLayer*>& layers, FileGetter&& fileGetter, EntryGetter&& entryGetter)
+	{
+		if (layers.size() <= 1)
+			return true;
+		const std::string& firstFile = fileGetter(*layers[0]);
+		const std::string& firstEntry = entryGetter(*layers[0]);
+		for (size_t i = 1; i < layers.size(); ++i)
+		{
+			if (!sameFragmentRef(firstFile, firstEntry, fileGetter(*layers[i]), entryGetter(*layers[i])))
 				return false;
 		}
 		return true;

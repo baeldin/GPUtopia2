@@ -9,6 +9,7 @@
 #include "imgui.h"
 
 #include "color.h"
+#include "element_browser.h"
 #include "fractal_layer.h"
 #include "fractal_navigation.h"
 #include "gradient_browser.h"
@@ -153,6 +154,7 @@ struct AppState
 	fractalNavigationParameters nav;
 	ParamExplorerState paramExplorer;
 	GradientBrowserState gradientBrowser;
+	ElementBrowserState elementBrowser;
 	bool viewportHovered = false;     // the mouse was over the fractal image last frame
 	bool dragFromViewport = false;    // the current left-button press started on it
 	int viewportZoomStep = 0;         // 0 = 100% (1:1 physical), 1..11 = 200%..1200%, -1..-31 = 1/2..1/32

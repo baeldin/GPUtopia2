@@ -87,6 +87,12 @@ namespace multiEdit
 		return normalizePathString(a) == normalizePathString(b);
 	}
 
+	bool sameFragmentRef(const std::string& fileA, const std::string& entryA,
+		const std::string& fileB, const std::string& entryB)
+	{
+		return sameFragmentFile(fileA, fileB) && entryA == entryB;
+	}
+
 	bool allSameMappingSequence(const std::vector<FractalLayer*>& layers)
 	{
 		if (layers.size() <= 1)
@@ -99,7 +105,8 @@ namespace multiEdit
 				return false;
 			for (size_t m = 0; m < first.size(); ++m)
 			{
-				if (!sameFragmentFile(first[m].fragmentFile, other[m].fragmentFile))
+				if (!sameFragmentRef(first[m].fragmentFile, first[m].fragmentEntry,
+					other[m].fragmentFile, other[m].fragmentEntry))
 					return false;
 			}
 		}

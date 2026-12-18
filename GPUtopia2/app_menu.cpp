@@ -2,6 +2,7 @@
 
 #include "clipboard_ops.h"
 #include "compositor.h"
+#include "element_browser.h"
 #include "fileOperations.h"
 #include "gradient_browser.h"
 #include "history.h"
@@ -21,10 +22,16 @@ namespace menu
 					newCLF(app);
 				if (ImGui::MenuItem("Open", "Ctrl+O"))
 					openCLF(app);
+				if (ImGui::MenuItem("Browse...", "Ctrl+B"))
+					elementBrowser::open(app, BrowserCategory::Parameters);
 				if (ImGui::MenuItem("Import as layer"))
 					importCLF(app);
 				if (ImGui::MenuItem("Save As", "Ctrl+Shift+S"))
 					saveCLF(app);
+				if (ImGui::MenuItem("Save to Collection..."))
+					elementBrowser::openSaveCollectionModal(app);
+				if (ImGui::MenuItem("Append to Parameter File..."))
+					elementBrowser::openAppendParameterModal(app);
 				if (ImGui::MenuItem("Export Image", "Ctrl+E"))
 					savePNG(compositor::readViewport(app), cf.image.size, cf.name);
 				ImGui::Separator();

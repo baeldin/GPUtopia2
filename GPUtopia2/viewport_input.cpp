@@ -9,6 +9,7 @@
 
 #include "clipboard_ops.h"
 #include "compositor.h"
+#include "element_browser.h"
 #include "fileOperations.h"
 #include "history.h"
 
@@ -92,6 +93,8 @@ namespace input
 			newCLF(app);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
 			openCLF(app);
+		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_B, false))
+			elementBrowser::open(app, app.elementBrowser.category);
 		if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S, false))
 			saveCLF(app);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_E, false))

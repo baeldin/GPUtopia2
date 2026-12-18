@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <filesystem>
 #include <set>
+#include <unordered_set>
 
 namespace fragment
 {
@@ -196,8 +198,13 @@ namespace fragment
 		class Parser
 		{
 		public:
-			Parser(const std::string& source, const Kind kind, const Prefixes& prefixes)
-				: tokens(tokenize(source)), kind(kind), prefixes(prefixes) {}
+			Parser(const std::string& source, const Kind kind, const Prefixes& prefixes, const int lineOffset = 0)
+				: tokens(tokenize(source)), kind(kind), prefixes(prefixes)
+			{
+				if (lineOffset != 0)
+					for (Token& t : tokens)
+						t.line += lineOffset;
+			}
 
 			Result run()
 			{
@@ -798,10 +805,383 @@ namespace fragment
 				return true;
 			}
 		};
+		bool isSectionMarkerAt(const std::vector<Token>& tokens, const size_t i, std::string* outName = nullptr)
+		{
+			if (i >= tokens.size())
+				return false;
+			const Token& t = tokens[i];
+			if (t.kind != TokenKind::Identifier || t.preprocessor || t.text.rfind("__", 0) != 0)
+				return false;
+			const std::string name = t.text.substr(2);
+			if (std::find(sectionOrder.begin(), sectionOrder.end(), name) == sectionOrder.end())
+				return false;
+			if (i + 1 >= tokens.size() || tokens[i + 1].kind != TokenKind::Punct || tokens[i + 1].text != ":")
+				return false;
+			size_t k = i + 2;
+			while (k < tokens.size() && (tokens[k].kind == TokenKind::Whitespace || tokens[k].kind == TokenKind::Comment))
+				k++;
+			if (k < tokens.size() && tokens[k].kind != TokenKind::Newline)
+				return false;
+			if (outName)
+				*outName = name;
+			return true;
+		}
+
+		DetectedKind detectKindFromTokens(const std::vector<Token>& tokens, const size_t begin, const size_t end)
+		{
+			bool hasMapping = false;
+			bool hasBailout = false;
+			bool hasFinal = false;
+			bool lineStart = true;
+			for (size_t i = begin; i < end; ++i)
+			{
+				const Token& t = tokens[i];
+				if (t.kind == TokenKind::Newline) { lineStart = true; continue; }
+				if (t.kind == TokenKind::Whitespace) continue;
+				const bool first = lineStart;
+				lineStart = false;
+				if (!first) continue;
+				std::string secName;
+				if (isSectionMarkerAt(tokens, i, &secName))
+				{
+					if (secName == "mapping") hasMapping = true;
+					else if (secName == "bailout") hasBailout = true;
+					else if (secName == "final") hasFinal = true;
+				}
+			}
+			if (hasMapping && !hasBailout && !hasFinal) return DetectedKind::Mapping;
+			if (hasBailout && !hasFinal && !hasMapping) return DetectedKind::Formula;
+			if (hasFinal && !hasBailout && !hasMapping) return DetectedKind::Coloring;
+			return DetectedKind::Unknown;
+		}
+
+		std::string unquoteEntryName(const std::string& raw)
+		{
+			if (raw.size() < 2)
+				return raw;
+			const char quote = raw.front();
+			if ((quote != '"' && quote != '\'') || raw.back() != quote)
+				return raw;
+			std::string out;
+			out.reserve(raw.size() - 2);
+			for (size_t i = 1; i + 1 < raw.size(); ++i)
+			{
+				if (raw[i] == '\\' && i + 2 < raw.size())
+				{
+					++i;
+					switch (raw[i])
+					{
+					case 'n': out.push_back('\n'); break;
+					case 't': out.push_back('\t'); break;
+					case '\\': out.push_back('\\'); break;
+					case '"': out.push_back('"'); break;
+					case '\'': out.push_back('\''); break;
+					default: out.push_back(raw[i]); break;
+					}
+				}
+				else
+				{
+					out.push_back(raw[i]);
+				}
+			}
+			return out;
+		}
+
+		// Try to read an entry header starting at `pos` (which must be a significant
+		// token). Accepts either:
+		//   EntryName {
+		//   "Entry Name" {
+		//   EntryName\n{
+		// Rejects section markers, semicolons before '{', or empty names.
+		bool tryReadEntryHeader(const std::vector<Token>& tokens, const size_t pos,
+			std::string& outName, int& outLine, size_t& outOpenBrace)
+		{
+			if (pos >= tokens.size() || !isSignificant(tokens[pos]))
+				return false;
+			if (isSectionMarkerAt(tokens, pos))
+				return false;
+			if (tokens[pos].kind == TokenKind::Punct && (tokens[pos].text == "{" || tokens[pos].text == "}" || tokens[pos].text == ";"))
+				return false;
+
+			outLine = tokens[pos].line;
+			size_t firstSig = pos;
+			size_t lastSig = pos;
+			size_t sigCount = 0;
+			size_t i = pos;
+			size_t openBrace = std::string::npos;
+
+			while (i < tokens.size())
+			{
+				const Token& t = tokens[i];
+				if (t.kind == TokenKind::Newline)
+				{
+					// Allow '{' on the next significant token (Allman brace style).
+					size_t peek = i + 1;
+					while (peek < tokens.size() && !isSignificant(tokens[peek]))
+						peek++;
+					if (peek < tokens.size() && tokens[peek].kind == TokenKind::Punct &&
+						!tokens[peek].preprocessor && tokens[peek].text == "{")
+					{
+						openBrace = peek;
+					}
+					break;
+				}
+				if (t.kind == TokenKind::Punct && !t.preprocessor)
+				{
+					if (t.text == "{")
+					{
+						openBrace = i;
+						break;
+					}
+					if (t.text == ";" || t.text == "}")
+						return false;
+				}
+				if (isSignificant(t))
+				{
+					lastSig = i;
+					sigCount++;
+				}
+				i++;
+			}
+
+			if (openBrace == std::string::npos || sigCount == 0)
+				return false;
+
+			std::string name;
+			if (sigCount == 1 && tokens[firstSig].kind == TokenKind::String)
+			{
+				name = unquoteEntryName(tokens[firstSig].text);
+			}
+			else
+			{
+				for (size_t k = firstSig; k <= lastSig; ++k)
+				{
+					if (tokens[k].kind == TokenKind::Comment)
+						continue;
+					name += tokens[k].text;
+				}
+				// Trim leading/trailing blanks.
+				size_t start = 0;
+				while (start < name.size() && isBlank(name[start])) start++;
+				size_t end = name.size();
+				while (end > start && isBlank(name[end - 1])) end--;
+				name = name.substr(start, end - start);
+			}
+
+			if (name.empty())
+				return false;
+
+			outName = std::move(name);
+			outOpenBrace = openBrace;
+			return true;
+		}
+	}
+
+	FileIndex indexFile(const std::string& source)
+	{
+		FileIndex idx;
+		const std::vector<Token> tokens = tokenize(source);
+		size_t pos = 0;
+		while (pos < tokens.size() && !isSignificant(tokens[pos]))
+			pos++;
+
+		if (pos >= tokens.size())
+		{
+			FileEntry single;
+			single.body = source;
+			idx.entries.push_back(std::move(single));
+			return idx;
+		}
+
+		// Plain single-entry file: starts with a section marker, or does not begin
+		// with a valid `EntryName { ... }` header (preserving legacy parse errors
+		// such as stray code before `__parameters:`).
+		std::string firstName;
+		int firstLine = 1;
+		size_t firstOpenBrace = 0;
+		if (isSectionMarkerAt(tokens, pos) ||
+			!tryReadEntryHeader(tokens, pos, firstName, firstLine, firstOpenBrace))
+		{
+			FileEntry single;
+			single.startLine = 1;
+			single.detectedKind = detectKindFromTokens(tokens, 0, tokens.size());
+			single.body = source;
+			single.bodyLineOffset = 0;
+			idx.entries.push_back(std::move(single));
+			return idx;
+		}
+
+		// Multi-entry Ultra Fractal-style brace-block file.
+		idx.isMultiEntry = true;
+		std::unordered_set<std::string> seenNames;
+
+		while (pos < tokens.size())
+		{
+			while (pos < tokens.size() && !isSignificant(tokens[pos]))
+				pos++;
+			if (pos >= tokens.size())
+				break;
+
+			std::string name;
+			int startLine = tokens[pos].line;
+			size_t openBrace = 0;
+			if (!tryReadEntryHeader(tokens, pos, name, startLine, openBrace))
+			{
+				idx.status = InvalidCode;
+				idx.message = "line " + std::to_string(tokens[pos].line) +
+					": expected 'EntryName {' in multi-entry fragment file";
+				return idx;
+			}
+
+			int depth = 1;
+			size_t closeBrace = std::string::npos;
+			for (size_t k = openBrace + 1; k < tokens.size(); ++k)
+			{
+				const Token& t = tokens[k];
+				if (t.kind == TokenKind::Punct && !t.preprocessor)
+				{
+					if (t.text == "{")
+						depth++;
+					else if (t.text == "}")
+					{
+						depth--;
+						if (depth == 0)
+						{
+							closeBrace = k;
+							break;
+						}
+					}
+				}
+			}
+
+			if (closeBrace == std::string::npos)
+			{
+				idx.status = UnbalancedBrackets;
+				idx.message = "line " + std::to_string(tokens[openBrace].line) +
+					": '{' for entry '" + name + "' is not closed";
+				return idx;
+			}
+
+			if (!seenNames.insert(name).second)
+			{
+				idx.warnings.push_back("line " + std::to_string(startLine) +
+					": duplicate entry '" + name + "' skipped");
+				pos = closeBrace + 1;
+				continue;
+			}
+
+			FileEntry entry;
+			entry.name = std::move(name);
+			entry.startLine = startLine;
+			entry.detectedKind = detectKindFromTokens(tokens, openBrace + 1, closeBrace);
+			entry.bodyLineOffset = tokens[openBrace].line - 1;
+			size_t bodyBytes = 0;
+			for (size_t k = openBrace + 1; k < closeBrace; ++k)
+				bodyBytes += tokens[k].text.size();
+			entry.body.reserve(bodyBytes);
+			for (size_t k = openBrace + 1; k < closeBrace; ++k)
+				entry.body += tokens[k].text;
+
+			idx.entries.push_back(std::move(entry));
+			pos = closeBrace + 1;
+		}
+
+		return idx;
+	}
+
+	std::string displayName(const std::string& filePath, const std::string& entryName)
+	{
+		if (!entryName.empty())
+			return entryName;
+		if (filePath.empty())
+			return "(None)";
+		const std::string stem = std::filesystem::path(filePath).stem().string();
+		return stem.empty() ? filePath : stem;
+	}
+
+	std::string displayLabel(const std::string& filePath, const std::string& entryName)
+	{
+		if (filePath.empty())
+			return entryName.empty() ? std::string("(None)") : entryName;
+		if (entryName.empty())
+			return displayName(filePath);
+		const std::string fileName = std::filesystem::path(filePath).filename().string();
+		return entryName + " (" + (fileName.empty() ? filePath : fileName) + ")";
 	}
 
 	Result parse(const std::string& source, const Kind kind, const Prefixes& prefixes)
 	{
-		return Parser(source, kind, prefixes).run();
+		return parse(source, kind, prefixes, "");
+	}
+
+	Result parse(const std::string& source, const Kind kind, const Prefixes& prefixes, const std::string& entryName)
+	{
+		const FileIndex idx = indexFile(source);
+		if (idx.status != Ok)
+		{
+			Result r;
+			r.status = idx.status;
+			r.message = idx.message;
+			return r;
+		}
+
+		if (!idx.isMultiEntry)
+		{
+			if (!entryName.empty())
+			{
+				Result r;
+				r.status = EntryNotFound;
+				r.message = "entry '" + entryName + "' not found (fragment file has no named entries)";
+				return r;
+			}
+			return Parser(source, kind, prefixes, 0).run();
+		}
+
+		if (idx.entries.empty())
+		{
+			Result r;
+			r.status = MissingParameters;
+			r.message = "fragment file contains no entries";
+			return r;
+		}
+
+		const FileEntry* chosen = nullptr;
+		if (entryName.empty())
+		{
+			// Pick the first entry matching the requested kind, falling back to entry 0.
+			for (const FileEntry& e : idx.entries)
+			{
+				if (kindMatches(e.detectedKind, kind))
+				{
+					chosen = &e;
+					break;
+				}
+			}
+			if (!chosen)
+				chosen = &idx.entries[0];
+		}
+		else
+		{
+			for (const FileEntry& e : idx.entries)
+			{
+				if (e.name == entryName)
+				{
+					chosen = &e;
+					break;
+				}
+			}
+			if (!chosen)
+			{
+				Result r;
+				r.status = EntryNotFound;
+				r.message = "entry '" + entryName + "' not found in fragment file";
+				return r;
+			}
+		}
+
+		Result r = Parser(chosen->body, kind, prefixes, chosen->bodyLineOffset).run();
+		if (r.status == Ok)
+			r.resolvedEntry = chosen->name;
+		return r;
 	}
 }

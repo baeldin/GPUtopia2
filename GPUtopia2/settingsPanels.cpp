@@ -9,8 +9,11 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 
+#include "app_state.h"
 #include "cl_fractal.h"
+#include "cl_handler.h"
 #include "clipboard_ops.h"
+#include "element_browser.h"
 #include "fractal_layer.h"
 #include "multi_edit.h"
 #include "param_explorer.h"
@@ -62,13 +65,15 @@ namespace
 	}
 
 	// Window header shared by all fragment panels: title, multi-edit banner,
-	// "load fragment" dialog, the name of the shared fragment (or "(Multiple)"
-	// when layers differ), and the reload button.
+	// "load fragment" dialog, "Browse..." button, the name of the shared
+	// fragment (or "(Multiple)" when layers differ), and the reload button.
 	// Returns true when the window is visible/expanded and the caller should
 	// draw its body before calling ImGui::End().
-	template <typename FileGetter>
+	template <typename FileGetter, typename EntryGetter>
 	bool beginFragmentPanel(const char* windowTitle, const char* loadButtonLabel,
-		const std::vector<FractalLayer*>& selected, FileGetter&& fileGetter, bool& outAllSameFragment)
+		const BrowserCategory category, AppState* app,
+		const std::vector<FractalLayer*>& selected,
+		FileGetter&& fileGetter, EntryGetter&& entryGetter, bool& outAllSameFragment)
 	{
 		outAllSameFragment = false;
 		if (!ImGui::Begin(windowTitle))
@@ -76,29 +81,53 @@ namespace
 
 		multiEdit::drawMultiEditBanner(selected.size());
 
-		outAllSameFragment = multiEdit::allSameFragment(selected,
-			[&](const FractalLayer& L) -> const std::string& { return fileGetter(const_cast<FractalLayer&>(L)); });
+		outAllSameFragment = multiEdit::allSameFragmentRef(selected,
+			[&](const FractalLayer& L) -> const std::string& { return fileGetter(const_cast<FractalLayer&>(L)); },
+			[&](const FractalLayer& L) -> const std::string& { return entryGetter(const_cast<FractalLayer&>(L)); });
 
 		if (ImGui::Button(loadButtonLabel))
 		{
 			bool success = false;
 			std::string newFragment;
-			openFileDialog(newFragment, success, "cl", "GPUtopia CL Fragment (*.cl)");
+			const std::string defDir = elementBrowser::defaultDirectoryForCategory(category);
+			openFileDialog(newFragment, success, "cl", "GPUtopia CL Fragment (*.cl)",
+				defDir.empty() ? std::string() : (defDir + "/"));
 			if (success)
 			{
-				for (FractalLayer* lp : selected)
-					fileGetter(*lp) = newFragment;
-				multiEdit::markChangedAll(selected, Change::Fragments);
-				outAllSameFragment = true;
+				const fragment::FileIndex idx = fragment::indexFile(readCLFragmentFromFile(newFragment));
+				if (idx.isMultiEntry && idx.entries.size() > 1 && app != nullptr)
+				{
+					elementBrowser::openOnFile(*app, category, newFragment);
+				}
+				else
+				{
+					const std::string resolvedEntry = (idx.isMultiEntry && !idx.entries.empty())
+						? idx.entries[0].name
+						: std::string();
+					for (FractalLayer* lp : selected)
+					{
+						fileGetter(*lp) = newFragment;
+						entryGetter(*lp) = resolvedEntry;
+					}
+					multiEdit::markChangedAll(selected, Change::Fragments);
+					outAllSameFragment = true;
+				}
 			}
+		}
+		if (app != nullptr)
+		{
+			ImGui::SameLine();
+			if (ImGui::Button("Browse..."))
+				elementBrowser::open(*app, category);
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Open the Browser with live preview using the current fractal");
 		}
 		if (outAllSameFragment)
 		{
 			const std::string& fragmentFile = fileGetter(*selected[0]);
-			const std::string fragmentName = fragmentFile.empty()
-				? "(None)"
-				: std::filesystem::path(fragmentFile).stem().string();
-			ImGui::TextUnformatted(fragmentName.c_str());
+			const std::string& fragmentEntry = entryGetter(*selected[0]);
+			const std::string label = fragment::displayLabel(fragmentFile, fragmentEntry);
+			ImGui::TextUnformatted(label.c_str());
 		}
 		else
 		{
@@ -634,14 +663,16 @@ namespace
 	}
 }
 
-bool formulaSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer)
+bool formulaSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer, AppState* app)
 {
 	if (selected.empty())
 		return false;
 	bool focused = false;
 	bool allSameFormula = false;
-	if (beginFragmentPanel("Formulas", "Load Formula", selected,
-		[](FractalLayer& L) -> std::string& { return L.cf.fractalCLFragmentFile; }, allSameFormula))
+	if (beginFragmentPanel("Formulas", "Load Formula", BrowserCategory::Formula, app, selected,
+		[](FractalLayer& L) -> std::string& { return L.cf.fractalCLFragmentFile; },
+		[](FractalLayer& L) -> std::string& { return L.cf.fractalCLFragmentEntry; },
+		allSameFormula))
 	{
 		bool allFormulaDefault = true;
 		for (const FractalLayer* lp : selected)
@@ -677,8 +708,11 @@ bool formulaSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 			for (FractalLayer* lp : selected)
 			{
 				lp->cf.fractalCLFragmentFile = "clFragments/diag_AA.cl";
+				lp->cf.fractalCLFragmentEntry.clear();
 				lp->cf.insideColoringCLFragmentFile = "clFragments/diag_AA_col.cl";
+				lp->cf.insideColoringCLFragmentEntry.clear();
 				lp->cf.outsideColoringCLFragmentFile = "clFragments/diag_AA_col.cl";
+				lp->cf.outsideColoringCLFragmentEntry.clear();
 			}
 			multiEdit::markChangedAll(selected, Change::Fragments);
 			allSameFormula = true;
@@ -751,7 +785,7 @@ bool formulaSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 	return focused;
 }
 
-bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer)
+bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer, AppState* app)
 {
 	if (selected.empty())
 		return false;
@@ -759,8 +793,10 @@ bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplo
 	static bool shiftSliderModified = false;
 	static bool solidColorModified = false;
 	bool allSameColoring = false;
-	if (beginFragmentPanel("Inside", "Load Coloring Algorithm", selected,
-		[](FractalLayer& L) -> std::string& { return L.cf.insideColoringCLFragmentFile; }, allSameColoring))
+	if (beginFragmentPanel("Inside", "Load Coloring Algorithm", BrowserCategory::InsideColoring, app, selected,
+		[](FractalLayer& L) -> std::string& { return L.cf.insideColoringCLFragmentFile; },
+		[](FractalLayer& L) -> std::string& { return L.cf.insideColoringCLFragmentEntry; },
+		allSameColoring))
 	{
 		const color defSolid = clFractal::defaultSolidColor();
 		bool allInsideDefault = true;
@@ -846,7 +882,7 @@ bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplo
 	return focused;
 }
 
-bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer)
+bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer, AppState* app)
 {
 	if (selected.empty())
 		return false;
@@ -854,8 +890,10 @@ bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 	static bool shiftSliderModified = false;
 	static bool solidColorModified = false;
 	bool allSameColoring = false;
-	if (beginFragmentPanel("Outside", "Load Coloring Algorithm", selected,
-		[](FractalLayer& L) -> std::string& { return L.cf.outsideColoringCLFragmentFile; }, allSameColoring))
+	if (beginFragmentPanel("Outside", "Load Coloring Algorithm", BrowserCategory::OutsideColoring, app, selected,
+		[](FractalLayer& L) -> std::string& { return L.cf.outsideColoringCLFragmentFile; },
+		[](FractalLayer& L) -> std::string& { return L.cf.outsideColoringCLFragmentEntry; },
+		allSameColoring))
 	{
 		const color defSolid = clFractal::defaultSolidColor();
 		bool allOutsideDefault = true;
@@ -941,7 +979,7 @@ bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 	return focused;
 }
 
-bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer)
+bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer, AppState* app)
 {
 	if (selected.empty())
 		return false;
@@ -993,19 +1031,39 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 		std::string newFragment;
 		if (pickMappingFile(newFragment))
 		{
-			for (FractalLayer* lp : selected)
+			const fragment::FileIndex idx = fragment::indexFile(readCLFragmentFromFile(newFragment));
+			if (idx.isMultiEntry && idx.entries.size() > 1 && app != nullptr)
 			{
-				MappingSlot slot;
-				slot.fragmentFile = newFragment;
-				slot.enabled = true;
-				lp->cf.mappings.push_back(std::move(slot));
-				lp->selectedMapping = static_cast<int>(lp->cf.mappings.size()) - 1;
+				elementBrowser::openOnFile(*app, BrowserCategory::Mapping, newFragment, BrowserMappingAction::Add);
 			}
-			selectedSlot = primary.selectedMapping;
-			multiEdit::markChangedAll(selected, Change::Fragments);
+			else
+			{
+				const std::string resolvedEntry = (idx.isMultiEntry && !idx.entries.empty())
+					? idx.entries[0].name
+					: std::string();
+				for (FractalLayer* lp : selected)
+				{
+					MappingSlot slot;
+					slot.fragmentFile = newFragment;
+					slot.fragmentEntry = resolvedEntry;
+					slot.enabled = true;
+					lp->cf.mappings.push_back(std::move(slot));
+					lp->selectedMapping = static_cast<int>(lp->cf.mappings.size()) - 1;
+				}
+				selectedSlot = primary.selectedMapping;
+				multiEdit::markChangedAll(selected, Change::Fragments);
+			}
 		}
 	}
 	if (ImGui::IsItemHovered()) ImGui::SetTooltip("Add a mapping to the end of the sequence");
+	if (app != nullptr)
+	{
+		ImGui::SameLine();
+		if (ImGui::Button("Browse..."))
+			elementBrowser::open(*app, BrowserCategory::Mapping, BrowserMappingAction::Add);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Open the Browser to preview and add or replace mappings");
+	}
 	ImGui::SameLine();
 	ImGui::BeginDisabled(selectedSlot < 0);
 	if (ImGui::Button("Replace")) { op = MappingOp::Replace; opIndex = selectedSlot; }
@@ -1087,9 +1145,7 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 				ImGui::Text("%d", i + 1);
 
 				ImGui::TableSetColumnIndex(1);
-				const std::string stem = slot.fragmentFile.empty()
-					? "(None)"
-					: std::filesystem::path(slot.fragmentFile).stem().string();
+				const std::string stem = fragment::displayLabel(slot.fragmentFile, slot.fragmentEntry);
 				const ImGuiSelectableFlags flags = ImGuiSelectableFlags_SpanAllColumns |
 					ImGuiSelectableFlags_AllowItemOverlap;
 				if (ImGui::Selectable(stem.c_str(), i == selectedSlot, flags))
@@ -1183,12 +1239,24 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 			std::string newFragment;
 			if (pickMappingFile(newFragment))
 			{
-				for (FractalLayer* lp : selected)
+				const fragment::FileIndex idx = fragment::indexFile(readCLFragmentFromFile(newFragment));
+				if (idx.isMultiEntry && idx.entries.size() > 1 && app != nullptr)
 				{
-					lp->cf.mappings[opIndex].fragmentFile = newFragment;
-					lp->cf.mappings[opIndex].enabled = true;
+					elementBrowser::openOnFile(*app, BrowserCategory::Mapping, newFragment, BrowserMappingAction::Replace);
 				}
-				multiEdit::markChangedAll(selected, Change::Fragments);
+				else
+				{
+					const std::string resolvedEntry = (idx.isMultiEntry && !idx.entries.empty())
+						? idx.entries[0].name
+						: std::string();
+					for (FractalLayer* lp : selected)
+					{
+						lp->cf.mappings[opIndex].fragmentFile = newFragment;
+						lp->cf.mappings[opIndex].fragmentEntry = resolvedEntry;
+						lp->cf.mappings[opIndex].enabled = true;
+					}
+					multiEdit::markChangedAll(selected, Change::Fragments);
+				}
 			}
 			break;
 		}
@@ -1281,9 +1349,7 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 	{
 		ImGui::Separator();
 		const MappingSlot& slot = mappings[selectedSlot];
-		const std::string stem = slot.fragmentFile.empty()
-			? "(None)"
-			: std::filesystem::path(slot.fragmentFile).stem().string();
+		const std::string stem = fragment::displayLabel(slot.fragmentFile, slot.fragmentEntry);
 		ImGui::Text("Mapping #%d Parameters (%s):", selectedSlot + 1, stem.c_str());
 		bool allDisabled = true;
 		for (const FractalLayer* lp : selected)

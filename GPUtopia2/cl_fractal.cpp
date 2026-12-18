@@ -54,8 +54,11 @@ clFractal::clFractal(const clFractalContainer& cfc)
 	this->params = cfc.params;
 	this->image = cfc.image;
 	this->fractalCLFragmentFile = cfc.fractalCLfragmentFile;
+	this->fractalCLFragmentEntry = cfc.fractalCLfragmentEntry;
 	this->outsideColoringCLFragmentFile = cfc.outsideColoringCLfragmentFile;
+	this->outsideColoringCLFragmentEntry = cfc.outsideColoringCLfragmentEntry;
 	this->insideColoringCLFragmentFile = cfc.insideColoringCLfragmentFile;
+	this->insideColoringCLFragmentEntry = cfc.insideColoringCLfragmentEntry;
 	this->mappings = cfc.mappings;
 	this->useDouble = cfc.useDouble;
 	this->mode = cfc.mode;

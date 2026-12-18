@@ -15,7 +15,8 @@ const std::vector<std::string> parseErrorMessages =
 	"Invalid parameter line; see clFragments/README.md for the format.",
 	"Section missing, repeated or in the wrong place.",
 	"Invalid code: see the message below.",
-	"Mapping block not found, missing indicator \"__mapping:\"\nConfirm that this is a mapping fragment file!"
+	"Mapping block not found, missing indicator \"__mapping:\"\nConfirm that this is a mapping fragment file!",
+	"Requested entry was not found in the fragment file."
 };
 
 namespace
@@ -107,7 +108,7 @@ bool showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
 		{
 			std::string label = "Mapping #" + std::to_string(i + 1);
 			if (i < cf.mappings.size() && !cf.mappings[i].fragmentFile.empty())
-				label += " (" + std::filesystem::path(cf.mappings[i].fragmentFile).stem().string() + ")";
+				label += " (" + fragment::displayLabel(cf.mappings[i].fragmentFile, cf.mappings[i].fragmentEntry) + ")";
 			label += " parsing:";
 			const std::string msg = i < cf.status.mappingFragmentMessages.size()
 				? cf.status.mappingFragmentMessages[i]

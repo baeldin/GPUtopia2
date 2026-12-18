@@ -1,6 +1,7 @@
 #include "stack_file.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -212,6 +213,194 @@ namespace stackFile
 		stack.activeKey = stack.layers[active].key;
 		stack.blueNoiseDither = j.value("blueNoiseDither", true);
 		return stack;
+	}
+
+	namespace
+	{
+		constexpr const char* kCollectionFormat = "GPUtopia2 parameter collection";
+
+		std::string stemOrUntitled(const std::string& path)
+		{
+			const std::string stem = std::filesystem::path(path).stem().string();
+			return stem.empty() ? std::string("Untitled") : stem;
+		}
+	}
+
+	bool isCollectionJson(const json& j)
+	{
+		if (!j.is_object())
+			return false;
+		if (j.contains("format") && j["format"].is_string() &&
+			j["format"].get<std::string>() == kCollectionFormat)
+		{
+			return j.contains("entries") && j["entries"].is_array();
+		}
+		return !j.contains("layers") && j.contains("entries") && j["entries"].is_array();
+	}
+
+	ParameterFileResult loadParameterFileJson(const json& j, const std::string& fallbackName)
+	{
+		ParameterFileResult res;
+		const std::string fallback = fallbackName.empty() ? std::string("Untitled") : fallbackName;
+		if (!isCollectionJson(j))
+		{
+			res.isCollection = false;
+			ParameterEntry entry;
+			entry.name = fallback;
+			entry.stack = fromJson(j, fallback);
+			res.entries.push_back(std::move(entry));
+			return res;
+		}
+
+		res.isCollection = true;
+		const json& arr = j.at("entries");
+		for (size_t i = 0; i < arr.size(); ++i)
+		{
+			const json& item = arr[i];
+			if (!item.is_object())
+			{
+				res.warnings.push_back("Entry #" + std::to_string(i + 1) + " is not a JSON object");
+				continue;
+			}
+			std::string entryName = item.value("name", std::string());
+			if (entryName.empty())
+				entryName = "Entry " + std::to_string(i + 1);
+			try
+			{
+				const json& payload = (item.contains("stack") && item["stack"].is_object())
+					? item.at("stack")
+					: item;
+				ParameterEntry entry;
+				entry.name = entryName;
+				entry.stack = fromJson(payload, entryName);
+				res.entries.push_back(std::move(entry));
+			}
+			catch (const std::exception& e)
+			{
+				res.warnings.push_back("Entry \"" + entryName + "\": " + e.what());
+			}
+		}
+		if (res.entries.empty())
+			throw std::runtime_error("parameter collection holds no valid entries");
+		return res;
+	}
+
+	ParameterFileResult loadParameterFile(const std::string& path)
+	{
+		std::ifstream inFile(path);
+		if (!inFile.good())
+			throw std::runtime_error("could not open file");
+		std::stringstream strStream;
+		strStream << inFile.rdbuf();
+		return loadParameterFileJson(json::parse(strStream.str()), stemOrUntitled(path));
+	}
+
+	json toCollectionEntryJson(AppState& app, const std::string& entryName)
+	{
+		std::string name = entryName;
+		if (name.empty())
+		{
+			if (app.frameLayer != nullptr && !app.frameLayer->cf.name.empty())
+				name = app.frameLayer->cf.name;
+			else if (!app.layers.empty() && !app.layers[0]->cf.name.empty())
+				name = app.layers[0]->cf.name;
+			else
+				name = "Untitled";
+		}
+		json entry = json::object();
+		entry["name"] = name;
+		entry["stack"] = toJson(app);
+		return entry;
+	}
+
+	bool saveCollectionToPath(AppState& app, const std::string& path, const std::string& entryName,
+		std::string* outError)
+	{
+		json doc = json::object();
+		doc["format"] = kCollectionFormat;
+		doc["version"] = 1;
+		doc["entries"] = json::array({ toCollectionEntryJson(app, entryName) });
+
+		std::ofstream outFile(path);
+		outFile << doc.dump(4);
+		outFile.flush();
+		if (!outFile)
+		{
+			if (outError) *outError = "Could not write " + path;
+			return false;
+		}
+		return true;
+	}
+
+	bool appendToParameterFile(AppState& app, const std::string& path, const std::string& entryName,
+		std::string* outError)
+	{
+		json doc;
+		std::error_code ec;
+		const bool exists = std::filesystem::exists(path, ec) && !ec &&
+			std::filesystem::file_size(path, ec) > 0 && !ec;
+
+		if (exists)
+		{
+			std::ifstream inFile(path);
+			if (!inFile.good())
+			{
+				if (outError) *outError = "Could not read existing file " + path;
+				return false;
+			}
+			std::stringstream ss;
+			ss << inFile.rdbuf();
+			try
+			{
+				json existing = json::parse(ss.str());
+				if (isCollectionJson(existing))
+				{
+					doc = std::move(existing);
+					if (!doc.contains("format"))
+						doc["format"] = kCollectionFormat;
+					if (!doc.contains("version"))
+						doc["version"] = 1;
+				}
+				else
+				{
+					// Validate that the existing file is a valid single-fractal/stack .clf
+					// before upgrading it to a multi-entry collection.
+					const std::string existingName = stemOrUntitled(path);
+					(void)fromJson(existing, existingName);
+					json firstEntry = json::object();
+					firstEntry["name"] = existingName;
+					firstEntry["stack"] = std::move(existing);
+					doc = json::object();
+					doc["format"] = kCollectionFormat;
+					doc["version"] = 1;
+					doc["entries"] = json::array({ std::move(firstEntry) });
+				}
+			}
+			catch (const std::exception& e)
+			{
+				if (outError) *outError = std::string("Existing file is not a valid .clf file: ") + e.what();
+				return false;
+			}
+		}
+		else
+		{
+			doc = json::object();
+			doc["format"] = kCollectionFormat;
+			doc["version"] = 1;
+			doc["entries"] = json::array();
+		}
+
+		doc["entries"].push_back(toCollectionEntryJson(app, entryName));
+
+		std::ofstream outFile(path);
+		outFile << doc.dump(4);
+		outFile.flush();
+		if (!outFile)
+		{
+			if (outError) *outError = "Could not write " + path;
+			return false;
+		}
+		return true;
 	}
 
 	void requestReplace(AppState& app, StackSnapshot stack, const bool markClean)

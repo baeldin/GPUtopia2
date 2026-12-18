@@ -126,19 +126,40 @@ inline const bool operator==(const parameterMaps& lhs, const parameterMaps& rhs)
 struct MappingSlot
 {
 	std::string fragmentFile = "clFragments/mappings/power.cl";
+	std::string fragmentEntry; // optional entry name inside a multi-entry .cl file
 	bool enabled = true;
 	parameterMaps params;
-	// Fragment file `params` was last generated from (not saved).
+	// Fragment file/entry `params` was last generated from (not saved).
 	std::string paramsFile;
+	std::string paramsEntry;
 	// Default parameter values parsed from `fragmentFile` (not saved).
 	parameterMaps defaultParams;
-	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(MappingSlot, fragmentFile, enabled, params);
 };
+
+inline void to_json(json& j, const MappingSlot& s)
+{
+	j = json::object();
+	j["fragmentFile"] = s.fragmentFile;
+	if (!s.fragmentEntry.empty())
+		j["fragmentEntry"] = s.fragmentEntry;
+	j["enabled"] = s.enabled;
+	j["params"] = s.params;
+}
+
+inline void from_json(const json& j, MappingSlot& s)
+{
+	MappingSlot def;
+	s.fragmentFile = j.value("fragmentFile", def.fragmentFile);
+	s.fragmentEntry = j.value("fragmentEntry", std::string());
+	s.enabled = j.value("enabled", def.enabled);
+	s.params = j.contains("params") ? j.at("params").get<parameterMaps>() : def.params;
+}
 
 inline const bool operator==(const MappingSlot& lhs, const MappingSlot& rhs)
 {
 	return (
 		lhs.fragmentFile == rhs.fragmentFile &&
+		lhs.fragmentEntry == rhs.fragmentEntry &&
 		lhs.enabled == rhs.enabled &&
 		lhs.params == rhs.params);
 }
@@ -338,8 +359,11 @@ public:
 	paramCollector params;
 	clFractalImage image;
 	std::string fractalCLfragmentFile;
+	std::string fractalCLfragmentEntry;
 	std::string outsideColoringCLfragmentFile;
+	std::string outsideColoringCLfragmentEntry;
 	std::string insideColoringCLfragmentFile;
+	std::string insideColoringCLfragmentEntry;
 	std::vector<MappingSlot> mappings;
 	bool useDouble = false;
 	int mode = 0;
@@ -356,16 +380,66 @@ public:
 	color outsideSolidColor = color(0.f, 0.f, 0.f, 1.f);
 	gradientContainer gradCont;
 	clFractalContainer() {};
-
-	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(clFractalContainer,
-		params, image, fractalCLfragmentFile, outsideColoringCLfragmentFile,
-		insideColoringCLfragmentFile, mappings,
-		useDouble, mode, maxIter, bailout, frs,
-		flamePointSelection, flameWarmup,
-		insideGradientShift, outsideGradientShift,
-		insideTransferFunction, outsideTransferFunction,
-		insideSolidColor, outsideSolidColor, gradCont)
 };
+
+inline void to_json(json& j, const clFractalContainer& c)
+{
+	j = json::object();
+	j["params"] = c.params;
+	j["image"] = c.image;
+	j["fractalCLfragmentFile"] = c.fractalCLfragmentFile;
+	if (!c.fractalCLfragmentEntry.empty())
+		j["fractalCLfragmentEntry"] = c.fractalCLfragmentEntry;
+	j["outsideColoringCLfragmentFile"] = c.outsideColoringCLfragmentFile;
+	if (!c.outsideColoringCLfragmentEntry.empty())
+		j["outsideColoringCLfragmentEntry"] = c.outsideColoringCLfragmentEntry;
+	j["insideColoringCLfragmentFile"] = c.insideColoringCLfragmentFile;
+	if (!c.insideColoringCLfragmentEntry.empty())
+		j["insideColoringCLfragmentEntry"] = c.insideColoringCLfragmentEntry;
+	j["mappings"] = c.mappings;
+	j["useDouble"] = c.useDouble;
+	j["mode"] = c.mode;
+	j["maxIter"] = c.maxIter;
+	j["bailout"] = c.bailout;
+	j["frs"] = c.frs;
+	j["flamePointSelection"] = c.flamePointSelection;
+	j["flameWarmup"] = c.flameWarmup;
+	j["insideGradientShift"] = c.insideGradientShift;
+	j["outsideGradientShift"] = c.outsideGradientShift;
+	j["insideTransferFunction"] = c.insideTransferFunction;
+	j["outsideTransferFunction"] = c.outsideTransferFunction;
+	j["insideSolidColor"] = c.insideSolidColor;
+	j["outsideSolidColor"] = c.outsideSolidColor;
+	j["gradCont"] = c.gradCont;
+}
+
+inline void from_json(const json& j, clFractalContainer& c)
+{
+	const clFractalContainer def;
+	c.params = j.value("params", def.params);
+	c.image = j.value("image", def.image);
+	c.fractalCLfragmentFile = j.value("fractalCLfragmentFile", def.fractalCLfragmentFile);
+	c.fractalCLfragmentEntry = j.value("fractalCLfragmentEntry", std::string());
+	c.outsideColoringCLfragmentFile = j.value("outsideColoringCLfragmentFile", def.outsideColoringCLfragmentFile);
+	c.outsideColoringCLfragmentEntry = j.value("outsideColoringCLfragmentEntry", std::string());
+	c.insideColoringCLfragmentFile = j.value("insideColoringCLfragmentFile", def.insideColoringCLfragmentFile);
+	c.insideColoringCLfragmentEntry = j.value("insideColoringCLfragmentEntry", std::string());
+	c.mappings = j.value("mappings", def.mappings);
+	c.useDouble = j.value("useDouble", def.useDouble);
+	c.mode = j.value("mode", def.mode);
+	c.maxIter = j.value("maxIter", def.maxIter);
+	c.bailout = j.value("bailout", def.bailout);
+	c.frs = j.value("frs", def.frs);
+	c.flamePointSelection = j.value("flamePointSelection", def.flamePointSelection);
+	c.flameWarmup = j.value("flameWarmup", def.flameWarmup);
+	c.insideGradientShift = j.value("insideGradientShift", def.insideGradientShift);
+	c.outsideGradientShift = j.value("outsideGradientShift", def.outsideGradientShift);
+	c.insideTransferFunction = j.value("insideTransferFunction", def.insideTransferFunction);
+	c.outsideTransferFunction = j.value("outsideTransferFunction", def.outsideTransferFunction);
+	c.insideSolidColor = j.value("insideSolidColor", def.insideSolidColor);
+	c.outsideSolidColor = j.value("outsideSolidColor", def.outsideSolidColor);
+	c.gradCont = j.value("gradCont", def.gradCont);
+}
 
 // Fractal class that holds parameters, names of the code fragmens, and the full
 // CL code of the fractal + coloring
@@ -377,14 +451,18 @@ public:
 	clFractalImage image;
 	Gradient gradient = volcano_under_a_glacier2;
 	std::string fractalCLFragmentFile = "clFragments/fractalFormulas/mandelbrot.cl";
+	std::string fractalCLFragmentEntry;
 	std::string outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/smoothMandelbrot.cl";
+	std::string outsideColoringCLFragmentEntry;
 	std::string insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/gaussian_integer.cl";
+	std::string insideColoringCLFragmentEntry;
 	std::vector<MappingSlot> mappings;
 	std::string fullCLcode = "";
-	// The fragment files `params` were last generated from (not saved). When
-	// a fragment file changes, only that fragment's parameters start from
+	// The fragment files/entries `params` were last generated from (not saved). When
+	// a fragment file or entry changes, only that fragment's parameters start from
 	// their defaults; the others keep their values.
 	std::string paramsFractalFile, paramsInsideFile, paramsOutsideFile;
+	std::string paramsFractalEntry, paramsInsideEntry, paramsOutsideEntry;
 	// Default parameter values parsed from the current fragments (not saved).
 	paramCollector defaultParams;
 	std::vector<float> timings;
@@ -458,8 +536,11 @@ public:
 		cfc.params = this->params;
 		cfc.image = this->image;
 		cfc.fractalCLfragmentFile = this->fractalCLFragmentFile;
+		cfc.fractalCLfragmentEntry = this->fractalCLFragmentEntry;
 		cfc.outsideColoringCLfragmentFile = this->outsideColoringCLFragmentFile;
+		cfc.outsideColoringCLfragmentEntry = this->outsideColoringCLFragmentEntry;
 		cfc.insideColoringCLfragmentFile = this->insideColoringCLFragmentFile;
+		cfc.insideColoringCLfragmentEntry = this->insideColoringCLFragmentEntry;
 		cfc.mappings = this->mappings;
 		cfc.useDouble = this->useDouble;
 		cfc.mode = this->mode;

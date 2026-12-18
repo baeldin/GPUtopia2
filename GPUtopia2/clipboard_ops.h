@@ -29,7 +29,8 @@ namespace clipboardOps
 	json serializeColoring(const std::string& fragmentFile, const parameterMaps& params,
 		float gradientShift = 0.f,
 		int transferFunction = static_cast<int>(ColorTransferFunction::Linear),
-		const color& solidColor = color(0.f, 0.f, 0.f, 1.f));
+		const color& solidColor = color(0.f, 0.f, 0.f, 1.f),
+		const std::string& fragmentEntry = "");
 	json serializeFormula(const clFractal& cf);
 	json serializeMapping(const MappingSlot& slot);
 	json serializeGradient(const Gradient& grad);

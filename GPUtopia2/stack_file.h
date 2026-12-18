@@ -36,6 +36,46 @@ namespace stackFile
 	// std::runtime_error) if the JSON is neither.
 	StackSnapshot fromJson(const json& j, const std::string& name);
 
+	// One named fractal stack inside a .clf parameter file (either a single-fractal
+	// .clf or a multi-entry "GPUtopia2 parameter collection" .clf).
+	struct ParameterEntry
+	{
+		std::string name;
+		StackSnapshot stack;
+	};
+
+	struct ParameterFileResult
+	{
+		bool isCollection = false;
+		std::vector<ParameterEntry> entries;
+		std::vector<std::string> warnings;
+	};
+
+	// True when `j` is a multi-entry "GPUtopia2 parameter collection" document.
+	bool isCollectionJson(const json& j);
+
+	// Parse either a single-fractal/layer-stack .clf or a multi-entry parameter
+	// collection .clf. Malformed entries inside a collection are skipped with
+	// warnings; throws if the document cannot be read or yields zero valid entries.
+	ParameterFileResult loadParameterFileJson(const json& j, const std::string& fallbackName);
+	ParameterFileResult loadParameterFile(const std::string& path);
+
+	// Build a single collection entry JSON object for the current stack.
+	json toCollectionEntryJson(AppState& app, const std::string& entryName);
+
+	// Create a new multi-entry collection .clf file containing the current stack
+	// as its first entry.
+	bool saveCollectionToPath(AppState& app, const std::string& path, const std::string& entryName,
+		std::string* outError = nullptr);
+
+	// Append the current stack (under `entryName`) to `path`.
+	// - If `path` is an existing collection .clf, appends the entry.
+	// - If `path` is an existing single-fractal .clf, upgrades it to a collection
+	//   preserving its existing fractal as the first entry.
+	// - If `path` does not exist yet, creates a new collection .clf.
+	bool appendToParameterFile(AppState& app, const std::string& path, const std::string& entryName,
+		std::string* outError = nullptr);
+
 	// Replace the whole stack, add layers on top of it, or start over with
 	// one default layer. Carried out at the start of the next frame
 	// (applyRequest), and undone as one step.

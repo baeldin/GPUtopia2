@@ -22,11 +22,15 @@ namespace
 		bool sameMappingsCode = (cf.mappings.size() == previous.mappings.size());
 		for (size_t i = 0; sameMappingsCode && i < cf.mappings.size(); ++i)
 			sameMappingsCode = (cf.mappings[i].fragmentFile == previous.mappings[i].fragmentFile &&
+				cf.mappings[i].fragmentEntry == previous.mappings[i].fragmentEntry &&
 				cf.mappings[i].enabled == previous.mappings[i].enabled);
 		const bool sameCode =
 			cf.fractalCLFragmentFile == previous.fractalCLFragmentFile &&
+			cf.fractalCLFragmentEntry == previous.fractalCLFragmentEntry &&
 			cf.outsideColoringCLFragmentFile == previous.outsideColoringCLFragmentFile &&
+			cf.outsideColoringCLFragmentEntry == previous.outsideColoringCLFragmentEntry &&
 			cf.insideColoringCLFragmentFile == previous.insideColoringCLFragmentFile &&
+			cf.insideColoringCLFragmentEntry == previous.insideColoringCLFragmentEntry &&
 			sameMappingsCode &&
 			cf.useDouble == previous.useDouble &&
 			(cf.mode >= 1) == (previous.mode >= 1);
@@ -34,12 +38,16 @@ namespace
 		{
 			cf.fullCLcode = previous.fullCLcode;
 			cf.paramsFractalFile = previous.paramsFractalFile;
+			cf.paramsFractalEntry = previous.paramsFractalEntry;
 			cf.paramsInsideFile = previous.paramsInsideFile;
+			cf.paramsInsideEntry = previous.paramsInsideEntry;
 			cf.paramsOutsideFile = previous.paramsOutsideFile;
+			cf.paramsOutsideEntry = previous.paramsOutsideEntry;
 			cf.defaultParams = previous.defaultParams;
 			for (size_t i = 0; i < cf.mappings.size(); ++i)
 			{
 				cf.mappings[i].paramsFile = previous.mappings[i].paramsFile;
+				cf.mappings[i].paramsEntry = previous.mappings[i].paramsEntry;
 				cf.mappings[i].defaultParams = previous.mappings[i].defaultParams;
 			}
 		}

@@ -31,6 +31,52 @@ namespace fragment
 
 	enum class Kind { Formula, Coloring, Mapping };
 
+	// Section-inferred fragment kind when inspecting an arbitrary .cl file.
+	enum class DetectedKind { Unknown, Formula, Coloring, Mapping };
+
+	inline bool kindMatches(const DetectedKind detected, const Kind expected)
+	{
+		switch (expected)
+		{
+		case Kind::Formula:  return detected == DetectedKind::Formula;
+		case Kind::Coloring: return detected == DetectedKind::Coloring;
+		case Kind::Mapping:  return detected == DetectedKind::Mapping;
+		}
+		return false;
+	}
+
+	// One entry discovered in a .cl file. Legacy single-entry files produce
+	// one entry with an empty `name` and `isMultiEntry == false`; multi-entry
+	// files use Ultra Fractal-style brace blocks: `EntryName { __parameters: ... }`.
+	struct FileEntry
+	{
+		std::string name;
+		int startLine = 1;
+		DetectedKind detectedKind = DetectedKind::Unknown;
+		std::string body;
+		int bodyLineOffset = 0;
+	};
+
+	struct FileIndex
+	{
+		bool isMultiEntry = false;
+		std::vector<FileEntry> entries;
+		std::vector<std::string> warnings;
+		int status = 0; // fragment::Status (Ok == 0)
+		std::string message;
+	};
+
+	// Split a .cl file into its entry blocks (or a single anonymous entry for plain files).
+	FileIndex indexFile(const std::string& source);
+
+	// Human-readable name for a fragment reference: entry name if non-empty,
+	// otherwise the file stem, or "(None)" when filePath is empty.
+	std::string displayName(const std::string& filePath, const std::string& entryName = "");
+
+	// Display label including the file name for multi-entry references,
+	// e.g. "Mandelbrot (standard.cl)" or "mandelbrot" for single-entry files.
+	std::string displayLabel(const std::string& filePath, const std::string& entryName = "");
+
 	// Prefixes for what a fragment declares, e.g. fPar_, fVar_, fFunc_.
 	struct Prefixes
 	{
@@ -74,13 +120,15 @@ namespace fragment
 		InvalidParameter = 8,
 		MisplacedSection = 9,
 		InvalidCode = 10,
-		MissingMapping = 11
+		MissingMapping = 11,
+		EntryNotFound = 12
 	};
 
 	struct Result
 	{
 		int status = Ok;
 		std::string message; // "line N: ..." for the error log, empty when ok
+		std::string resolvedEntry; // entry name resolved when parsing a multi-entry file (empty for plain files)
 		std::vector<Parameter> parameters; // in the order they are declared
 		// The code of each section, with names renamed and @ references
 		// replaced: "init", "loop", "bailout" (formulas), "final" (colorings),
@@ -93,4 +141,5 @@ namespace fragment
 	};
 
 	Result parse(const std::string& source, Kind kind, const Prefixes& prefixes);
+	Result parse(const std::string& source, Kind kind, const Prefixes& prefixes, const std::string& entryName);
 }

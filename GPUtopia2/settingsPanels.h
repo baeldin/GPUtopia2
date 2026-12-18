@@ -10,11 +10,12 @@
 // only displayed when all selected layers share the same fragment, and edits
 // apply to every selected layer.
 
+struct AppState;
 struct FractalLayer;
 struct ParamExplorerState;
 
 // Each returns true when its window (or a child) currently has focus.
-bool formulaSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer);
-bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer);
-bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer);
-bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer);
+bool formulaSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer, AppState* app = nullptr);
+bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer, AppState* app = nullptr);
+bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer, AppState* app = nullptr);
+bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer, AppState* app = nullptr);

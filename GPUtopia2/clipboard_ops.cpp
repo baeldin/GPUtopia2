@@ -48,12 +48,15 @@ namespace clipboardOps
 	}
 
 	json serializeColoring(const std::string& fragmentFile, const parameterMaps& params,
-		const float gradientShift, const int transferFunction, const color& solidColor)
+		const float gradientShift, const int transferFunction, const color& solidColor,
+		const std::string& fragmentEntry)
 	{
 		json j;
 		j["format"] = kFormatColoring;
 		j["version"] = 1;
 		j["fragmentFile"] = fragmentFile;
+		if (!fragmentEntry.empty())
+			j["fragmentEntry"] = fragmentEntry;
 		j["params"] = params;
 		j["gradientShift"] = Gradient::normalizeShift(gradientShift);
 		j["transferFunction"] = sanitizeColorTransferFunction(transferFunction);
@@ -67,6 +70,8 @@ namespace clipboardOps
 		j["format"] = kFormatFormula;
 		j["version"] = 1;
 		j["fragmentFile"] = cf.fractalCLFragmentFile;
+		if (!cf.fractalCLFragmentEntry.empty())
+			j["fragmentEntry"] = cf.fractalCLFragmentEntry;
 		j["params"] = cf.params.fractalParameterMaps;
 		j["bailout"] = cf.bailout;
 		j["useDouble"] = cf.useDouble;
@@ -311,13 +316,16 @@ namespace clipboardOps
 		if (classifyJson(j) != ContentKind::FractalFormula)
 			throw std::runtime_error("Clipboard does not hold a fractal formula.");
 		const std::string file = j.at("fragmentFile").get<std::string>();
+		const std::string entry = j.value("fragmentEntry", std::string());
 		const parameterMaps params = j.at("params").get<parameterMaps>();
 		const float bailout = j.value("bailout", L.cf.bailout);
 		const bool useDouble = j.value("useDouble", L.cf.useDouble);
 
 		L.cf.fractalCLFragmentFile = file;
+		L.cf.fractalCLFragmentEntry = entry;
 		L.cf.params.fractalParameterMaps = params;
 		L.cf.paramsFractalFile = file;
+		L.cf.paramsFractalEntry = entry;
 		L.cf.bailout = bailout;
 		L.cf.useDouble = useDouble;
 		L.markChanged(Change::Code);
@@ -328,6 +336,7 @@ namespace clipboardOps
 		if (classifyJson(j) != ContentKind::ColoringAlgorithm)
 			throw std::runtime_error("Clipboard does not hold a coloring algorithm.");
 		const std::string file = j.at("fragmentFile").get<std::string>();
+		const std::string entry = j.value("fragmentEntry", std::string());
 		const parameterMaps params = j.at("params").get<parameterMaps>();
 		const float gradientShift = Gradient::normalizeShift(j.value("gradientShift", 0.f));
 		const int transferFunction = sanitizeColorTransferFunction(
@@ -339,8 +348,10 @@ namespace clipboardOps
 		if (isInside)
 		{
 			L.cf.insideColoringCLFragmentFile = file;
+			L.cf.insideColoringCLFragmentEntry = entry;
 			L.cf.params.insideColoringParameterMaps = params;
 			L.cf.paramsInsideFile = file;
+			L.cf.paramsInsideEntry = entry;
 			L.cf.insideGradientShift = gradientShift;
 			L.cf.insideTransferFunction = transferFunction;
 			L.cf.insideSolidColor = solidColor;
@@ -348,8 +359,10 @@ namespace clipboardOps
 		else
 		{
 			L.cf.outsideColoringCLFragmentFile = file;
+			L.cf.outsideColoringCLFragmentEntry = entry;
 			L.cf.params.outsideColoringParameterMaps = params;
 			L.cf.paramsOutsideFile = file;
+			L.cf.paramsOutsideEntry = entry;
 			L.cf.outsideGradientShift = gradientShift;
 			L.cf.outsideTransferFunction = transferFunction;
 			L.cf.outsideSolidColor = solidColor;
@@ -363,6 +376,7 @@ namespace clipboardOps
 			throw std::runtime_error("Clipboard does not hold a mapping.");
 		MappingSlot slot = j.at("mapping").get<MappingSlot>();
 		slot.paramsFile = slot.fragmentFile;
+		slot.paramsEntry = slot.fragmentEntry;
 
 		const int n = static_cast<int>(L.cf.mappings.size());
 		const int insertPos = (L.selectedMapping >= 0 && L.selectedMapping < n)
@@ -535,11 +549,13 @@ namespace clipboardOps
 		case FocusPanel::InsideColoring:
 			return CopyStringToClipboard(
 				serializeColoring(L.cf.insideColoringCLFragmentFile, L.cf.params.insideColoringParameterMaps,
-					L.cf.insideGradientShift, L.cf.insideTransferFunction, L.cf.insideSolidColor).dump(4));
+					L.cf.insideGradientShift, L.cf.insideTransferFunction, L.cf.insideSolidColor,
+					L.cf.insideColoringCLFragmentEntry).dump(4));
 		case FocusPanel::OutsideColoring:
 			return CopyStringToClipboard(
 				serializeColoring(L.cf.outsideColoringCLFragmentFile, L.cf.params.outsideColoringParameterMaps,
-					L.cf.outsideGradientShift, L.cf.outsideTransferFunction, L.cf.outsideSolidColor).dump(4));
+					L.cf.outsideGradientShift, L.cf.outsideTransferFunction, L.cf.outsideSolidColor,
+					L.cf.outsideColoringCLFragmentEntry).dump(4));
 		case FocusPanel::Mapping:
 			return copyMapping(L.cf.mappings[L.selectedMapping]);
 		case FocusPanel::Gradient:

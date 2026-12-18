@@ -9,6 +9,7 @@
 #include "app_state.h"
 #include "cl_error_window.h"
 #include "compositor.h"
+#include "element_browser.h"
 #include "fileOperations.h"
 #include "flameRenderSettings.h"
 #include "gradientWindow.h"
@@ -133,15 +134,16 @@ namespace
 		FractalLayer& L = app.active();
 		const std::vector<FractalLayer*>& selected = app.frameSelectedLayers;
 		paramExplorer::beginPanels(app);
-		focus.note(formulaSettingsWindow(selected, app.paramExplorer), FocusPanel::Formula);
-		focus.note(outsideSettingsWindow(selected, app.paramExplorer), FocusPanel::OutsideColoring);
-		focus.note(insideSettingsWindow(selected, app.paramExplorer), FocusPanel::InsideColoring);
-		focus.note(mappingSettingsWindow(selected, app.paramExplorer), FocusPanel::Mapping);
+		focus.note(formulaSettingsWindow(selected, app.paramExplorer, &app), FocusPanel::Formula);
+		focus.note(outsideSettingsWindow(selected, app.paramExplorer, &app), FocusPanel::OutsideColoring);
+		focus.note(insideSettingsWindow(selected, app.paramExplorer, &app), FocusPanel::InsideColoring);
+		focus.note(mappingSettingsWindow(selected, app.paramExplorer, &app), FocusPanel::Mapping);
 		focus.note(imageSettingsWindow(app), FocusPanel::None);
 		focus.note(flameRenderSettingsWindow(selected), FocusPanel::None);
 		focus.note(infoWindow(app, font_mono), FocusPanel::None);
 		focus.note(gradientWindow(app), FocusPanel::Gradient);
 		focus.note(gradientBrowser::drawBrowserWindow(app), FocusPanel::Gradient);
+		focus.note(elementBrowser::drawBrowserWindow(app), FocusPanel::None);
 		focus.note(layers::drawLayerWindow(app), FocusPanel::Layers);
 		focus.note(paramExplorer::drawExplorerWindow(app), FocusPanel::None);
 	}
@@ -191,6 +193,9 @@ namespace
 			hint.needsImmediateNextFrame = true;
 
 		if (app.gradientBrowser.focusWindow || app.gradientBrowser.texturesDirty)
+			hint.needsImmediateNextFrame = true;
+
+		if (app.elementBrowser.focusWindow || app.elementBrowser.anyTextureDirty || app.elementBrowser.collectionModalOpen)
 			hint.needsImmediateNextFrame = true;
 
 		if (app.viewportNeedsRefresh)

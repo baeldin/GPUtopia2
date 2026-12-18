@@ -220,6 +220,7 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 	}
 	case GpuJob::Kind::CompileFractal:
 	{
+		if (cancelled()) { result.cancelled = true; break; }
 		clLayerState& ls = layers[job.layer];
 		ls.fractalKernel.errors.reset();
 		ls.fractalKernel.buildLog.clear();

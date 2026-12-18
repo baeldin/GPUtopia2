@@ -137,3 +137,39 @@ the top level. Their names are renamed like variables (`fFunc_…` for
 functions, `fVar_…` for constants) and can be used from all sections of the
 same fragment. Preprocessor lines (`#define`, with `\` continuations) are
 allowed.
+
+## Multi-entry fragment files
+
+A single `.cl` file may also hold multiple formulas, colorings, or mappings
+using Ultra Fractal-style brace blocks (`EntryName { ... }` or
+`"Entry Name" { ... }`):
+
+```c
+Mandelbrot {
+__parameters:
+complex parameter exponent = (2., 0.);
+__init:
+    complex z = z0;
+__loop:
+    z = cpow(z, @exponent) + z0;
+__bailout:
+    bailedOut = (dot(z, z) > bailout);
+}
+
+"Burning Ship" {
+__parameters:
+complex parameter exponent = (2., 0.);
+__init:
+    complex z = z0;
+__loop:
+    z = cpow(cabs(z), @exponent) + z0;
+__bailout:
+    bailedOut = (dot(z, z) > bailout);
+}
+```
+
+Plain single-entry files (starting directly with `__parameters:`) remain
+fully supported. Use the **Browser** window (`File -> Browse...` or the
+`Browse...` button in the Formula, Outside, Inside, and Mapping panels) to
+explore single- and multi-entry `.cl` files and `.clf` parameter collections
+with live fractal previews.

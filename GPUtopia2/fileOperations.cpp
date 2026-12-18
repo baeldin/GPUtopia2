@@ -1,4 +1,5 @@
 #include "fileOperations.h"
+#include "element_browser.h"
 #include "history.h"
 #include "selectFile.h"
 
@@ -57,23 +58,19 @@ bool saveCLFToPath(AppState& app, const std::string& path)
 
 namespace
 {
-	// Ask for a .clf and read it as a layer stack; false if cancelled or
-	// unreadable (the user has been told why).
-	bool readCLF(StackSnapshot& stack, const char* what)
+	// Ask for a .clf and read it as either a single layer stack or a multi-entry
+	// parameter collection; returns false if cancelled or unreadable.
+	bool readCLFFile(std::string& outPath, stackFile::ParameterFileResult& outResult, const char* what)
 	{
-		std::string path;
 		bool success = false;
-		openFileDialog(path, success, "clf", "GPUtopia Fractals (*.clf)");
+		openFileDialog(outPath, success, "clf", "GPUtopia Fractals (*.clf)");
 		if (!success)
 			return false;
-		std::ifstream inFile(path);
-		std::stringstream strStream;
-		strStream << inFile.rdbuf();
 		try {
-			stack = stackFile::fromJson(json::parse(strStream.str()), getFileFromPath(path));
+			outResult = stackFile::loadParameterFile(outPath);
 		}
 		catch (const std::exception& e) {
-			showErrorMessage(what, "Could not read " + path + ":\n" + e.what());
+			showErrorMessage(what, "Could not read " + outPath + ":\n" + e.what());
 			return false;
 		}
 		return true;
@@ -87,16 +84,36 @@ void newCLF(AppState& app)
 
 void openCLF(AppState& app)
 {
-	StackSnapshot stack;
-	if (readCLF(stack, "Open fractal"))
-		stackFile::requestReplace(app, std::move(stack), true);
+	std::string path;
+	stackFile::ParameterFileResult res;
+	if (!readCLFFile(path, res, "Open fractal"))
+		return;
+	if (res.isCollection && res.entries.size() > 1)
+	{
+		elementBrowser::openOnFile(app, BrowserCategory::Parameters, path,
+			BrowserMappingAction::Add, BrowserParameterAction::Open);
+	}
+	else if (!res.entries.empty())
+	{
+		stackFile::requestReplace(app, std::move(res.entries[0].stack), true);
+	}
 }
 
 void importCLF(AppState& app)
 {
-	StackSnapshot stack;
-	if (readCLF(stack, "Import as layer"))
-		stackFile::requestImport(app, std::move(stack));
+	std::string path;
+	stackFile::ParameterFileResult res;
+	if (!readCLFFile(path, res, "Import as layer"))
+		return;
+	if (res.isCollection && res.entries.size() > 1)
+	{
+		elementBrowser::openOnFile(app, BrowserCategory::Parameters, path,
+			BrowserMappingAction::Add, BrowserParameterAction::ImportAsLayer);
+	}
+	else if (!res.entries.empty())
+	{
+		stackFile::requestImport(app, std::move(res.entries[0].stack));
+	}
 }
 
 bool saveCLF(AppState& app)

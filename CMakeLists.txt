@@ -45,6 +45,7 @@ set(CORE_SOURCES
     GPUtopia2/clipboard_ops.cpp
     GPUtopia2/color.cpp
     GPUtopia2/cubic_spline.cpp
+    GPUtopia2/element_browser.cpp
     GPUtopia2/fileOperations.cpp
     GPUtopia2/flameRenderSettings.cpp
     GPUtopia2/settingsPanels.cpp
@@ -263,6 +264,12 @@ if(GPUTOPIA2_BUILD_TESTS)
     add_executable(param_reset_test tests/param_reset_test.cpp)
     target_link_libraries(param_reset_test PRIVATE GPUtopia2Core)
     add_test(NAME param_reset COMMAND param_reset_test
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2)
+
+    # Multi-entry .cl fragments, .clf parameter collections, and element browser tests (needs no GPU)
+    add_executable(multi_formula_browser_test tests/multi_formula_browser_test.cpp)
+    target_link_libraries(multi_formula_browser_test PRIVATE GPUtopia2Core)
+    add_test(NAME multi_formula_browser COMMAND multi_formula_browser_test
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2)
 
     add_custom_target(update-fragment-goldens
