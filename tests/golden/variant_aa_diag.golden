@@ -90,6 +90,9 @@
 //@__DOUBLE
 //@__MODE
 //@__LANE_REFILL
+#if defined(FLAME) && defined(FLAME_ACCUM_UINT64)
+#pragma OPENCL EXTENSION cl_khr_int64_base_atomics : enable
+#endif
 #ifdef USE_DOUBLE
 typedef double real;
 typedef double2 real2;
@@ -102,12 +105,12 @@ typedef float4 real4;
 // Fast hardware FP32 transcendentals (0 branches): avoids OpenCL's ~150-instruction
 // Payne-Hanek software trig and IEEE sqrt refinement in FP32 kernels while leaving
 // FP64 mode untouched.
-inline float __attribute__((overloadable)) _fast_sincos_f(const float x, float* c)
+inline float __attribute__((overloadable)) _fast_sincos_f(const float x, __private float* c)
 {
     *c = native_cos(x);
     return native_sin(x);
 }
-inline float2 __attribute__((overloadable)) _fast_sincos_f(const float2 x, float2* c)
+inline float2 __attribute__((overloadable)) _fast_sincos_f(const float2 x, __private float2* c)
 {
     *c = native_cos(x);
     return native_sin(x);
@@ -177,7 +180,11 @@ __kernel void computeLoop(
     const int nColors,                 // 6:  colors in gradient
     __constant const float4* gradient, // 7:  pre-linearized premultiplied gradient in [0, 1]
 #ifdef FLAME
-    __global atomic_uint* colorsRGBA,  // 8:  output RGBA (256x fixed-point)
+#ifdef FLAME_ACCUM_UINT64
+    __global ulong* colorsRGBA,        // 8:  output RGBA (65536x fixed-point)
+#else
+    __global uint* colorsRGBA,         // 8:  output RGBA (256x fixed-point)
+#endif
 #else
     __global float* colorsRGBA,        // 8:  output RGBA (premultiplied linear float)
 #endif
@@ -259,9 +266,9 @@ __kernel void computeLoop(
     // owns a slice of this band's sample-items and refills finished lanes via
     // on-chip LDS atomics, eliminating SIMT idle time when trapped interior
     // orbits share a wave with fast-escaping orbits.
-    __local atomic_uint wgNext;
+    __local uint wgNext;
     if (get_local_id(0) == 0)
-        atomic_init(&wgNext, 0u);
+        wgNext = 0u;
     barrier(CLK_LOCAL_MEM_FENCE);
 
     const ulong bandSlots = (ulong)(band_info.y << 3) * (ulong)image_size.x;
@@ -309,7 +316,7 @@ __kernel void computeLoop(
             {
                 while (true)
                 {
-                    const uint localIdx = atomic_fetch_add_explicit(&wgNext, 1u, memory_order_relaxed, memory_scope_work_group);
+                    const uint localIdx = atomic_add(&wgNext, 1u);
                     if (localIdx >= groupCount)
                         break;
                     const ulong chunkIdx = groupStart + (ulong)localIdx;

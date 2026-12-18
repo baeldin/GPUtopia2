@@ -15,6 +15,10 @@ void clCore::setContext()
     }
     this->device = all_devices[0];
     std::cout << "Using device: " << this->device.getInfo<CL_DEVICE_NAME>() << "\n";
+    const std::string exts = this->device.getInfo<CL_DEVICE_EXTENSIONS>();
+    this->supportsInt64Atomics =
+        (exts.find("cl_khr_int64_base_atomics") != std::string::npos);
+    std::cout << "64-bit integer atomics: " << (this->supportsInt64Atomics ? "enabled" : "unavailable (using 32-bit fallback)") << "\n";
     cl_int err_context;
     cl::Context ctx(this->device, nullptr, nullptr, nullptr, &err_context);
     std::cout << "Context creation error code: " << err_context << "\n";
@@ -139,8 +143,10 @@ cl_int clCore::compileNewKernel(clKernelContainer& kc, const std::string& fullCL
     // Avoid -cl-finite-math-only (and thus -cl-fast-relaxed-math) because
     // diverging orbits can produce Inf/NaN before bailout.
     std::string buildOpts = useDouble
-        ? "-cl-std=CL2.0 -cl-unsafe-math-optimizations -cl-denorms-are-zero"
-        : "-cl-std=CL2.0 -cl-unsafe-math-optimizations -cl-denorms-are-zero -cl-single-precision-constant";
+        ? "-cl-std=CL1.2 -cl-unsafe-math-optimizations -cl-denorms-are-zero"
+        : "-cl-std=CL1.2 -cl-unsafe-math-optimizations -cl-denorms-are-zero -cl-single-precision-constant";
+    if (this->supportsInt64Atomics)
+        buildOpts += " -DFLAME_ACCUM_UINT64";
     buildOpts += extraFlags;
     kc.errors.compileError = kc.program.build({ this->device }, buildOpts.c_str());
     if (kc.errors.compileError != CL_SUCCESS) {
@@ -171,6 +177,7 @@ void clCore::releaseLayerBuffers(clLayerState& ls) const
     ls.pinnedReadbackBuffer = cl::Buffer();
     ls.imgHalfBuffer = cl::Buffer();
     ls.imgIntRGBABuffer = cl::Buffer();
+    ls.accumBufferBytes = 0;
     ls.currentRenderSize = 0;
 }
 
@@ -178,13 +185,19 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
 {
     const int pixelCount = cf.image.size.x * cf.image.size.y;
     cl_int err;
-    // (Re)allocate the per-pixel buffers only when the image size changed;
-    // the accumulation buffer is cleared on the device for every new render.
+    const size_t accumElemSize = (cf.mode >= 1 && this->supportsInt64Atomics)
+        ? sizeof(cl_ulong)
+        : sizeof(cl_uint);
+    const size_t accumBytes = 4 * accumElemSize * static_cast<size_t>(pixelCount);
+    // (Re)allocate the per-pixel buffers only when the image size or
+    // accumulation element width changed; the accumulation buffer is cleared
+    // on the device for every new render.
     if (pixelCount != ls.currentRenderSize)
     {
         releaseLayerBuffers(ls);
         ls.currentRenderSize = pixelCount;
-        ls.imgIntRGBABuffer = cl::Buffer(this->context, CL_MEM_READ_WRITE, 4 * sizeof(cl_int) * pixelCount, nullptr, &err);
+        ls.imgIntRGBABuffer = cl::Buffer(this->context, CL_MEM_READ_WRITE, accumBytes, nullptr, &err);
+        ls.accumBufferBytes = accumBytes;
         checkError(err, "Creating accumulation buffer", cf.verbosity);
         const size_t halfBytes = sizeof(HalfColor) * static_cast<size_t>(pixelCount);
         ls.imgHalfBuffer = cl::Buffer(this->context, CL_MEM_WRITE_ONLY, halfBytes, nullptr, &err);
@@ -198,7 +211,13 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
             if (err != CL_SUCCESS) ls.pinnedReadbackPtr = nullptr;
         }
     }
-    err = this->queue.enqueueFillBuffer(ls.imgIntRGBABuffer, cl_int(0), 0, 4 * sizeof(cl_int) * pixelCount);
+    else if (accumBytes != ls.accumBufferBytes)
+    {
+        ls.imgIntRGBABuffer = cl::Buffer(this->context, CL_MEM_READ_WRITE, accumBytes, nullptr, &err);
+        ls.accumBufferBytes = accumBytes;
+        checkError(err, "Resizing accumulation buffer", cf.verbosity);
+    }
+    err = this->queue.enqueueFillBuffer(ls.imgIntRGBABuffer, cl_uint(0), 0, accumBytes);
     checkError(err, "Clearing accumulation buffer", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::IMAGE_SIZE), cf.image.size, "image_size", cf.verbosity);
     if (cf.useDouble)
@@ -221,10 +240,10 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
     // Reuse the device gradient buffer and only upload when the gradient changes.
     // Pre-convert from sRGB to premultiplied linear light in [0, 1] on the host
     // so getColor() avoids per-lookup pow() calls on the GPU (flame mode scales
-    // to 256x fixed-point inside toColor4(), while escape-time accumulates
-    // full-precision floats). Each segment stores its start (i+) and end
-    // ((i+1)-) color as an adjacent pair so coincident nodes produce an exact
-    // step discontinuity without any blend bleed.
+    // to 65536x/256x fixed-point inside toColor4(), while escape-time
+    // accumulates full-precision floats). Each segment stores its start (i+)
+    // and end ((i+1)-) color as an adjacent pair so coincident nodes produce an
+    // exact step discontinuity without any blend bleed.
     if (!ls.gradientBuffer() ||
         ls.uploadedGradient != cf.gradient.fineColors ||
         ls.uploadedGradientEnd != cf.gradient.fineColorsEnd)

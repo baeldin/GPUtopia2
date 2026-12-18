@@ -113,6 +113,7 @@ struct clLayerState {
     // Backing store kept alive for async enqueueWriteBuffer into gradientBuffer.
     std::vector<cl_float4> linearGradientStaging;
     cl::Buffer imgIntRGBABuffer;
+    size_t accumBufferBytes = 0;
     cl::Buffer imgHalfBuffer;
     // Pinned host staging buffer (CL_MEM_ALLOC_HOST_PTR) kept mapped across
     // readbacks so GPU->CPU DMA avoids driver bounce copies and page faults.
@@ -151,6 +152,7 @@ public:
     // two queues lets one band start while the previous one is finishing.
     cl::CommandQueue secondQueue;
     cl_int queueError = CL_SUCCESS;
+    bool supportsInt64Atomics = false;
 
     clCore()
     {

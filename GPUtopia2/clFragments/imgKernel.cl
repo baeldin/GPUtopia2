@@ -10,7 +10,11 @@ float safePow(const float x, const float p)
 
 __constant float a = 1.f / 12.92f;
 __constant float b = 1.f / 1.055f;
-__constant float inv256 = 1.f / 256.f;
+#ifdef FLAME_ACCUM_UINT64
+__constant float invFlameScale = 1.f / 65536.f;
+#else
+__constant float invFlameScale = 1.f / 256.f;
+#endif
 __constant float invGamma = 1.f / 2.4f;
 
 float fsRGBtoLinear(const float x) {
@@ -38,7 +42,7 @@ float applyGammaCurve(const float x, const float invGammaVal, const float gammaT
 }
 
 __kernel void imgProcessing(
-    __global const int4* inColorsRGBA, // 0 accumulated RGBA (float4 bit-pattern for escape time, 256x int4 for flame)
+    __global const uint4* inColorsRGBA, // 0 accumulated RGBA (float4 bit-pattern for escape time, fixed-point uint4/ulong4 for flame)
     const int inColorsDensityScale,    // 1 sample-count density normalization for flames
     __global half* outColors,          // 2 output half4 (RGBA16F) linear colors
     const int3 sampling,               // 3 sampling info
@@ -75,7 +79,12 @@ __kernel void imgProcessing(
     }
     else if (mode >= 1) // flame / flame gaussian - log density
     {
-        const float4 acc = inv256 * convert_float4(inColorsRGBA[i]);
+#ifdef FLAME_ACCUM_UINT64
+        const __global ulong4* inColorsU64 = (const __global ulong4*)inColorsRGBA;
+        const float4 acc = invFlameScale * convert_float4(inColorsU64[i]);
+#else
+        const float4 acc = invFlameScale * convert_float4(inColorsRGBA[i]);
+#endif
         // A pixel no orbit point landed on (or non-positive brightness): nothing to show.
         if (acc.w <= 0.f || brightness <= 0.f)
         {

@@ -51,15 +51,28 @@ int4 toIntColor(const float4 color)
 }
 
 #ifdef FLAME
-typedef int4 color4;
+typedef uint4 color4;
+#ifdef FLAME_ACCUM_UINT64
 color4 toColor4(const float4 color)
 {
-	return (int4)(
-		(int)(256.f * color.x),
-		(int)(256.f * color.y),
-		(int)(256.f * color.z),
-		(int)(256.f * color.w));
+	const float4 c = fmax(color, 0.f);
+	return (uint4)(
+		(uint)(65536.f * c.x + 0.5f),
+		(uint)(65536.f * c.y + 0.5f),
+		(uint)(65536.f * c.z + 0.5f),
+		(uint)(65536.f * c.w + 0.5f));
 }
+#else
+color4 toColor4(const float4 color)
+{
+	const float4 c = fmax(color, 0.f);
+	return (uint4)(
+		(uint)(256.f * c.x + 0.5f),
+		(uint)(256.f * c.y + 0.5f),
+		(uint)(256.f * c.z + 0.5f),
+		(uint)(256.f * c.w + 0.5f));
+}
+#endif
 #else
 typedef float4 color4;
 color4 toColor4(const float4 color)
@@ -135,13 +148,25 @@ color4 getColorMapped(__constant const float4* colors, const float idxIn, const 
 }
 
 #ifdef FLAME
-void setColor(__global atomic_uint* colorsRGBA, const color4 col, const int pixelIndex)
+#ifdef FLAME_ACCUM_UINT64
+void setColor(__global ulong* colorsRGBA, const color4 col, const int pixelIndex)
 {
-	atomic_fetch_add_explicit(&colorsRGBA[4 * pixelIndex    ], col.x, memory_order_relaxed, memory_scope_device); // , memory_scope_device);
-	atomic_fetch_add_explicit(&colorsRGBA[4 * pixelIndex + 1], col.y, memory_order_relaxed, memory_scope_device);
-	atomic_fetch_add_explicit(&colorsRGBA[4 * pixelIndex + 2], col.z, memory_order_relaxed, memory_scope_device);
-	atomic_fetch_add_explicit(&colorsRGBA[4 * pixelIndex + 3], col.w, memory_order_relaxed, memory_scope_device);
+	const ulong base = 4ul * (ulong)(uint)pixelIndex;
+	atom_add(&colorsRGBA[base    ], (ulong)col.x);
+	atom_add(&colorsRGBA[base + 1], (ulong)col.y);
+	atom_add(&colorsRGBA[base + 2], (ulong)col.z);
+	atom_add(&colorsRGBA[base + 3], (ulong)col.w);
 }
+#else
+void setColor(__global uint* colorsRGBA, const color4 col, const int pixelIndex)
+{
+	const uint base = 4u * (uint)pixelIndex;
+	atomic_add(&colorsRGBA[base    ], col.x);
+	atomic_add(&colorsRGBA[base + 1], col.y);
+	atomic_add(&colorsRGBA[base + 2], col.z);
+	atomic_add(&colorsRGBA[base + 3], col.w);
+}
+#endif
 #else
 void setColor(__global float* colorsRGBA, const color4 col, const int pixelIndex)
 {
