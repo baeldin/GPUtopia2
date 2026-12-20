@@ -55,9 +55,10 @@ One parameter per line, ending with `;`:
 | Type | Default | Shown as |
 |---|---|---|
 | `int` | an integer: `100` | drag field |
+| `bool` | `true`, `false`, `1` or `0` | check box |
 | `real` (`float` and `double` mean the same) | a number: `0.5`, `.1f`, `2.` | number field |
 | `complex` | `(re, im)`: `(2., 0.)` | two number fields |
-| `enum` | the index of the default label, then the labels in braces: `0 {Square, Cube, Power}` | drop-down |
+| `enum` | the index of the default label, then the labels in braces: `0 {Square, Cube, Power}` (a 2-label `{False, True}` enum also renders as a check box) | drop-down |
 | `func` | a built-in function name (optional trailing `()`): `sqr`, `sin`, `ident` | drop-down of 29 functions |
 
 The built-in functions available for `func` parameters are:

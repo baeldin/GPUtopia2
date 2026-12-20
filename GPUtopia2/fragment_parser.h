@@ -85,7 +85,9 @@ namespace fragment
 		std::string function;
 	};
 
-	enum class ParameterType { Int, Real, Complex, Enum, Func };
+	enum class ParameterType { Int, Bool, Real, Complex, Enum, Func };
+
+	const char* parameterTypeName(ParameterType type);
 
 	// Built-in functions selectable by `func` parameters. Indices match the
 	// `_GPUTOPIA_CFN_<id>` / `_GPUTOPIA_RFN_<id>` dispatch tables in complex.cl.

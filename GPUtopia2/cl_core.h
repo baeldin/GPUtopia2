@@ -245,6 +245,23 @@ public:
         }
     }
 
+    inline void setMapOfArgs(cl::Kernel& currentKernel, const std::map<std::string, std::pair<bool, int>>& map, int argOffset, const int verbosity = 99)
+    {
+        cl_int err = CL_SUCCESS;
+        for (auto const& [key, val] : map)
+        {
+            const cl_int intVal = val.first ? 1 : 0;
+            if (verbosity >= 1)
+                std::cout << "Setting kernel argument " << key << " at position " << val.second << " with value " << intVal << std::endl;
+            const uint32_t currentArgumentIndex = val.second + argOffset;
+            err = setKernelArg(currentKernel, currentArgumentIndex, intVal, key.c_str(), verbosity);
+            if (err != CL_SUCCESS)
+            {
+                std::cout << "Failed to add kernel argument " << key << " at position " << val.second << "!\n";
+            }
+        }
+    }
+
     inline void setMapOfArgs(cl::Kernel& currentKernel, const std::map<std::string, std::pair<enumParameter, int>>& map, int argOffset, const int verbosity = 99)
     {
         cl_int err = CL_SUCCESS;

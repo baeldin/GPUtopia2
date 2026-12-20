@@ -708,6 +708,120 @@ namespace
 		jLegacy["blueNoiseDither"] = false;
 		CHECK(stackFile::fromJson(jLegacy, "test").blueNoiseDither == false);
 	}
+
+	void testBoolParameterAndBooleanEnumCheckbox()
+	{
+		const fragment::Prefixes pfx{ "fPar_", "fVar_", "fFunc_" };
+
+		// Native bool parameter parsing: true, false, 1, 0
+		const std::string src = R"(
+__parameters:
+bool parameter flagA = true;
+bool parameter flagB = false;
+bool parameter flagC = 1;
+bool parameter flagD = 0;
+__init:
+    complex z = z0;
+__loop:
+    if (@flagA && !@flagB)
+        z = cmul(z, z) + z0;
+__bailout:
+    bailedOut = (dot(z, z) > bailout);
+)";
+		const fragment::Result r = fragment::parse(src, fragment::Kind::Formula, pfx);
+		CHECK(r.status == fragment::Ok);
+		CHECK(r.parameters.size() == 4);
+		CHECK(r.parameters[0].type == fragment::ParameterType::Bool && r.parameters[0].integer == 1);
+		CHECK(r.parameters[1].type == fragment::ParameterType::Bool && r.parameters[1].integer == 0);
+		CHECK(r.parameters[2].type == fragment::ParameterType::Bool && r.parameters[2].integer == 1);
+		CHECK(r.parameters[3].type == fragment::ParameterType::Bool && r.parameters[3].integer == 0);
+
+		// Invalid bool defaults fail with InvalidParameter
+		const std::string badNum = R"(
+__parameters:
+bool parameter bad = 2;
+__init:
+    complex z = z0;
+__loop:
+    z = z + z0;
+__bailout:
+    bailedOut = (dot(z, z) > bailout);
+)";
+		CHECK(fragment::parse(badNum, fragment::Kind::Formula, pfx).status == fragment::InvalidParameter);
+
+		const std::string badIdent = R"(
+__parameters:
+bool parameter bad = maybe;
+__init:
+    complex z = z0;
+__loop:
+    z = z + z0;
+__bailout:
+    bailedOut = (dot(z, z) > bailout);
+)";
+		CHECK(fragment::parse(badIdent, fragment::Kind::Formula, pfx).status == fragment::InvalidParameter);
+
+		// makeCLCode + buildSpecializationFlags on bool_parameter.cl
+		clFractal cf;
+		cf.fractalCLFragmentFile = "../tests/fragments/bool_parameter.cl";
+		CHECK(cf.makeCLCode(NEW_FILES));
+		CHECK(cf.params.fractalParameterMaps.boolParameters.count("smooth") == 1);
+		CHECK(cf.params.fractalParameterMaps.boolParameters.at("smooth").first == true);
+		CHECK(cf.fullCLcode.find("const int fPar_smooth_arg") != std::string::npos);
+		CHECK(cf.fullCLcode.find("const bool fPar_smooth = (SPEC_fPar_smooth != 0);") != std::string::npos);
+		CHECK(buildSpecializationFlags(cf).find("-DSPEC_fPar_smooth=1") != std::string::npos);
+		cf.params.fractalParameterMaps.boolParameters.at("smooth").first = false;
+		CHECK(buildSpecializationFlags(cf).find("-DSPEC_fPar_smooth=0") != std::string::npos);
+
+		// isBooleanEnumLabels detection
+		int trueIdx = -1;
+		CHECK(isBooleanEnumLabels({ "False", "True" }, trueIdx) && trueIdx == 1);
+		CHECK(isBooleanEnumLabels({ "false", "true" }, trueIdx) && trueIdx == 1);
+		CHECK(isBooleanEnumLabels({ "True", "False" }, trueIdx) && trueIdx == 0);
+		CHECK(isBooleanEnumLabels({ "TRUE", "FALSE" }, trueIdx) && trueIdx == 0);
+		CHECK(!isBooleanEnumLabels({ "No", "Yes" }, trueIdx));
+		CHECK(!isBooleanEnumLabels({ "Off", "On" }, trueIdx));
+		CHECK(!isBooleanEnumLabels({ "False", "True", "Auto" }, trueIdx));
+
+		// UI test: both native bool parameter and {False, True} enum render as checkboxes
+		// and toggle on single click in formulaSettingsWindow.
+		FractalLayer L;
+		L.id = 42;
+		L.needsStartup = false;
+		L.cf.fractalCLFragmentFile = "../tests/fragments/bool_parameter.cl";
+		CHECK(L.cf.makeCLCode(NEW_FILES));
+		// Also attach a {False, True} enum parameter (as produced by converted UF formulas)
+		L.cf.params.fractalParameterMaps.enumParameters["ufFlag"] = {
+			enumParameter{ 0, { "False", "True" } }, 99
+		};
+		L.cf.defaultParams.fractalParameterMaps.enumParameters["ufFlag"] = {
+			enumParameter{ 0, { "False", "True" } }, 99
+		};
+
+		ParamExplorerState explorer;
+		std::vector<FractalLayer*> selected = { &L };
+		ImGuiHarness h;
+		auto draw = [&]() {
+			ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(500, 700), ImGuiCond_Always);
+			formulaSettingsWindow(selected, explorer);
+		};
+		h.settle(draw);
+
+		ImVec2 smoothPt, smoothLblPt, ufFlagPt, ufFlagLblPt;
+		CHECK(findWidgetFrameCenter(h, "Formulas", "smooth", smoothPt, smoothLblPt, draw));
+		CHECK(findWidgetFrameCenter(h, "Formulas", "ufFlag", ufFlagPt, ufFlagLblPt, draw));
+
+		// Single click toggles native bool from true -> false
+		h.step(smoothPt, true, false, draw);
+		h.step(smoothPt, false, false, draw);
+		CHECK(L.cf.params.fractalParameterMaps.boolParameters.at("smooth").first == false);
+
+		// Single click toggles {False, True} enum from 0 (False) -> 1 (True)
+		h.step(ufFlagPt, true, false, draw);
+		h.step(ufFlagPt, false, false, draw);
+		CHECK(L.cf.params.fractalParameterMaps.enumParameters.at("ufFlag").first.value == 1);
+	}
 }
 
 int main()
@@ -720,6 +834,7 @@ int main()
 
 	testDefaultCaptureAndHelpers();
 	testBlueNoiseDefault();
+	testBoolParameterAndBooleanEnumCheckbox();
 	testFormulaDoubleClickAndResetButton();
 	testColoringDoubleClickAndResetButton();
 	testMappingAndMultiEditDoubleClickAndReset();

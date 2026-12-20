@@ -74,6 +74,16 @@ std::string buildSpecializationFlags(const clFractal& cf)
             flags += std::to_string(entry.first.value);
         }
     };
+    auto addBools = [&](const char* prefix, const parameterMapBool& m) {
+        for (const auto& [name, entry] : m)
+        {
+            flags += " -DSPEC_";
+            flags += prefix;
+            flags += name;
+            flags += "=";
+            flags += (entry.first ? "1" : "0");
+        }
+    };
     auto addFuncs = [&](const char* prefix, const parameterMapFunc& m) {
         for (const auto& [name, entry] : m)
         {
@@ -115,6 +125,9 @@ std::string buildSpecializationFlags(const clFractal& cf)
     addEnums("fPar_", cf.params.fractalParameterMaps.enumParameters);
     addEnums("ciPar_", cf.params.insideColoringParameterMaps.enumParameters);
     addEnums("coPar_", cf.params.outsideColoringParameterMaps.enumParameters);
+    addBools("fPar_", cf.params.fractalParameterMaps.boolParameters);
+    addBools("ciPar_", cf.params.insideColoringParameterMaps.boolParameters);
+    addBools("coPar_", cf.params.outsideColoringParameterMaps.boolParameters);
     addFuncs("fPar_", cf.params.fractalParameterMaps.funcParameters);
     addFuncs("ciPar_", cf.params.insideColoringParameterMaps.funcParameters);
     addFuncs("coPar_", cf.params.outsideColoringParameterMaps.funcParameters);
@@ -127,6 +140,7 @@ std::string buildSpecializationFlags(const clFractal& cf)
             continue;
         const std::string prefix = "m" + std::to_string(i) + "Par_";
         addEnums(prefix.c_str(), cf.mappings[i].params.enumParameters);
+        addBools(prefix.c_str(), cf.mappings[i].params.boolParameters);
         addFuncs(prefix.c_str(), cf.mappings[i].params.funcParameters);
         addComplexSpecs(prefix.c_str(), cf.mappings[i].params.complexParameters);
     }
@@ -331,6 +345,9 @@ void clCore::setFractalParameterArgs(clLayerState& ls, const clFractal& cf)
     setMapOfArgs(ls.fractalKernel.kernel, cf.params.fractalParameterMaps.integerParameters, ac, cf.verbosity);
     setMapOfArgs(ls.fractalKernel.kernel, cf.params.insideColoringParameterMaps.integerParameters, ac, cf.verbosity);
     setMapOfArgs(ls.fractalKernel.kernel, cf.params.outsideColoringParameterMaps.integerParameters, ac, cf.verbosity);
+    setMapOfArgs(ls.fractalKernel.kernel, cf.params.fractalParameterMaps.boolParameters, ac, cf.verbosity);
+    setMapOfArgs(ls.fractalKernel.kernel, cf.params.insideColoringParameterMaps.boolParameters, ac, cf.verbosity);
+    setMapOfArgs(ls.fractalKernel.kernel, cf.params.outsideColoringParameterMaps.boolParameters, ac, cf.verbosity);
     setMapOfArgs(ls.fractalKernel.kernel, cf.params.fractalParameterMaps.enumParameters, ac, cf.verbosity);
     setMapOfArgs(ls.fractalKernel.kernel, cf.params.insideColoringParameterMaps.enumParameters, ac, cf.verbosity);
     setMapOfArgs(ls.fractalKernel.kernel, cf.params.outsideColoringParameterMaps.enumParameters, ac, cf.verbosity);
@@ -338,6 +355,7 @@ void clCore::setFractalParameterArgs(clLayerState& ls, const clFractal& cf)
     {
         if (!m.enabled) continue;
         setMapOfArgs(ls.fractalKernel.kernel, m.params.integerParameters, ac, cf.verbosity);
+        setMapOfArgs(ls.fractalKernel.kernel, m.params.boolParameters, ac, cf.verbosity);
         setMapOfArgs(ls.fractalKernel.kernel, m.params.enumParameters, ac, cf.verbosity);
     }
     if (cf.useDouble)

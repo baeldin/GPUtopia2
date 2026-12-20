@@ -1,6 +1,7 @@
 #include "settingsPanels.h"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -326,7 +327,7 @@ namespace
 	}
 
 	// One widget per parameter shared across all selected layers, grouped by
-	// type: int, real, complex, enum, func.
+	// type: int, bool, real, complex, enum, func.
 	// Double-clicking any parameter widget (or its label) resets it to the
 	// default value parsed from the fragment.
 	// In single-layer mode, 1D (int, real) and 2D (complex) parameters pop up a
@@ -396,6 +397,29 @@ namespace
 			{
 				paramExplorer::drawExploreIconButton(explorer, primary,
 					ParamRef{ primary.id, section, ParamKind::Int, key, mappingIndex }, rMin, rMax, active);
+			}
+		}
+
+		for (auto& [key, val] : firstParams->boolParameters)
+		{
+			bool presentInAll = true;
+			std::optional<bool> shared = val.first;
+			for (size_t i = 1; i < selected.size(); ++i)
+			{
+				parameterMaps* pm = paramsGetter(*selected[i]);
+				auto it = pm ? pm->boolParameters.find(key) : firstParams->boolParameters.end();
+				if (!pm || it == pm->boolParameters.end()) { presentInAll = false; break; }
+				if (shared.has_value() && it->second.first != *shared)
+					shared.reset();
+			}
+			if (!presentInAll) continue;
+
+			bool newVal = false;
+			if (multiEdit::checkbox(key.c_str(), shared, newVal))
+			{
+				for (FractalLayer* lp : selected)
+					paramsGetter(*lp)->boolParameters[key].first = newVal;
+				changed = true;
 			}
 		}
 
@@ -564,6 +588,23 @@ namespace
 			}
 			if (!presentInAll) continue;
 
+			int trueIndex = 1;
+			if (isBooleanEnumLabels(val.first.labels, trueIndex))
+			{
+				const std::optional<bool> sharedBool = shared.has_value()
+					? std::optional<bool>(*shared == trueIndex)
+					: std::nullopt;
+				bool newBool = false;
+				if (multiEdit::checkbox(key.c_str(), sharedBool, newBool))
+				{
+					const int mapped = newBool ? trueIndex : (1 - trueIndex);
+					for (FractalLayer* lp : selected)
+						paramsGetter(*lp)->enumParameters[key].first.value = mapped;
+					changed = true;
+				}
+				continue;
+			}
+
 			std::vector<const char*> enumLabels;
 			enumLabels.reserve(val.first.labels.size());
 			for (const auto& label : val.first.labels)
@@ -661,6 +702,30 @@ namespace
 		}
 		return changed;
 	}
+}
+
+bool isBooleanEnumLabels(const std::vector<std::string>& labels, int& trueIndex)
+{
+	if (labels.size() != 2)
+		return false;
+	auto toLower = [](std::string s) {
+		for (char& c : s)
+			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		return s;
+	};
+	const std::string a = toLower(labels[0]);
+	const std::string b = toLower(labels[1]);
+	if (a == "false" && b == "true")
+	{
+		trueIndex = 1;
+		return true;
+	}
+	if (a == "true" && b == "false")
+	{
+		trueIndex = 0;
+		return true;
+	}
+	return false;
 }
 
 bool formulaSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplorerState& explorer, AppState* app)

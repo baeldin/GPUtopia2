@@ -142,6 +142,15 @@ namespace
 			case fragment::ParameterType::Int:
 				maps.integerParameters[p.name] = std::make_pair(p.integer, index);
 				break;
+			case fragment::ParameterType::Bool:
+				maps.boolParameters[p.name] = std::make_pair(p.integer != 0, index);
+				argName = p.kernelName + "_arg";
+				enumSpecializations += "#ifdef SPEC_" + p.kernelName + "\n"
+					"    const bool " + p.kernelName + " = (SPEC_" + p.kernelName + " != 0);\n"
+					"#else\n"
+					"    const bool " + p.kernelName + " = (" + argName + " != 0);\n"
+					"#endif\n";
+				break;
 			case fragment::ParameterType::Real:
 				maps.realParameters[p.name] = std::make_pair(p.real, index);
 				type = "real";

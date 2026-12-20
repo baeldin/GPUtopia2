@@ -17,6 +17,20 @@ namespace fragment
 		bool isBlank(const char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v'; }
 	}
 
+	const char* parameterTypeName(const ParameterType type)
+	{
+		switch (type)
+		{
+		case ParameterType::Int:     return "int";
+		case ParameterType::Bool:    return "bool";
+		case ParameterType::Real:    return "real";
+		case ParameterType::Complex: return "complex";
+		case ParameterType::Enum:    return "enum";
+		case ParameterType::Func:    return "func";
+		}
+		return "unknown";
+	}
+
 	const std::vector<std::string>& builtinFunctionNames()
 	{
 		static const std::vector<std::string> names = {
@@ -435,6 +449,18 @@ namespace fragment
 					if (!readNumber(v, pos, true, a)) return false;
 					p.integer = static_cast<int>(a);
 					break;
+				case ParameterType::Bool:
+					if (pos < v.size() && v[pos]->kind == TokenKind::Identifier)
+					{
+						std::string lower = v[pos]->text;
+						for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+						if (lower == "true") { p.integer = 1; pos++; break; }
+						if (lower == "false") { p.integer = 0; pos++; break; }
+						return false;
+					}
+					if (!readNumber(v, pos, true, a) || (a != 0. && a != 1.)) return false;
+					p.integer = (a != 0.) ? 1 : 0;
+					break;
 				case ParameterType::Real:
 					if (!readNumber(v, pos, false, a)) return false;
 					p.real = a;
@@ -484,14 +510,13 @@ namespace fragment
 				p.line = line;
 				const std::string& type = v[0]->text;
 				if (type == "int") p.type = ParameterType::Int;
+				else if (type == "bool") p.type = ParameterType::Bool;
 				else if (type == "real" || type == "float" || type == "double") p.type = ParameterType::Real;
 				else if (type == "complex") p.type = ParameterType::Complex;
 				else if (type == "enum") p.type = ParameterType::Enum;
 				else if (type == "func") p.type = ParameterType::Func;
-				else if (type == "bool")
-					return fail(InvalidParameter, line, "bool parameters are not supported yet; use 'enum parameter <name> = 0 {Off, On};'");
 				else
-					return fail(InvalidParameter, line, "unknown parameter type '" + type + "'; use int, real, float, double, complex, enum or func");
+					return fail(InvalidParameter, line, "unknown parameter type '" + type + "'; use int, bool, real, float, double, complex, enum or func");
 				if (v.size() < 2 || v[1]->text != "parameter")
 					return fail(InvalidParameter, line, "expected 'parameter' after '" + type + "'");
 				if (v.size() < 3 || v[2]->kind != TokenKind::Identifier)
@@ -515,6 +540,7 @@ namespace fragment
 				{
 					static const std::map<ParameterType, std::string> examples = {
 						{ ParameterType::Int, "a whole number such as 10" },
+						{ ParameterType::Bool, "true, false, 1 or 0" },
 						{ ParameterType::Real, "a number such as 0.5" },
 						{ ParameterType::Complex, "(re, im) such as (0.5, 0.)" },
 						{ ParameterType::Enum, "the default's index and the labels, such as 0 {First, Second}" },
