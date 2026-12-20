@@ -238,6 +238,8 @@ bool clFractal::makeCLCode(const bool newFiles)
 	if (this->parseError())
 		return false;
 
+	this->switchSpec = formula.switchSpec;
+
 	// Kernel arguments in the order formula, inside coloring, outside coloring, then enabled mappings.
 	paramCollector pc;
 	std::string kernelArguments;

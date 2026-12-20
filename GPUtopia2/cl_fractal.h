@@ -465,6 +465,8 @@ public:
 	std::string paramsFractalEntry, paramsInsideEntry, paramsOutsideEntry;
 	// Default parameter values parsed from the current fragments (not saved).
 	paramCollector defaultParams;
+	// Optional __switch: section parsed from the current fractal formula (not saved).
+	fragment::SwitchSpec switchSpec;
 	std::vector<float> timings;
 	static constexpr float defaultBailout = 128.f;
 	static constexpr float defaultGradientShift = 0.f;
@@ -529,6 +531,7 @@ public:
 		this->status.outsideColoringFragmentMessage.clear();
 		this->status.insideColoringFragmentMessage.clear();
 		this->status.mappingFragmentMessages.clear();
+		this->switchSpec = {};
 	}
 	clFractalContainer toExport()
 	{

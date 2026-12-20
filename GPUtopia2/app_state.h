@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -107,11 +108,35 @@ enum class FocusPanel
 	Gradient
 };
 
+// Globally unique, monotonically increasing id for each open fractal document.
+inline uint64_t newDocumentId()
+{
+	static std::atomic<uint64_t> next{ 1 };
+	return next.fetch_add(1, std::memory_order_relaxed);
+}
+
 struct AppState
 {
-	// The one thread that talks to OpenCL, for all layers. The UI thread only
-	// submits jobs to it and applies its results (see layer_scheduler.h).
-	GpuWorker gpu;
+	uint64_t documentId = newDocumentId();
+
+	// The one thread that talks to OpenCL, shared across all open document
+	// windows (or owned solo when default-constructed in headless tests).
+	// The UI thread only submits jobs to it and applies its results.
+	std::shared_ptr<GpuWorker> gpuOwner;
+	GpuWorker& gpu;
+
+	AppState()
+		: gpuOwner(std::make_shared<GpuWorker>())
+		, gpu(*gpuOwner)
+	{}
+
+	explicit AppState(std::shared_ptr<GpuWorker> sharedGpu)
+		: gpuOwner(sharedGpu ? std::move(sharedGpu) : std::make_shared<GpuWorker>())
+		, gpu(*gpuOwner)
+	{}
+
+	AppState(const AppState&) = delete;
+	AppState& operator=(const AppState&) = delete;
 
 	// layer system
 	std::vector<std::unique_ptr<FractalLayer>> layers;

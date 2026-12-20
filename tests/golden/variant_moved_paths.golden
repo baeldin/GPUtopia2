@@ -99,6 +99,7 @@ inline float2 __attribute__((overloadable)) _fast_sincos_f(const float2 x, __pri
 
 
 //=| functions which are usable in the init, loop, and bailout parts
+
 // empty
 
 // void

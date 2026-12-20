@@ -79,24 +79,27 @@ bool showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
 	if (ImGui::Begin("Error Log"))
 	{
 		ImGui::PushFont(font_mono);
-		static std::istringstream issImgKernelBuildLog;
 		ImGui::Text("Img Kernel:");
-		if (imgBuild.errors.compileError != CL_SUCCESS)
-			issImgKernelBuildLog = std::istringstream(imgBuild.buildLog);
-		else
-			ImGui::TextColored(colorOk, "Img Kernel Build sucessful.");
 		if (imgBuild.errors.compileError != CL_SUCCESS)
 		{
 			ImGui::TextColored(colorErr, "imgBuild.errors.compileError = %d", imgBuild.errors.compileError);
 			ImGui::Text("Img Kernel Build Log:");
 		}
+		else
+		{
+			ImGui::TextColored(colorOk, "Img Kernel Build sucessful.");
+		}
 		if (imgBuild.errors.kernelError != CL_SUCCESS)
 			ImGui::TextColored(colorErr, "imgBuild.errors.kernelError = %d", imgBuild.errors.kernelError);
 		if (imgBuild.errors.programError != CL_SUCCESS)
 			ImGui::TextColored(colorErr, "imgBuild.errors.programError = %d", imgBuild.errors.programError);
-		for (std::string line; std::getline(issImgKernelBuildLog, line); )
+		if (imgBuild.errors.compileError != CL_SUCCESS)
 		{
-			ImGui::TextUnformatted(line.c_str());
+			std::istringstream issImgKernelBuildLog(imgBuild.buildLog);
+			for (std::string line; std::getline(issImgKernelBuildLog, line); )
+			{
+				ImGui::TextUnformatted(line.c_str());
+			}
 		}
 		fragmentStatus("Fractal fragment file parsing:", cf.status.fractalFragmentStatus,
 			cf.status.fractalFragmentMessage, colorOk, colorErr);
@@ -123,19 +126,18 @@ bool showErrorLogWindow(clFractal& cf, const KernelBuildStatus& fractalBuild,
 			ImGui::TextColored(colorErr, "fractalBuild.errors.programError = %d", fractalBuild.errors.programError);
 		if (fractalBuild.errors.parseError != CL_SUCCESS)
 			ImGui::TextColored(colorErr, "Error parsing CL code, no build was attempted. Please see above.");
-		static std::istringstream issFractalKernelBuildLog;
 		ImGui::Text("Fractal Kernel:");
 		if (fractalBuild.errors.compileError != CL_SUCCESS)
 		{
-			issFractalKernelBuildLog = std::istringstream(fractalBuild.buildLog);
 			ImGui::Text("Fractal Kernel Build Log:");
+			std::istringstream issFractalKernelBuildLog(fractalBuild.buildLog);
+			for (std::string line; std::getline(issFractalKernelBuildLog, line); )
+			{
+				ImGui::TextUnformatted(line.c_str());
+			}
 		}
 		if (fractalBuild.errors.sum() == 0)
 			ImGui::TextColored(colorOk, "Fractal Kernel Build sucessful.");
-		for (std::string line; std::getline(issFractalKernelBuildLog, line); )
-		{
-			ImGui::TextUnformatted(line.c_str());
-		}
 		ImGui::PopFont();
 		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	}

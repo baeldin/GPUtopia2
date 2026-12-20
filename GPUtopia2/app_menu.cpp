@@ -9,7 +9,7 @@
 
 namespace menu
 {
-	void drawMainMenuBar(AppState& app)
+	void drawMainMenuBar(AppState& app, const WorkspaceHooks* workspace)
 	{
 		FractalLayer& L = app.active();
 		clFractal& cf = L.cf;
@@ -20,8 +20,18 @@ namespace menu
 			{
 				if (ImGui::MenuItem("New", "Ctrl+N"))
 					newCLF(app);
+				if (workspace && workspace->newWindow)
+				{
+					if (ImGui::MenuItem("New Window", "Ctrl+Shift+N"))
+						workspace->newWindow();
+				}
 				if (ImGui::MenuItem("Open", "Ctrl+O"))
 					openCLF(app);
+				if (workspace && workspace->openInNewWindow)
+				{
+					if (ImGui::MenuItem("Open in New Window", "Ctrl+Shift+O"))
+						workspace->openInNewWindow();
+				}
 				if (ImGui::MenuItem("Browse...", "Ctrl+B"))
 					elementBrowser::open(app, BrowserCategory::Parameters);
 				if (ImGui::MenuItem("Import as layer"))
@@ -41,6 +51,12 @@ namespace menu
 					gradientBrowser::exportGradientDialog(app);
 				if (ImGui::MenuItem("Append Gradient to .ugr..."))
 					gradientBrowser::appendGradientDialog(app);
+				if (workspace && workspace->closeActiveWindow)
+				{
+					ImGui::Separator();
+					if (ImGui::MenuItem("Close Window", "Ctrl+W", false, workspace->canCloseActiveWindow))
+						workspace->closeActiveWindow();
+				}
 				ImGui::EndMenu();
 			}
 			if (ImGui::BeginMenu("Edit"))
@@ -105,6 +121,23 @@ namespace menu
 					}
 				}
 				ImGui::EndMenu();
+			}
+			if (workspace && !workspace->openWindows.empty())
+			{
+				if (ImGui::BeginMenu("Window"))
+				{
+					for (const OpenWindowEntry& entry : workspace->openWindows)
+					{
+						const std::string label = (entry.unsaved ? (entry.title + "*") : entry.title)
+							+ "##win_" + std::to_string(entry.documentId);
+						if (ImGui::MenuItem(label.c_str(), nullptr, entry.active))
+						{
+							if (workspace->focusWindow)
+								workspace->focusWindow(entry.documentId);
+						}
+					}
+					ImGui::EndMenu();
+				}
 			}
 			ImGui::EndMainMenuBar();
 		}

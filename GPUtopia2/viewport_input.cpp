@@ -38,6 +38,21 @@ namespace input
 		return displayName + buf;
 	}
 
+	std::string formatDocumentViewTitle(const std::string& name, const int zoomStep,
+		const uint64_t documentId, const bool unsaved)
+	{
+		static const std::string kDefaultName = "Untitled";
+		const std::string& displayName = name.empty() ? kDefaultName : name;
+		const double pct = viewportZoomFactor(zoomStep) * 100.0;
+		char buf[96];
+		if (documentId <= 1)
+			std::snprintf(buf, sizeof(buf), "%s (%.2f%%)###Main View", unsaved ? "*" : "", pct);
+		else
+			std::snprintf(buf, sizeof(buf), "%s (%.2f%%)###Fractal View %llu",
+				unsaved ? "*" : "", pct, static_cast<unsigned long long>(documentId));
+		return displayName + buf;
+	}
+
 	ImVec2 computeViewportDisplaySize(const clSize& imageSize, const int zoomStep, const ImVec2& fbScale)
 	{
 		const float sx = (fbScale.x > 0.0f) ? fbScale.x : 1.0f;
@@ -89,9 +104,9 @@ namespace input
 		if (io.WantTextInput || app.closePromptOpen)
 			return;
 		// Check if Ctrl is held and the key was just pressed (without auto-repeat):
-		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N, false))
+		if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_N, false))
 			newCLF(app);
-		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
+		if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_O, false))
 			openCLF(app);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_B, false))
 			elementBrowser::open(app, app.elementBrowser.category);
@@ -164,7 +179,8 @@ namespace input
 		app.viewportNeedsRefresh = true;
 	}
 
-	void handleMouse(AppState& app, const ImVec2& imgOrigin, const ImVec2& displaySize)
+	void handleMouse(AppState& app, const ImVec2& imgOrigin, const ImVec2& displaySize,
+		const bool switchModePicking)
 	{
 		FractalLayer& L = app.active();
 		clFractal& cf = L.cf;
@@ -183,7 +199,7 @@ namespace input
 			app.dragFromViewport = app.viewportHovered;
 			const bool hasScrollbars = (ImGui::GetScrollMaxX() > 0.0f || ImGui::GetScrollMaxY() > 0.0f);
 			const bool anyModifier = (io.KeyCtrl || io.KeyShift || io.KeyAlt);
-			if (app.viewportHovered && hasScrollbars && !anyModifier)
+			if (!switchModePicking && app.viewportHovered && hasScrollbars && !anyModifier)
 			{
 				app.viewportPanning = true;
 				app.viewportPanScroll = ImVec2(ImGui::GetScrollX(), ImGui::GetScrollY());

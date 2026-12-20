@@ -170,7 +170,7 @@ namespace fragment
 		// Names the template owns; fragments use them as they are.
 		const std::set<std::string> templateNames = { "z", "bailedOut", "outColor" };
 
-		const std::vector<std::string> sectionOrder = { "parameters", "mapping", "init", "loop", "bailout", "final", "functions" };
+		const std::vector<std::string> sectionOrder = { "parameters", "mapping", "init", "loop", "bailout", "final", "functions", "switch" };
 
 		bool isTypeName(const std::string& t)
 		{
@@ -225,20 +225,22 @@ namespace fragment
 				if (findSections() && checkSections())
 				{
 					const Section* functions = section("functions");
+					const Section* sw = section("switch");
 					for (const Section& s : sections)
-						if (s.name != "parameters" && !checkBrackets(s)) return result;
+						if (s.name != "parameters" && s.name != "switch" && !checkBrackets(s)) return result;
 					if (!parseParameters(*section("parameters"))) return result;
 					for (const Section& s : sections)
-						if (s.name != "parameters" && s.name != "functions" && !collectVariables(s)) return result;
+						if (s.name != "parameters" && s.name != "functions" && s.name != "switch" && !collectVariables(s)) return result;
 					if (functions) collectFunctions(*functions);
 					for (const Section& s : sections)
 					{
-						if (s.name == "parameters") continue;
+						if (s.name == "parameters" || s.name == "switch") continue;
 						std::string code;
 						if (!emit(s, code)) return result;
 						result.sections[s.name] = code;
 					}
 					if (!functions) result.sections["functions"] = "";
+					if (sw) parseSwitch(*sw);
 					if (const Section* init = section("init"))
 					{
 						std::string decls, assigns;
@@ -340,7 +342,7 @@ namespace fragment
 				{
 					expectedOrder = "__parameters:, __mapping:, __functions:";
 					if (!section("mapping")) return fail(MissingMapping, 0, "there is no __mapping: section");
-					for (const char* forbidden : { "init", "loop", "bailout", "final" })
+					for (const char* forbidden : { "init", "loop", "bailout", "final", "switch" })
 						if (const Section* s = section(forbidden))
 							return fail(MisplacedSection, s->line, "__" + std::string(forbidden) +
 								": does not belong in a mapping; a mapping has __parameters:, __mapping:, and optional __functions:");
@@ -349,7 +351,9 @@ namespace fragment
 				{
 					const std::string endName = kind == Kind::Formula ? "bailout" : "final";
 					const std::string wrongEnd = kind == Kind::Formula ? "final" : "bailout";
-					expectedOrder = "__parameters:, __init:, __loop:, __" + endName + ":, __functions:";
+					expectedOrder = kind == Kind::Formula
+						? "__parameters:, __init:, __loop:, __bailout:, __functions:, __switch:"
+						: "__parameters:, __init:, __loop:, __final:, __functions:";
 					if (!section("init")) return fail(MissingInit, 0, "there is no __init: section");
 					if (!section("loop")) return fail(MissingLoop, 0, "there is no __loop: section");
 					if (!section(endName))
@@ -360,6 +364,9 @@ namespace fragment
 							: "__bailout: belongs in a fractal formula; a coloring algorithm has __final:");
 					if (const Section* s = section("mapping"))
 						return fail(MisplacedSection, s->line, "__mapping: belongs in a mapping fragment");
+					if (kind == Kind::Coloring)
+						if (const Section* s = section("switch"))
+							return fail(MisplacedSection, s->line, "__switch: belongs in a fractal formula");
 				}
 				for (size_t i = 0; i < sections.size(); i++)
 					for (size_t j = 0; j < i; j++)
@@ -369,10 +376,17 @@ namespace fragment
 				auto rank = [](const std::string& name) {
 					return std::find(sectionOrder.begin(), sectionOrder.end(), name) - sectionOrder.begin();
 				};
-				for (size_t i = 1; i < sections.size(); i++)
-					if (rank(sections[i].name) < rank(sections[i - 1].name))
+				// Enforce section ordering on the OpenCL sections while allowing
+				// optional __switch: anywhere in a formula.
+				const Section* prevOrdered = nullptr;
+				for (size_t i = 0; i < sections.size(); i++)
+				{
+					if (sections[i].name == "switch") continue;
+					if (prevOrdered && rank(sections[i].name) < rank(prevOrdered->name))
 						return fail(MisplacedSection, sections[i].line, "__" + sections[i].name + ": has to come before __" +
-							sections[i - 1].name + ":; the order is " + expectedOrder);
+							prevOrdered->name + ":; the order is " + expectedOrder);
+					prevOrdered = &sections[i];
+				}
 				const size_t first = nextSignificant(0, sections.front().marker, true);
 				if (first < sections.front().marker)
 					return fail(MisplacedSection, tokens[first].line, "everything has to be in a section; this comes before __" +
@@ -569,6 +583,131 @@ namespace fragment
 						line.push_back(i);
 				}
 				return true;
+			}
+
+			// ---- __switch: --------------------------------------------------
+
+			void parseSwitchLine(const std::vector<size_t>& indices)
+			{
+				SwitchSpec& spec = result.switchSpec;
+				std::vector<const Token*> v;
+				v.reserve(indices.size());
+				for (const size_t i : indices) v.push_back(&tokens[i]);
+				const int line = v[0]->line;
+				auto addError = [&](const std::string& msg) {
+					spec.errors.push_back("line " + std::to_string(line) + ": " + msg);
+				};
+
+				if (v.size() < 4 || v[0]->kind != TokenKind::Identifier || v[1]->text != "=")
+				{
+					addError("expected 'formula = \"<file>.cl\";' or '<target_param> = @<source_param>;' / '<target_param> = z;'");
+					return;
+				}
+				if (v.back()->text != ";")
+				{
+					addError("switch statement has to end with ';'");
+					return;
+				}
+
+				const std::string& lhs = v[0]->text;
+				const std::vector<const Token*> rhs(v.begin() + 2, v.end() - 1);
+				if (rhs.empty())
+				{
+					addError("expected a value after '='");
+					return;
+				}
+
+				if (lhs == "formula")
+				{
+					if (!spec.targetFormula.empty())
+					{
+						addError("'formula' is specified twice in __switch:; the first one is on line " +
+							std::to_string(spec.formulaLine));
+						return;
+					}
+					std::string target;
+					if (rhs.size() == 1 && rhs[0]->kind == TokenKind::String)
+					{
+						const std::string& s = rhs[0]->text;
+						if (s.size() >= 2 && s.front() == s.back())
+							target = s.substr(1, s.size() - 2);
+						else
+						{
+							addError("unterminated string literal in 'formula ='");
+							return;
+						}
+					}
+					else
+					{
+						// Allow unquoted file names such as `formula = julia.cl;`
+						const size_t rawStart = indices[2];
+						const size_t rawEnd = indices.back();
+						for (size_t k = rawStart; k < rawEnd; ++k)
+						{
+							if (tokens[k].kind == TokenKind::Comment) continue;
+							target += tokens[k].text;
+						}
+						while (!target.empty() && isBlank(target.back())) target.pop_back();
+						size_t lead = 0;
+						while (lead < target.size() && isBlank(target[lead])) lead++;
+						if (lead > 0) target.erase(0, lead);
+					}
+					if (target.empty())
+					{
+						addError("expected a target formula file name after 'formula ='");
+						return;
+					}
+					spec.targetFormula = target;
+					spec.formulaLine = line;
+					return;
+				}
+
+				for (const SwitchMapping& existing : spec.mappings)
+				{
+					if (existing.targetParam == lhs)
+					{
+						addError("switch parameter '" + lhs + "' is assigned twice; the first one is on line " +
+							std::to_string(existing.line));
+						return;
+					}
+				}
+
+				if (rhs.size() == 2 && rhs[0]->kind == TokenKind::Punct && rhs[0]->text == "@" &&
+					rhs[1]->kind == TokenKind::Identifier)
+				{
+					spec.mappings.push_back({ lhs, false, rhs[1]->text, line });
+					return;
+				}
+				if (rhs.size() == 1 && rhs[0]->kind == TokenKind::Identifier && rhs[0]->text == "z")
+				{
+					spec.mappings.push_back({ lhs, true, "", line });
+					return;
+				}
+
+				addError("invalid switch assignment for '" + lhs + "'; expected '@<param>' or 'z'");
+			}
+
+			void parseSwitch(const Section& s)
+			{
+				SwitchSpec& spec = result.switchSpec;
+				spec.present = true;
+				spec.sectionLine = s.line;
+				std::vector<size_t> line;
+				for (size_t i = s.begin; i <= s.end; i++)
+				{
+					if (i == s.end || tokens[i].kind == TokenKind::Newline)
+					{
+						if (!line.empty()) parseSwitchLine(line);
+						line.clear();
+					}
+					else if (isSignificant(tokens[i]))
+						line.push_back(i);
+				}
+				if (spec.targetFormula.empty() && spec.errors.empty())
+				{
+					spec.errors.push_back("line " + std::to_string(s.line) +
+						": __switch: section is missing 'formula = \"<file>.cl\";'");
+				}
 			}
 
 			// ---- declarations ---------------------------------------------------

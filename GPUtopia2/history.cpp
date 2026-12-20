@@ -44,6 +44,7 @@ namespace
 			cf.paramsOutsideFile = previous.paramsOutsideFile;
 			cf.paramsOutsideEntry = previous.paramsOutsideEntry;
 			cf.defaultParams = previous.defaultParams;
+			cf.switchSpec = previous.switchSpec;
 			for (size_t i = 0; i < cf.mappings.size(); ++i)
 			{
 				cf.mappings[i].paramsFile = previous.mappings[i].paramsFile;

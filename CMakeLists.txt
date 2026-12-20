@@ -48,6 +48,7 @@ set(CORE_SOURCES
     GPUtopia2/element_browser.cpp
     GPUtopia2/fileOperations.cpp
     GPUtopia2/flameRenderSettings.cpp
+    GPUtopia2/formula_switch.cpp
     GPUtopia2/settingsPanels.cpp
     GPUtopia2/fractal_navigation.cpp
     GPUtopia2/fragment_parser.cpp
@@ -270,6 +271,12 @@ if(GPUTOPIA2_BUILD_TESTS)
     add_executable(multi_formula_browser_test tests/multi_formula_browser_test.cpp)
     target_link_libraries(multi_formula_browser_test PRIVATE GPUtopia2Core)
     add_test(NAME multi_formula_browser COMMAND multi_formula_browser_test
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2)
+
+    # __switch: parsing, validation error messages, switched fractal construction, and multi-doc titles
+    add_executable(formula_switch_test tests/formula_switch_test.cpp)
+    target_link_libraries(formula_switch_test PRIVATE GPUtopia2Core)
+    add_test(NAME formula_switch COMMAND formula_switch_test
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/GPUtopia2)
 
     add_custom_target(update-fragment-goldens

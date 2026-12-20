@@ -5,7 +5,7 @@
 # useDouble: 0, mode: 0
 # makeCLCode: failed
 # fragment status: fractal=9 inside=0 outside=0
-# fractal message: line 5: __init: has to come before __loop:; the order is __parameters:, __init:, __loop:, __bailout:, __functions:
+# fractal message: line 5: __init: has to come before __loop:; the order is __parameters:, __init:, __loop:, __bailout:, __functions:, __switch:
 ## parameters
 {
   "fractalParameterMaps": {

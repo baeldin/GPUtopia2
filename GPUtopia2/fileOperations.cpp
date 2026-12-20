@@ -99,6 +99,18 @@ void openCLF(AppState& app)
 	}
 }
 
+bool openCLFToStack(StackSnapshot& outStack)
+{
+	std::string path;
+	stackFile::ParameterFileResult res;
+	if (!readCLFFile(path, res, "Open fractal in new window"))
+		return false;
+	if (res.entries.empty())
+		return false;
+	outStack = std::move(res.entries[0].stack);
+	return true;
+}
+
 void importCLF(AppState& app)
 {
 	std::string path;

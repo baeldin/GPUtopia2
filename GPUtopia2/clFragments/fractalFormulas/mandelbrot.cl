@@ -23,3 +23,7 @@ float t(int i,
 {
     return 2.f*(float)i+b;
 }
+__switch:
+formula = "julia.cl";
+exponent = @exponent;
+seed = z;

@@ -5,7 +5,7 @@
 # useDouble: 0, mode: 0
 # makeCLCode: failed
 # fragment status: fractal=8 inside=0 outside=0
-# fractal message: line 3: unknown parameter type 'vector'; use int, real, float, double, complex, enum or func
+# fractal message: line 3: unknown parameter type 'vector'; use int, bool, real, float, double, complex, enum or func
 ## parameters
 {
   "fractalParameterMaps": {

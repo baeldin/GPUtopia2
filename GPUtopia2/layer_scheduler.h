@@ -15,8 +15,20 @@ namespace scheduler
 	// layer is destroyed.
 	void releaseLayer(AppState& app, FractalLayer& L);
 
+	// Cancel and release all GPU layers (and parameter explorer preview) owned
+	// by `app`. Call before closing/destroying a document window.
+	void releaseAllLayers(AppState& app);
+
 	// Show the modal that blocks the UI while the active layer's kernel compiles.
 	void showCompileModal(AppState& app);
+
+	// Apply a single GPU result if its layer belongs to `app`. Returns true if
+	// consumed by `app`, false if the result belongs to another document.
+	bool applyResult(AppState& app, GpuResult& r);
+
+	// Submit the next pending render/tonemap job for every idle visible layer
+	// of `app` (and step its parameter explorer preview when `runParamExplorer`).
+	void schedulePending(AppState& app, bool runParamExplorer = true);
 
 	// Apply finished GPU work to the layers, then give every visible layer
 	// that is idle its next job. Each layer has at most one render or tonemap

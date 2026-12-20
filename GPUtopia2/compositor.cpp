@@ -828,4 +828,26 @@ void main()
 		glBindTexture(GL_TEXTURE_2D, previous);
 		return rgba;
 	}
+
+	void releaseGpuState(AppState& app)
+	{
+		if (!app.gpuComposite) return;
+		GpuState& s = *app.gpuComposite;
+		for (auto& [id, lt] : s.layers)
+			if (lt.texture != 0) glDeleteTextures(1, &lt.texture);
+		s.layers.clear();
+		if (s.accumulator[0] != 0) glDeleteTextures(2, s.accumulator);
+		if (s.groupAccum[0] != 0) glDeleteTextures(2, s.groupAccum);
+		if (s.maskAccum[0] != 0) glDeleteTextures(2, s.maskAccum);
+		if (s.viewport != 0) glDeleteTextures(1, &s.viewport);
+		if (s.preview != 0) glDeleteTextures(1, &s.preview);
+		if (s.blueNoiseTexture != 0) glDeleteTextures(1, &s.blueNoiseTexture);
+		if (s.uploadPBO[0] != 0) glDeleteBuffers(2, s.uploadPBO);
+		if (s.framebuffer != 0) glDeleteFramebuffers(1, &s.framebuffer);
+		if (s.vertexArray != 0) glDeleteVertexArrays(1, &s.vertexArray);
+		if (s.blendProgram != 0) glDeleteProgram(s.blendProgram);
+		if (s.encodeProgram != 0) glDeleteProgram(s.encodeProgram);
+		if (s.previewProgram != 0) glDeleteProgram(s.previewProgram);
+		app.gpuComposite.reset();
+	}
 }

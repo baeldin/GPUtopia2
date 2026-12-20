@@ -21,6 +21,8 @@ bool saveCLFToPath(AppState& app, const std::string& path);
 // the stack, Import adds the file's layers on top; each is one undo step.
 void newCLF(AppState& app);
 void openCLF(AppState& app);
+// Ask for a .clf file and parse it into `outStack` without modifying an existing document.
+bool openCLFToStack(StackSnapshot& outStack);
 void importCLF(AppState& app);
 // Ask for a path and save the current stack as a .clf file.
 // Returns true if the file was written successfully, false if cancelled or failed.

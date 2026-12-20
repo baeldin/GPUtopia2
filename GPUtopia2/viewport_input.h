@@ -16,6 +16,7 @@ namespace input
 	int clampViewportZoomStep(int step);
 	double viewportZoomFactor(int step);
 	std::string formatMainViewTitle(const std::string& name, int zoomStep);
+	std::string formatDocumentViewTitle(const std::string& name, int zoomStep, uint64_t documentId, bool unsaved = false);
 
 	// Compute the logical ImGui display size for an image of `imageSize` pixels
 	// at `zoomStep`, exempting it from OS framebuffer scaling (`fbScale`).
@@ -38,8 +39,10 @@ namespace input
 	void handleViewportWheel(AppState& app, const ImVec2& imgOrigin);
 
 	// Mouse interaction inside the main view:
-	// - Plain LMB drag pans the scrolled viewport when scrollbars are shown.
+	// - Plain LMB drag pans the scrolled viewport when scrollbars are shown
+	//   (disabled when `switchModePicking` is true so plain clicks pick z).
 	// - Ctrl+drag pans the fractal, Shift+drag zooms, Alt+drag rotates.
 	// Must be called while the main view window is current.
-	void handleMouse(AppState& app, const ImVec2& imgOrigin, const ImVec2& displaySize);
+	void handleMouse(AppState& app, const ImVec2& imgOrigin, const ImVec2& displaySize,
+		bool switchModePicking = false);
 }

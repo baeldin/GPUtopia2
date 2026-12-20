@@ -108,6 +108,39 @@ namespace fragment
 		std::vector<std::string> labels; // Enum
 	};
 
+	// One parameter assignment inside an optional __switch: section of a formula:
+	//   targetParam = @sourceParam;
+	//   targetParam = z;
+	struct SwitchMapping
+	{
+		std::string targetParam;
+		bool usesPickedZ = false;
+		std::string sourceParam; // without '@', valid when !usesPickedZ
+		int line = 0;
+	};
+
+	// Parsed contents of an optional __switch: section in a formula fragment.
+	// Syntax errors inside __switch: are collected in `errors` rather than
+	// failing fragment compilation so the formula itself keeps rendering and
+	// errors are reported when activating Switch Mode.
+	struct SwitchSpec
+	{
+		bool present = false;
+		std::string targetFormula;
+		int sectionLine = 0;
+		int formulaLine = 0;
+		std::vector<SwitchMapping> mappings;
+		std::vector<std::string> errors;
+
+		bool needsCoordinatePick() const
+		{
+			for (const SwitchMapping& m : mappings)
+				if (m.usesPickedZ)
+					return true;
+			return false;
+		}
+	};
+
 	// Error codes, shared with the messages of the error log window.
 	enum Status
 	{
@@ -140,6 +173,7 @@ namespace fragment
 		// per-sample reset assignments (used by persistent lane-refill loops).
 		std::map<std::string, std::string> sections;
 		bool initSplittable = false;
+		SwitchSpec switchSpec;
 	};
 
 	Result parse(const std::string& source, Kind kind, const Prefixes& prefixes);

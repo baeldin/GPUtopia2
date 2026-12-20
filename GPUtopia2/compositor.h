@@ -42,4 +42,8 @@ namespace compositor
 	// The composite as 8-bit RGBA, rows in display order (top first), for
 	// saving; empty before the first composite.
 	std::vector<uint8_t> readViewport(const AppState& app);
+
+	// Delete all OpenGL objects held by `app.gpuComposite` and clear it.
+	// Call while the OpenGL context is still current (e.g. closing a window).
+	void releaseGpuState(AppState& app);
 }

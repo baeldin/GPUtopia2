@@ -16,3 +16,6 @@ __bailout:
     bailedOut = (dot(z, z) > bailout);
 __functions:
 //=| functions which are usable in the init, loop, and bailout parts
+__switch:
+formula = "mandelbrot.cl";
+exponent = @exponent;

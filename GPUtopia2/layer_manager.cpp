@@ -377,8 +377,9 @@ namespace layers
 	void beginFrame(AppState& app)
 	{
 		// Start with default.clf when present in the working directory,
-		// otherwise fall back to a single default layer.
-		if (app.layers.empty()) {
+		// otherwise fall back to a single default layer. Skip if a stack
+		// request (e.g., Switch Mode or Open in New Window) is already queued.
+		if (app.layers.empty() && app.stackRequest.kind == StackRequest::Kind::None) {
 			if (!stackFile::loadStartupFile(app)) {
 				app.layers.push_back(std::make_unique<FractalLayer>());
 				logErr(LogLevel::Trace) << "[LAYERS] Created default layer 0\n";

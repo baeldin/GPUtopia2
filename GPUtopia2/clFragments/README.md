@@ -43,6 +43,7 @@ may be indented. The sections come in this order:
 | `__bailout:` | required | – | – | every iteration, after the loop code |
 | `__final:` | – | required | – | once after the loop: inside coloring if the orbit never bailed out, outside coloring if it did |
 | `__functions:` | optional | optional | optional | – (helper functions and constants) |
+| `__switch:` | optional | – | – | – (defines Switch Mode target formula and parameter mappings) |
 
 ## Parameters
 
@@ -174,3 +175,28 @@ fully supported. Use the **Browser** window (`File -> Browse...` or the
 `Browse...` button in the Formula, Outside, Inside, and Mapping panels) to
 explore single- and multi-entry `.cl` files and `.clf` parameter collections
 with live fractal previews.
+
+## Switch Mode (`__switch:`)
+
+A fractal formula may include an optional `__switch:` section so the user can
+switch from it to a related formula (for example, Mandelbrot → Julia) via the
+viewport's right-click context menu:
+
+```c
+__switch:
+formula = "julia.cl";
+exponent = @exponent;
+seed = z;
+```
+
+- `formula = "<file>.cl";` (quotes optional for simple file names) names the
+  target formula in `fractalFormulas/`.
+- `<target_param> = @<current_param>;` copies a parameter from the current
+  formula into the target formula. Types must match (`int`, `bool`, `real`,
+  `complex`, `enum`, `func`); mismatches or missing parameters are reported
+  when Switch Mode is activated.
+- `<target_param> = z;` assigns the complex coordinate picked from the main
+  view to a `complex` parameter of the target formula, opening an interactive
+  Switch Preview while hovering over the main view. If no parameter uses `z`
+  (as in Julia → Mandelbrot), switching opens the target fractal window
+  immediately.

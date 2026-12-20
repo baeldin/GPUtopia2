@@ -1,6 +1,11 @@
 #include "display.h"
 
 #include <algorithm>
+#include <cmath>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
@@ -12,6 +17,7 @@
 #include "element_browser.h"
 #include "fileOperations.h"
 #include "flameRenderSettings.h"
+#include "formula_switch.h"
 #include "gradientWindow.h"
 #include "gradient_browser.h"
 #include "history.h"
@@ -22,12 +28,29 @@
 #include "layer_sync.h"
 #include "param_explorer.h"
 #include "settingsPanels.h"
+#include "stack_file.h"
 #include "viewport_input.h"
 
 namespace
 {
+	struct WorkspaceState
+	{
+		std::shared_ptr<GpuWorker> gpu;
+		std::vector<std::unique_ptr<AppState>> docs;
+		uint64_t activeDocId = 0;
+		uint64_t prevFrameActiveDocId = 0;
+		uint64_t pendingFocusDocId = 0;
+		uint64_t closingDocId = 0;
+		bool closingApp = false;
+		std::vector<uint64_t> appCloseHandledDocs;
+		bool exitRequested = false;
+		bool workspaceDirty = false;
+		int spawnOffsetCount = 0;
+		SwitchModeState switchMode;
+	};
+
 	std::function<void()> g_gpuWakeCallback;
-	AppState* g_appInstance = nullptr;
+	WorkspaceState* g_workspace = nullptr;
 
 	struct FrameFocus
 	{
@@ -56,10 +79,173 @@ namespace
 		return name.empty() ? std::string("Untitled") : name;
 	}
 
-	void drawClosePrompt(AppState& app)
+	int countLiveLayers(const AppState& app)
+	{
+		int count = 0;
+		for (const auto& lp : app.layers)
+			if (lp && !lp->pendingRemoval)
+				++count;
+		return count;
+	}
+
+	AppState* findDoc(WorkspaceState& ws, const uint64_t docId)
+	{
+		if (docId == 0) return nullptr;
+		for (auto& dp : ws.docs)
+			if (dp && dp->documentId == docId)
+				return dp.get();
+		return nullptr;
+	}
+
+	AppState& createDocument(WorkspaceState& ws, std::optional<StackSnapshot> initialStack = std::nullopt,
+		const bool markClean = true, const bool focusNew = true)
+	{
+		if (!ws.gpu)
+		{
+			ws.gpu = std::make_shared<GpuWorker>();
+			if (g_gpuWakeCallback)
+				ws.gpu->setResultCallback(g_gpuWakeCallback);
+		}
+		auto doc = std::make_unique<AppState>(ws.gpu);
+		if (initialStack.has_value())
+		{
+			stackFile::requestReplace(*doc, std::move(*initialStack), markClean);
+		}
+		AppState& ref = *doc;
+		ws.docs.push_back(std::move(doc));
+		if (focusNew || ws.activeDocId == 0)
+		{
+			ws.activeDocId = ref.documentId;
+			ws.pendingFocusDocId = ref.documentId;
+		}
+		ws.workspaceDirty = true;
+		return ref;
+	}
+
+	void ensureWorkspaceReady(WorkspaceState& ws)
+	{
+		if (ws.docs.empty())
+			createDocument(ws, std::nullopt, true, true);
+		if (!findDoc(ws, ws.activeDocId))
+			ws.activeDocId = ws.docs.front()->documentId;
+	}
+
+	AppState& activeDocument(WorkspaceState& ws)
+	{
+		ensureWorkspaceReady(ws);
+		AppState* d = findDoc(ws, ws.activeDocId);
+		return d ? *d : *ws.docs.front();
+	}
+
+	void destroyDocumentNow(WorkspaceState& ws, const uint64_t docId)
+	{
+		if (ws.switchMode.active && ws.switchMode.sourceDocId == docId && ws.gpu)
+			formulaSwitch::cancel(ws.switchMode, *ws.gpu);
+
+		auto it = std::find_if(ws.docs.begin(), ws.docs.end(),
+			[docId](const std::unique_ptr<AppState>& dp) { return dp && dp->documentId == docId; });
+		if (it == ws.docs.end())
+			return;
+
+		AppState& doc = **it;
+		scheduler::releaseAllLayers(doc);
+		compositor::releaseGpuState(doc);
+		gradientBrowser::releaseTextures(doc.gradientBrowser);
+		elementBrowser::releaseTextures(doc.elementBrowser);
+		ws.docs.erase(it);
+
+		if (ws.activeDocId == docId && !ws.docs.empty())
+		{
+			ws.activeDocId = ws.docs.back()->documentId;
+			ws.pendingFocusDocId = ws.activeDocId;
+		}
+		ws.workspaceDirty = true;
+	}
+
+	AppState* findNextDirtyDocForAppClose(WorkspaceState& ws)
+	{
+		for (auto& dp : ws.docs)
+		{
+			if (!dp) continue;
+			const bool alreadyHandled = std::find(
+				ws.appCloseHandledDocs.begin(), ws.appCloseHandledDocs.end(), dp->documentId) != ws.appCloseHandledDocs.end();
+			if (!alreadyHandled && hasUnsavedChanges(*dp))
+				return dp.get();
+		}
+		return nullptr;
+	}
+
+	bool requestWorkspaceClose(WorkspaceState& ws)
+	{
+		if (ws.exitRequested)
+			return true;
+		ws.appCloseHandledDocs.clear();
+		AppState* dirty = findNextDirtyDocForAppClose(ws);
+		if (!dirty)
+		{
+			ws.closingApp = false;
+			ws.closingDocId = 0;
+			ws.exitRequested = true;
+			return true;
+		}
+		ws.closingApp = true;
+		ws.closingDocId = dirty->documentId;
+		ws.activeDocId = dirty->documentId;
+		ws.pendingFocusDocId = dirty->documentId;
+		ws.workspaceDirty = true;
+		return false;
+	}
+
+	void requestDocumentClose(WorkspaceState& ws, const uint64_t docId)
+	{
+		if (ws.docs.size() <= 1)
+			return;
+		AppState* doc = findDoc(ws, docId);
+		if (!doc)
+			return;
+		if (!hasUnsavedChanges(*doc))
+		{
+			destroyDocumentNow(ws, docId);
+			return;
+		}
+		ws.closingApp = false;
+		ws.closingDocId = docId;
+		ws.activeDocId = docId;
+		ws.pendingFocusDocId = docId;
+		ws.workspaceDirty = true;
+	}
+
+	void advanceAppClosePrompt(WorkspaceState& ws)
+	{
+		ws.appCloseHandledDocs.push_back(ws.closingDocId);
+		AppState* nextDirty = findNextDirtyDocForAppClose(ws);
+		if (!nextDirty)
+		{
+			ws.closingApp = false;
+			ws.closingDocId = 0;
+			ws.exitRequested = true;
+		}
+		else
+		{
+			ws.closingDocId = nextDirty->documentId;
+			ws.activeDocId = nextDirty->documentId;
+			ws.pendingFocusDocId = nextDirty->documentId;
+		}
+		ws.workspaceDirty = true;
+	}
+
+	void drawClosePrompt(WorkspaceState& ws)
 	{
 		constexpr const char* kClosePromptPopup = "Unsaved Changes";
-		if (app.closePromptOpen && !ImGui::IsPopupOpen(kClosePromptPopup))
+		AppState* doc = findDoc(ws, ws.closingDocId);
+		if (!doc)
+		{
+			ws.closingDocId = 0;
+			ws.closingApp = false;
+			return;
+		}
+
+		if (!ImGui::IsPopupOpen(kClosePromptPopup))
 			ImGui::OpenPopup(kClosePromptPopup);
 
 		if (const ImGuiViewport* vp = ImGui::GetMainViewport())
@@ -72,7 +258,7 @@ namespace
 		const ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
 		if (ImGui::BeginPopupModal(kClosePromptPopup, &open, flags))
 		{
-			const std::string name = currentFractalName(app);
+			const std::string name = currentFractalName(*doc);
 			ImGui::Text("Save changes to \"%s\" before closing?", name.c_str());
 			ImGui::Spacing();
 			ImGui::Separator();
@@ -81,35 +267,51 @@ namespace
 			const float buttonW = 100.0f;
 			if (ImGui::Button("Save", ImVec2(buttonW, 0.0f)))
 			{
-				if (saveCLF(app))
+				if (saveCLF(*doc))
 				{
-					app.closePromptOpen = false;
-					app.exitRequested = true;
 					ImGui::CloseCurrentPopup();
+					if (ws.closingApp)
+						advanceAppClosePrompt(ws);
+					else
+					{
+						const uint64_t id = ws.closingDocId;
+						ws.closingDocId = 0;
+						destroyDocumentNow(ws, id);
+					}
 				}
 				else
 				{
-					app.viewportNeedsRefresh = true;
+					doc->viewportNeedsRefresh = true;
 				}
 			}
 			ImGui::SetItemDefaultFocus();
 			ImGui::SameLine();
 			if (ImGui::Button("Discard", ImVec2(buttonW, 0.0f)))
 			{
-				app.closePromptOpen = false;
-				app.exitRequested = true;
 				ImGui::CloseCurrentPopup();
+				if (ws.closingApp)
+					advanceAppClosePrompt(ws);
+				else
+				{
+					const uint64_t id = ws.closingDocId;
+					ws.closingDocId = 0;
+					destroyDocumentNow(ws, id);
+				}
 			}
 			ImGui::SameLine();
 			if (ImGui::Button("Cancel", ImVec2(buttonW, 0.0f)))
 			{
-				app.closePromptOpen = false;
+				ws.closingDocId = 0;
+				ws.closingApp = false;
+				ws.appCloseHandledDocs.clear();
 				ImGui::CloseCurrentPopup();
 			}
 
-			if (app.closePromptOpen && (!open || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+			if (ws.closingDocId != 0 && (!open || ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
 			{
-				app.closePromptOpen = false;
+				ws.closingDocId = 0;
+				ws.closingApp = false;
+				ws.appCloseHandledDocs.clear();
 				ImGui::CloseCurrentPopup();
 			}
 
@@ -121,17 +323,15 @@ namespace
 	bool drawErrorLog(AppState& app, ImFont* font_mono)
 	{
 		FractalLayer& L = app.active();
-		// The scheduler does not render a layer with errors.
 		const bool hasError = L.hasError();
 		if (hasError)
 			app.showErrorWindow = true;
 		return showErrorLogWindow(L.cf, L.fractalBuild, L.imgBuild, font_mono, hasError);
 	}
 
-	// The dockable tool windows, drawn in a fixed order.
+	// The dockable tool windows, drawn in a fixed order and bound to the active document.
 	void drawPanels(AppState& app, ImFont* font_mono, FrameFocus& focus)
 	{
-		FractalLayer& L = app.active();
 		const std::vector<FractalLayer*>& selected = app.frameSelectedLayers;
 		paramExplorer::beginPanels(app);
 		focus.note(formulaSettingsWindow(selected, app.paramExplorer, &app), FocusPanel::Formula);
@@ -148,17 +348,10 @@ namespace
 		focus.note(paramExplorer::drawExplorerWindow(app), FocusPanel::None);
 	}
 
-	FrameRefreshHint computeRefreshHint(const AppState& app, const int resultsConsumed)
+	void accumulateDocRefreshHint(const AppState& app, FrameRefreshHint& hint,
+		const RenderTimer::TimePoint now, double& minRunningElapsed)
 	{
-		FrameRefreshHint hint;
-
-		// Panels (Info, Error Log, Compile modal) draw before scheduler::step(),
-		// so consuming a GPU result needs a follow-up frame to reflect the new
-		// status/progress/modal state. Likewise if another result already
-		// landed while we finished drawing, or if deferred state changes wait
-		// for next frame's beginFrame().
-		if (resultsConsumed > 0 || app.gpu.hasPendingResults() || app.compositeDirty ||
-			app.layerChanged || app.selectionChanged)
+		if (app.compositeDirty || app.layerChanged || app.selectionChanged || app.viewportNeedsRefresh)
 			hint.needsImmediateNextFrame = true;
 
 		if (app.activeLayer >= 0 && app.activeLayer < static_cast<int>(app.layers.size()) &&
@@ -198,12 +391,6 @@ namespace
 		if (app.elementBrowser.focusWindow || app.elementBrowser.anyTextureDirty || app.elementBrowser.collectionModalOpen)
 			hint.needsImmediateNextFrame = true;
 
-		if (app.viewportNeedsRefresh)
-			hint.needsImmediateNextFrame = true;
-
-		const auto now = RenderTimer::Clock::now();
-		double minRunningElapsed = -1.0;
-
 		for (const auto& lp : app.layers)
 		{
 			const FractalLayer& li = *lp;
@@ -222,32 +409,58 @@ namespace
 			if (g.pendingRemoval)
 				hint.needsImmediateNextFrame = true;
 		}
+	}
 
-		// Active render elapsed timer in the Info window: only tick while visible.
+	FrameRefreshHint computeWorkspaceRefreshHint(const WorkspaceState& ws, const int resultsConsumed)
+	{
+		FrameRefreshHint hint;
+		if (resultsConsumed > 0 || (ws.gpu && ws.gpu->hasPendingResults()) || ws.workspaceDirty ||
+			ws.pendingFocusDocId != 0)
+		{
+			hint.needsImmediateNextFrame = true;
+		}
+
+		if (ws.switchMode.focusPreview || ws.switchMode.textureDirty || ws.switchMode.errorPopupOpen)
+			hint.needsImmediateNextFrame = true;
+
+		const auto now = RenderTimer::Clock::now();
+		double minRunningElapsed = -1.0;
+
+		for (const auto& dp : ws.docs)
+		{
+			if (dp)
+				accumulateDocRefreshHint(*dp, hint, now, minRunningElapsed);
+		}
+
 		if (minRunningElapsed >= 0.0)
 		{
 			if (minRunningElapsed < 10.0)
-				hint.requestWakeIn(0.05);       // 20 Hz for "0.42 s" display
+				hint.requestWakeIn(0.05);
 			else if (minRunningElapsed < 60.0)
-				hint.requestWakeIn(0.10);       // 10 Hz for "12.3 s" display
+				hint.requestWakeIn(0.10);
 			else
-				hint.requestWakeIn(0.50);       // 2 Hz for "1m 05s" display
+				hint.requestWakeIn(0.50);
 		}
 
-		// Flashing Error Log tab when the active layer has a parse/compile error.
-		if (app.frameLayer && app.frameLayer->hasError())
-			hint.requestWakeIn(1.0 / 30.0);
+		// Flashing Error Log tab when the active document's active layer has an error.
+		for (const auto& dp : ws.docs)
+		{
+			if (dp && dp->documentId == ws.activeDocId)
+			{
+				if (dp->frameLayer && dp->frameLayer->hasError())
+					hint.requestWakeIn(1.0 / 30.0);
+				break;
+			}
+		}
 
-		// Blinking text cursor when an InputText widget has keyboard focus.
 		if (ImGui::GetIO().WantTextInput)
 			hint.requestWakeIn(0.25);
 
 		return hint;
 	}
+
 	// Physical framebuffer pixels per logical ImGui unit for the current
-	// window's platform viewport. Queries the viewport's GLFW window directly
-	// so detached multi-viewports on mixed-DPI monitors work as well as the
-	// main window, falling back to io.DisplayFramebufferScale.
+	// window's platform viewport.
 	ImVec2 currentViewportFramebufferScale()
 	{
 		if (const ImGuiViewport* vp = ImGui::GetWindowViewport())
@@ -275,8 +488,8 @@ namespace mainView
 	void setGpuWakeCallback(std::function<void()> cb)
 	{
 		g_gpuWakeCallback = std::move(cb);
-		if (g_appInstance)
-			g_appInstance->gpu.setResultCallback(g_gpuWakeCallback);
+		if (g_workspace && g_workspace->gpu)
+			g_workspace->gpu->setResultCallback(g_gpuWakeCallback);
 	}
 
 	bool requestAppClose(AppState& app)
@@ -296,93 +509,373 @@ namespace mainView
 
 	bool requestClose()
 	{
-		if (!g_appInstance)
+		if (!g_workspace)
 			return true;
-		return requestAppClose(*g_appInstance);
+		return requestWorkspaceClose(*g_workspace);
 	}
 
 	bool shouldExit()
 	{
-		return g_appInstance && g_appInstance->exitRequested;
+		return g_workspace && g_workspace->exitRequested;
 	}
 
 	FrameRefreshHint mainViewPort(ImFont* font_mono)
 	{
-		static AppState app;
-		if (!g_appInstance)
+		static WorkspaceState ws;
+		if (!g_workspace)
 		{
-			g_appInstance = &app;
-			if (g_gpuWakeCallback)
-				app.gpu.setResultCallback(g_gpuWakeCallback);
+			g_workspace = &ws;
+		}
+		ws.workspaceDirty = false;
+		ensureWorkspaceReady(ws);
+
+		for (auto& dp : ws.docs)
+		{
+			dp->viewportNeedsRefresh = false;
+			layers::beginFrame(*dp);
 		}
 
-		app.viewportNeedsRefresh = false;
+		AppState& active = activeDocument(ws);
+		if (ws.prevFrameActiveDocId != active.documentId)
+		{
+			active.layerChanged = true;
+			ws.prevFrameActiveDocId = active.documentId;
+		}
 
-		layers::beginFrame(app);
-		if (!app.closePromptOpen)
-			scheduler::showCompileModal(app);
+		// Deferred workspace actions collected during menus, shortcuts, and viewports.
+		bool reqNewWindow = false;
+		bool reqOpenInNewWindow = false;
+		uint64_t reqCloseDocId = 0;
+		uint64_t reqFocusDocId = 0;
+		uint64_t reqActivateDocId = 0;
+		struct SwitchActivateReq { uint64_t docId = 0; SwitchScope scope = SwitchScope::ActiveLayerOnly; };
+		std::optional<SwitchActivateReq> reqSwitchActivate;
+		struct SwitchPickReq { uint64_t docId = 0; Complex<double> z = { 0., 0. }; };
+		std::optional<SwitchPickReq> reqSwitchPick;
+
+		if (ws.closingDocId == 0 && !ws.switchMode.errorPopupOpen)
+			scheduler::showCompileModal(active);
 
 		FrameFocus focus;
-		focus.note(drawErrorLog(app, font_mono), FocusPanel::None);
-		menu::drawMainMenuBar(app);
-		input::handleShortcuts(app);
+		focus.note(drawErrorLog(active, font_mono), FocusPanel::None);
 
-		const clFractal& cf = app.active().cf;
-		// The panels, navigation and compositing all run inside the main view
-		// window. NoScrollWithMouse lets the mouse wheel control display zoom
-		// instead of scrolling vertically.
-		const std::string mainViewTitle = input::formatMainViewTitle(cf.name, app.viewportZoomStep);
-		const ImGuiWindowFlags mainViewFlags = ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-		const bool mainViewVisible = ImGui::Begin(mainViewTitle.c_str(), nullptr, mainViewFlags);
-		drawPanels(app, font_mono, focus);
-		layerSync::applyChanges(app);
-		const int resultsConsumed = scheduler::step(app);
-		focus.note(paramExplorer::drawPreviewWindow(app), FocusPanel::None);
-		compositor::compositeAndUpload(app);
-		if (mainViewVisible)
+		// Build workspace menu hooks for File & Window menus.
+		menu::WorkspaceHooks menuHooks;
+		menuHooks.newWindow = [&reqNewWindow]() { reqNewWindow = true; };
+		menuHooks.openInNewWindow = [&reqOpenInNewWindow]() { reqOpenInNewWindow = true; };
+		menuHooks.closeActiveWindow = [&reqCloseDocId, id = active.documentId]() { reqCloseDocId = id; };
+		menuHooks.focusWindow = [&reqFocusDocId](const uint64_t id) { reqFocusDocId = id; };
+		menuHooks.canCloseActiveWindow = (ws.docs.size() > 1);
+		menuHooks.openWindows.reserve(ws.docs.size());
+		for (const auto& dp : ws.docs)
 		{
-			const ImVec2 fbScale = currentViewportFramebufferScale();
-			const ImGuiViewport* vp = ImGui::GetWindowViewport();
-			const ImVec2 vpPos = vp ? vp->Pos : ImVec2(0.0f, 0.0f);
-			const ImVec2 itemPos = ImGui::GetCursorScreenPos();
-			const ImVec2 imgOrigin = input::snapToPhysicalPixel(itemPos, vpPos, fbScale);
-
-			input::handleViewportWheel(app, imgOrigin);
-			const ImVec2 displaySize = input::computeViewportDisplaySize(cf.image.size, app.viewportZoomStep, fbScale);
-			input::handleMouse(app, imgOrigin, displaySize);
-
-			const GLuint mainPreviewTex = paramExplorer::mainViewPreviewTexture(app);
-			const GLuint displayTex = (mainPreviewTex != 0) ? mainPreviewTex : compositor::viewportTexture(app);
-			// Reserve an interactive canvas item so LMB viewport panning and
-			// fractal navigation drags never move an undocked main view window.
-			ImGui::InvisibleButton("##main_view_canvas", displaySize, ImGuiButtonFlags_MouseButtonLeft);
-			const ImVec2 imgMax(imgOrigin.x + displaySize.x, imgOrigin.y + displaySize.y);
-			if (displayTex != 0)
-				ImGui::GetWindowDrawList()->AddImage((ImTextureID)(intptr_t)displayTex, imgOrigin, imgMax);
-			if (mainPreviewTex != 0)
-				paramExplorer::drawMainViewPreviewOverlay(app, imgOrigin, displaySize);
-			app.viewportHovered = ImGui::IsItemHovered();
-			focus.note(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows), FocusPanel::MainView);
+			menuHooks.openWindows.push_back({
+				dp->documentId,
+				currentFractalName(*dp),
+				dp->documentId == active.documentId,
+				hasUnsavedChanges(*dp)
+			});
 		}
-		else
+
+		menu::drawMainMenuBar(active, &menuHooks);
+
+		// Shortcuts on the active document + workspace shortcuts.
+		const bool modalBlocking = (ws.closingDocId != 0) || ws.switchMode.errorPopupOpen;
+		if (!modalBlocking)
 		{
-			app.viewportHovered = false;
-			app.viewportWheelAccum = 0.0f;
-			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+			input::handleShortcuts(active);
+			const ImGuiIO& io = ImGui::GetIO();
+			if (!io.WantTextInput)
 			{
-				app.dragFromViewport = false;
-				app.viewportPanning = false;
+				if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_N, false))
+					reqNewWindow = true;
+				if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_O, false))
+					reqOpenInNewWindow = true;
+				if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_W, false) && ws.docs.size() > 1)
+					reqCloseDocId = active.documentId;
+				if (ws.switchMode.active && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+					formulaSwitch::cancel(ws.switchMode, *ws.gpu);
 			}
 		}
-		ImGui::End();
-		drawClosePrompt(app);
 
-		// Update focusedPanel whenever a regular window holds focus. While a
-		// menu bar or context popup is open, no regular window is focused, so
-		// the previously focused panel stays active for Edit -> Copy / Paste.
+		// Tool panels bound to the currently active document.
+		drawPanels(active, font_mono, focus);
+
+		for (auto& dp : ws.docs)
+			layerSync::applyChanges(*dp);
+
+		// Drain finished GPU jobs once and route each result to its owning
+		// preview or document layer.
+		std::vector<GpuResult> finished = ws.gpu->takeResults();
+		const int resultsConsumed = static_cast<int>(finished.size());
+		for (GpuResult& r : finished)
+		{
+			if (formulaSwitch::applyGpuResult(ws.switchMode, *ws.gpu, r))
+				continue;
+			bool consumed = false;
+			for (auto& dp : ws.docs)
+			{
+				if (scheduler::applyResult(*dp, r))
+				{
+					consumed = true;
+					break;
+				}
+			}
+			if (!consumed)
+				ws.gpu->recycleImage(std::move(r.image));
+		}
+
+		// Schedule GPU work: switch preview, active document (and its parameter
+		// explorer), then background documents.
+		AppState* switchSourceDoc = findDoc(ws, ws.switchMode.sourceDocId);
+		formulaSwitch::stepPreview(ws.switchMode, switchSourceDoc, *ws.gpu);
+		scheduler::schedulePending(active, true);
+		for (auto& dp : ws.docs)
+		{
+			if (dp.get() != &active)
+				scheduler::schedulePending(*dp, false);
+		}
+
+		focus.note(paramExplorer::drawPreviewWindow(active), FocusPanel::None);
+		focus.note(formulaSwitch::drawPreviewWindow(ws.switchMode, switchSourceDoc, *ws.gpu), FocusPanel::None);
+
+		for (auto& dp : ws.docs)
+			compositor::compositeAndUpload(*dp);
+
+		// Render every open fractal document viewport window.
+		const ImGuiWindowFlags mainViewFlags = ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+		const ImGuiViewport* mainVp = ImGui::GetMainViewport();
+		for (auto& dp : ws.docs)
+		{
+			AppState& doc = *dp;
+			const clFractal& cf = doc.active().cf;
+			const bool isSwitchSource = (ws.switchMode.active && ws.switchMode.sourceDocId == doc.documentId);
+			const bool unsaved = hasUnsavedChanges(doc);
+			const std::string viewTitle = input::formatDocumentViewTitle(
+				cf.name, doc.viewportZoomStep, doc.documentId, unsaved);
+
+			if (doc.documentId > 1 && mainVp)
+			{
+				const float offset = static_cast<float>((doc.documentId - 2) % 6) * 28.0f;
+				const float w = std::min(900.0f, std::max(480.0f, mainVp->WorkSize.x * 0.65f));
+				const float h = std::min(600.0f, std::max(360.0f, mainVp->WorkSize.y * 0.65f));
+				ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_FirstUseEver);
+				ImGui::SetNextWindowPos(
+					ImVec2(mainVp->WorkPos.x + 80.0f + offset, mainVp->WorkPos.y + 60.0f + offset),
+					ImGuiCond_FirstUseEver);
+			}
+			if (ws.pendingFocusDocId == doc.documentId)
+			{
+				ImGui::SetNextWindowFocus();
+				ws.pendingFocusDocId = 0;
+			}
+
+			bool keepOpen = true;
+			bool* pOpen = (ws.docs.size() > 1) ? &keepOpen : nullptr;
+			const bool viewVisible = ImGui::Begin(viewTitle.c_str(), pOpen, mainViewFlags);
+			if (viewVisible)
+			{
+				const ImVec2 fbScale = currentViewportFramebufferScale();
+				const ImGuiViewport* vp = ImGui::GetWindowViewport();
+				const ImVec2 vpPos = vp ? vp->Pos : ImVec2(0.0f, 0.0f);
+				const ImVec2 itemPos = ImGui::GetCursorScreenPos();
+				const ImVec2 imgOrigin = input::snapToPhysicalPixel(itemPos, vpPos, fbScale);
+
+				input::handleViewportWheel(doc, imgOrigin);
+				const ImVec2 displaySize = input::computeViewportDisplaySize(cf.image.size, doc.viewportZoomStep, fbScale);
+				input::handleMouse(doc, imgOrigin, displaySize, isSwitchSource);
+
+				const GLuint mainPreviewTex = (doc.documentId == active.documentId)
+					? paramExplorer::mainViewPreviewTexture(doc)
+					: 0;
+				const GLuint displayTex = (mainPreviewTex != 0) ? mainPreviewTex : compositor::viewportTexture(doc);
+
+				ImGui::InvisibleButton("##main_view_canvas", displaySize,
+					ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+				const bool canvasHovered = ImGui::IsItemHovered();
+				const ImVec2 imgMax(imgOrigin.x + displaySize.x, imgOrigin.y + displaySize.y);
+				if (displayTex != 0)
+					ImGui::GetWindowDrawList()->AddImage((ImTextureID)(intptr_t)displayTex, imgOrigin, imgMax);
+				if (mainPreviewTex != 0)
+				{
+					paramExplorer::drawMainViewPreviewOverlay(doc, imgOrigin, displaySize);
+				}
+
+				// Interactive Switch Mode coordinate picking over the source viewport.
+				if (isSwitchSource)
+				{
+					const ImGuiIO& io = ImGui::GetIO();
+					const bool navDragging = doc.nav.draggingCenter || doc.nav.draggingZoom || doc.nav.draggingRotate;
+					const bool popupOpen = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+					if (canvasHovered && !navDragging && !popupOpen && displaySize.x > 0.f && displaySize.y > 0.f)
+					{
+						const double imgX = static_cast<double>(io.MousePos.x - imgOrigin.x) *
+							static_cast<double>(cf.image.size.x) / static_cast<double>(displaySize.x);
+						const double imgY = static_cast<double>(io.MousePos.y - imgOrigin.y) *
+							static_cast<double>(cf.image.size.y) / static_cast<double>(displaySize.y);
+						const Complex<double> pickedZ = cf.image.image2complex(cl_double2{ imgX, imgY });
+						ws.switchMode.hoveredZ = pickedZ;
+						ws.switchMode.hasHoveredZ = true;
+						ws.switchMode.hoveredScreenPos = io.MousePos;
+						ws.switchMode.mouseOverSourceViewport = true;
+
+						const bool anyModifier = (io.KeyCtrl || io.KeyShift || io.KeyAlt);
+						if (!anyModifier)
+						{
+							ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+							if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+								reqSwitchPick = SwitchPickReq{ doc.documentId, pickedZ };
+						}
+					}
+					else
+					{
+						ws.switchMode.mouseOverSourceViewport = false;
+					}
+					formulaSwitch::drawSourceViewportOverlay(ws.switchMode, imgOrigin, displaySize);
+				}
+
+				// Right-click context menu on the fractal viewport.
+				if (ImGui::BeginPopupContextItem("##viewport_context_menu"))
+				{
+					if (doc.documentId != ws.activeDocId)
+						reqActivateDocId = doc.documentId;
+
+					if (isSwitchSource)
+					{
+						if (ImGui::MenuItem("Exit Switch Mode", "Esc"))
+							formulaSwitch::cancel(ws.switchMode, *ws.gpu);
+						ImGui::Separator();
+					}
+
+					const fragment::SwitchSpec& swSpec = cf.switchSpec;
+					if (swSpec.present)
+					{
+						const std::string targetLabel = swSpec.targetFormula.empty()
+							? std::string("...")
+							: formulaSwitch::formulaDisplayName(swSpec.targetFormula);
+						const bool needsPick = swSpec.needsCoordinatePick();
+						const std::string itemLabel = needsPick
+							? ("Switch Mode (-> " + targetLabel + ")")
+							: ("Switch to " + targetLabel);
+
+						if (countLiveLayers(doc) <= 1)
+						{
+							if (ImGui::MenuItem(itemLabel.c_str()))
+								reqSwitchActivate = SwitchActivateReq{ doc.documentId, SwitchScope::ActiveLayerOnly };
+						}
+						else
+						{
+							if (ImGui::BeginMenu(itemLabel.c_str()))
+							{
+								if (ImGui::MenuItem("Active Layer Only"))
+									reqSwitchActivate = SwitchActivateReq{ doc.documentId, SwitchScope::ActiveLayerOnly };
+								if (ImGui::MenuItem("Full Layer Stack"))
+									reqSwitchActivate = SwitchActivateReq{ doc.documentId, SwitchScope::FullStack };
+								ImGui::EndMenu();
+							}
+						}
+					}
+					else
+					{
+						ImGui::BeginDisabled();
+						ImGui::MenuItem("Switch Mode (unavailable)");
+						ImGui::EndDisabled();
+						if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+							ImGui::SetTooltip("The current formula has no __switch: section.");
+					}
+					ImGui::EndPopup();
+				}
+
+				doc.viewportHovered = canvasHovered;
+				const bool winFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+				if (winFocused)
+				{
+					if (doc.documentId != ws.activeDocId)
+						reqActivateDocId = doc.documentId;
+					focus.note(true, FocusPanel::MainView);
+				}
+			}
+			else
+			{
+				doc.viewportHovered = false;
+				doc.viewportWheelAccum = 0.0f;
+				if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+				{
+					doc.dragFromViewport = false;
+					doc.viewportPanning = false;
+				}
+			}
+			ImGui::End();
+
+			if (pOpen && !keepOpen)
+				reqCloseDocId = doc.documentId;
+		}
+
+		// Execute deferred workspace actions safely outside the viewport loop.
+		if (reqActivateDocId != 0 && findDoc(ws, reqActivateDocId))
+		{
+			ws.activeDocId = reqActivateDocId;
+			ws.workspaceDirty = true;
+		}
+		if (reqFocusDocId != 0 && findDoc(ws, reqFocusDocId))
+		{
+			ws.activeDocId = reqFocusDocId;
+			ws.pendingFocusDocId = reqFocusDocId;
+			ws.workspaceDirty = true;
+		}
+		if (reqSwitchActivate.has_value())
+		{
+			if (AppState* srcDoc = findDoc(ws, reqSwitchActivate->docId))
+			{
+				StackSnapshot immediateStack;
+				bool openImmediate = false;
+				if (formulaSwitch::activate(ws.switchMode, *srcDoc, reqSwitchActivate->scope,
+					immediateStack, openImmediate))
+				{
+					if (openImmediate && !immediateStack.layers.empty())
+						createDocument(ws, std::move(immediateStack), true, true);
+				}
+				ws.workspaceDirty = true;
+			}
+		}
+		if (reqSwitchPick.has_value())
+		{
+			if (AppState* srcDoc = findDoc(ws, reqSwitchPick->docId))
+			{
+				StackSnapshot switchedStack = formulaSwitch::buildSwitchedStack(
+					*srcDoc, ws.switchMode.validation, &reqSwitchPick->z, ws.switchMode.scope);
+				if (!switchedStack.layers.empty())
+				{
+					const bool keepOpen = ws.switchMode.keepOpenAfterClick;
+					createDocument(ws, std::move(switchedStack), true, !keepOpen);
+					if (!keepOpen)
+						formulaSwitch::cancel(ws.switchMode, *ws.gpu);
+				}
+				ws.workspaceDirty = true;
+			}
+		}
+		if (reqNewWindow)
+		{
+			createDocument(ws, std::nullopt, true, true);
+		}
+		if (reqOpenInNewWindow)
+		{
+			StackSnapshot stack;
+			if (openCLFToStack(stack))
+				createDocument(ws, std::move(stack), true, true);
+		}
+		if (reqCloseDocId != 0)
+		{
+			requestDocumentClose(ws, reqCloseDocId);
+		}
+
+		// Modal dialogs (unsaved-changes close confirmation and switch validation errors).
+		drawClosePrompt(ws);
+		formulaSwitch::drawErrorPopup(ws.switchMode);
+
 		if (focus.anyFocused)
-			app.focusedPanel = focus.panel;
+			activeDocument(ws).focusedPanel = focus.panel;
 
-		return computeRefreshHint(app, resultsConsumed);
+		return computeWorkspaceRefreshHint(ws, resultsConsumed);
 	}
 };
