@@ -519,8 +519,8 @@ namespace clipboardOps
 	{
 		if (app.layers.empty() || !app.frameLayer)
 			return false;
-		const std::vector<uint8_t> rgba = compositor::readViewport(app);
-		const clSize size = app.active().cf.image.size;
+		clSize size(0, 0);
+		const std::vector<uint8_t> rgba = compositor::readViewport(app, &size);
 		if (rgba.empty() || size.x <= 0 || size.y <= 0)
 			return false;
 		const bool ok = CopyImageToClipboard(rgba, size.x, size.y);

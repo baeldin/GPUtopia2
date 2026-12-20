@@ -43,7 +43,11 @@ namespace menu
 				if (ImGui::MenuItem("Append to Parameter File..."))
 					elementBrowser::openAppendParameterModal(app);
 				if (ImGui::MenuItem("Export Image", "Ctrl+E"))
-					savePNG(compositor::readViewport(app), cf.image.size, cf.name);
+				{
+					clSize imgSize(0, 0);
+					const std::vector<uint8_t> rgba = compositor::readViewport(app, &imgSize);
+					savePNG(rgba, imgSize, cf.name);
+				}
 				ImGui::Separator();
 				if (ImGui::MenuItem("Import Gradient..."))
 					gradientBrowser::openImportDialog(app);

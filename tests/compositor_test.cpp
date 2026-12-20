@@ -555,10 +555,66 @@ int main(int argc, char** argv)
             if (undithered[4 * i] != 40) ditherOk = false;
     }
 
+    // Multi-document readViewport isolation, actual-dimension reporting, and GL pack state safety.
+    bool multiDocReadOk = true;
+    {
+        AppState doc2(app.gpuOwner);
+        doc2.blueNoiseDither = false;
+        doc2.layers.push_back(std::make_unique<FractalLayer>());
+        doc2.layers[0]->cf.image.size = clSize(19, 13);
+        doc2.layers[0]->visible = true;
+        doc2.layers[0]->opacity = 1.f;
+        doc2.layers[0]->blend = BlendMode::Normal;
+        const float linR = sRGBtoLinear(180.f / 255.f);
+        const float linG = sRGBtoLinear(90.f / 255.f);
+        const float linB = sRGBtoLinear(45.f / 255.f);
+        doc2.layers[0]->layerImageLinear.assign(19 * 13, color(linR, linG, linB, 1.f));
+        doc2.layers[0]->imageVersion++;
+        doc2.compositeDirty = true;
+        compositor::compositeAndUpload(doc2);
+
+        // Simulate a pending image-size change on the layer before recompositing,
+        // plus non-default GL pack state: readViewport must still report the
+        // composited texture's real dimensions and restore GL pack state cleanly.
+        doc2.layers[0]->cf.image.size = clSize(512, 512);
+        glPixelStorei(GL_PACK_ROW_LENGTH, 7);
+        glPixelStorei(GL_PACK_ALIGNMENT, 8);
+        clSize readSize(0, 0);
+        const std::vector<uint8_t> rgba2 = compositor::readViewport(doc2, &readSize);
+        GLint afterRowLen = -1, afterAlign = -1;
+        glGetIntegerv(GL_PACK_ROW_LENGTH, &afterRowLen);
+        glGetIntegerv(GL_PACK_ALIGNMENT, &afterAlign);
+        glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
+
+        if (readSize.x != 19 || readSize.y != 13 || rgba2.size() != 4u * 19u * 13u)
+            multiDocReadOk = false;
+        if (afterRowLen != 7 || afterAlign != 8)
+            multiDocReadOk = false;
+        if (multiDocReadOk)
+        {
+            for (int i = 0; i < 19 * 13; ++i)
+            {
+                if (std::abs(int(rgba2[4 * i + 0]) - 180) > 1 ||
+                    std::abs(int(rgba2[4 * i + 1]) - 90) > 1 ||
+                    std::abs(int(rgba2[4 * i + 2]) - 45) > 1 ||
+                    rgba2[4 * i + 3] != 255)
+                {
+                    multiDocReadOk = false;
+                    break;
+                }
+            }
+        }
+        compositor::releaseGpuState(doc2);
+        std::printf("  multi-doc readViewport: %s (size=%dx%d)\n",
+            multiDocReadOk ? "ok" : "FAIL", readSize.x, readSize.y);
+    }
+
     const bool passed = worst <= 1 && previewMismatches == 0 && coverageDiff <= 1
         && singleAlphaDiff <= 1 && passThroughDiff == 0 && groupWorst <= 1 && isolationDiffers && maskWorst <= 1
-        && ditherOk;
-    std::printf("%s (largest blend difference %d/255, group diff %d/255, mask diff %d/255, %d preview mismatches, dither=%s)\n",
-        passed ? "PASSED" : "FAILED", worst, groupWorst, maskWorst, previewMismatches, ditherOk ? "ok" : "FAIL");
+        && ditherOk && multiDocReadOk;
+    std::printf("%s (largest blend difference %d/255, group diff %d/255, mask diff %d/255, %d preview mismatches, dither=%s, multiDocRead=%s)\n",
+        passed ? "PASSED" : "FAILED", worst, groupWorst, maskWorst, previewMismatches,
+        ditherOk ? "ok" : "FAIL", multiDocReadOk ? "ok" : "FAIL");
     return passed ? 0 : 1;
 }

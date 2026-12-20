@@ -40,8 +40,9 @@ namespace compositor
 	GLuint viewportTexture(const AppState& app);
 
 	// The composite as 8-bit RGBA, rows in display order (top first), for
-	// saving; empty before the first composite.
-	std::vector<uint8_t> readViewport(const AppState& app);
+	// saving or copying; empty before the first composite. When `outSize` is
+	// non-null, receives the actual texture dimensions that were read.
+	std::vector<uint8_t> readViewport(const AppState& app, clSize* outSize = nullptr);
 
 	// Delete all OpenGL objects held by `app.gpuComposite` and clear it.
 	// Call while the OpenGL context is still current (e.g. closing a window).

@@ -545,7 +545,7 @@ namespace
 	{
 		if (!std::getenv("WAYLAND_DISPLAY"))
 			return false;
-		FILE* pipe = popen("wl-copy --type image/png 2>/dev/null", "w");
+		FILE* pipe = popen("wl-copy --type image/png >/dev/null 2>/dev/null", "w");
 		if (!pipe)
 			return false;
 		const size_t written = fwrite(png.data(), 1, png.size(), pipe);
@@ -561,9 +561,11 @@ bool CopyImageToClipboard(const std::vector<uint8_t>& rgba, const int width, con
 	if (png.empty() || bmp.empty())
 		return false;
 
-	if (X11ImageClipboard::instance().setImage(png, std::move(bmp)))
+	// Prefer native Wayland clipboard when running in a Wayland session so
+	// XWayland selection-sync quirks cannot drop images from a native Wayland window.
+	if (std::getenv("WAYLAND_DISPLAY") && tryWlCopy(png))
 		return true;
-	return tryWlCopy(png);
+	return X11ImageClipboard::instance().setImage(png, std::move(bmp));
 }
 
 #else

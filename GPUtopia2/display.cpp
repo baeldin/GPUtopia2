@@ -13,6 +13,7 @@
 #include "app_menu.h"
 #include "app_state.h"
 #include "cl_error_window.h"
+#include "clipboard_ops.h"
 #include "compositor.h"
 #include "element_browser.h"
 #include "fileOperations.h"
@@ -677,6 +678,7 @@ namespace mainView
 		}
 		const ImGuiWindowFlags mainViewFlags = ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 		const ImGuiViewport* mainVp = ImGui::GetMainViewport();
+		const bool hadPendingFocus = (ws.pendingFocusDocId != 0);
 		for (auto& dp : ws.docs)
 		{
 			AppState& doc = *dp;
@@ -918,6 +920,11 @@ namespace mainView
 						if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
 							ImGui::SetTooltip("The current formula has no __switch: section.");
 					}
+
+					ImGui::Separator();
+					const bool docHasImage = (compositor::viewportTexture(doc) != 0);
+					if (ImGui::MenuItem("Copy Image", "Ctrl+Shift+C", false, docHasImage))
+						clipboardOps::copyMergedImage(doc);
 					ImGui::EndPopup();
 				}
 
@@ -925,7 +932,7 @@ namespace mainView
 				const bool winFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 				if (winFocused)
 				{
-					if (!paramFractalPicking && doc.documentId != ws.activeDocId)
+					if (!hadPendingFocus && !paramFractalPicking && doc.documentId != ws.activeDocId)
 						reqActivateDocId = doc.documentId;
 					focus.note(true, FocusPanel::MainView);
 				}

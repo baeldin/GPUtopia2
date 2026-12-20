@@ -814,18 +814,46 @@ void main()
 		return s.showPreview ? s.preview : s.viewport;
 	}
 
-	std::vector<uint8_t> readViewport(const AppState& app)
+	std::vector<uint8_t> readViewport(const AppState& app, clSize* outSize)
 	{
 		std::vector<uint8_t> rgba;
-		if (!app.gpuComposite || app.gpuComposite->viewport == 0) return rgba;
+		if (!app.gpuComposite || app.gpuComposite->viewport == 0)
+		{
+			if (outSize) *outSize = clSize(0, 0);
+			return rgba;
+		}
 		const GpuState& s = *app.gpuComposite;
-		rgba.resize(4 * static_cast<size_t>(s.width) * s.height);
-		GLint previous = 0;
-		glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+		if (s.width <= 0 || s.height <= 0)
+		{
+			if (outSize) *outSize = clSize(0, 0);
+			return rgba;
+		}
+		rgba.resize(4 * static_cast<size_t>(s.width) * static_cast<size_t>(s.height));
+		GLint prevActiveTex = GL_TEXTURE0;
+		GLint prevTex = 0;
+		GLint prevPackPbo = 0;
+		GLint prevPackAlign = 4;
+		GLint prevPackRowLen = 0;
+		glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTex);
+		glActiveTexture(GL_TEXTURE0);
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+		glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &prevPackPbo);
+		glGetIntegerv(GL_PACK_ALIGNMENT, &prevPackAlign);
+		glGetIntegerv(GL_PACK_ROW_LENGTH, &prevPackRowLen);
+
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 		glBindTexture(GL_TEXTURE_2D, s.viewport);
 		glPixelStorei(GL_PACK_ALIGNMENT, 1);
+		glPixelStorei(GL_PACK_ROW_LENGTH, 0);
 		glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-		glBindTexture(GL_TEXTURE_2D, previous);
+
+		glPixelStorei(GL_PACK_ROW_LENGTH, prevPackRowLen);
+		glPixelStorei(GL_PACK_ALIGNMENT, prevPackAlign);
+		glBindBuffer(GL_PIXEL_PACK_BUFFER, prevPackPbo);
+		glBindTexture(GL_TEXTURE_2D, prevTex);
+		glActiveTexture(prevActiveTex);
+
+		if (outSize) *outSize = clSize(s.width, s.height);
 		return rgba;
 	}
 

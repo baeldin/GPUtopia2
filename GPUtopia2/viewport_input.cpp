@@ -113,7 +113,11 @@ namespace input
 		if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_S, false))
 			saveCLF(app);
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_E, false))
-			savePNG(compositor::readViewport(app), cf.image.size, cf.name);
+		{
+			clSize imgSize(0, 0);
+			const std::vector<uint8_t> rgba = compositor::readViewport(app, &imgSize);
+			savePNG(rgba, imgSize, cf.name);
+		}
 		if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false))
 		{
 			undo(app);
