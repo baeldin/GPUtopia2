@@ -595,11 +595,28 @@ namespace mainView
 					reqCloseDocId = active.documentId;
 				if (ws.switchMode.active && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
 					formulaSwitch::cancel(ws.switchMode, *ws.gpu);
+				else if (active.paramExplorer.open && active.paramExplorer.pickFromFractal &&
+					ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+				{
+					if (!active.paramExplorer.explorerWindowOpen)
+						paramExplorer::close(active);
+					else
+					{
+						active.paramExplorer.pickFromFractal = false;
+						active.paramExplorer.mouseOverSourceViewport = false;
+						active.paramExplorer.hoveredSourceDocId = 0;
+					}
+					active.viewportNeedsRefresh = true;
+				}
 			}
 		}
 
 		// Tool panels bound to the currently active document.
 		drawPanels(active, font_mono, focus);
+
+		// Cancel Switch Mode if the user activated Parameter Explorer fractal picking.
+		if (active.paramExplorer.open && active.paramExplorer.pickFromFractal && ws.switchMode.active)
+			formulaSwitch::cancel(ws.switchMode, *ws.gpu);
 
 		for (auto& dp : ws.docs)
 			layerSync::applyChanges(*dp);
@@ -643,6 +660,12 @@ namespace mainView
 			compositor::compositeAndUpload(*dp);
 
 		// Render every open fractal document viewport window.
+		const bool paramFractalPicking = active.paramExplorer.open && active.paramExplorer.pickFromFractal;
+		if (paramFractalPicking)
+		{
+			active.paramExplorer.mouseOverSourceViewport = false;
+			active.paramExplorer.hoveredSourceDocId = 0;
+		}
 		const ImGuiWindowFlags mainViewFlags = ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 		const ImGuiViewport* mainVp = ImGui::GetMainViewport();
 		for (auto& dp : ws.docs)
@@ -650,6 +673,7 @@ namespace mainView
 			AppState& doc = *dp;
 			const clFractal& cf = doc.active().cf;
 			const bool isSwitchSource = (ws.switchMode.active && ws.switchMode.sourceDocId == doc.documentId);
+			const bool viewportPicking = isSwitchSource || paramFractalPicking;
 			const bool unsaved = hasUnsavedChanges(doc);
 			const std::string viewTitle = input::formatDocumentViewTitle(
 				cf.name, doc.viewportZoomStep, doc.documentId, unsaved);
@@ -683,7 +707,7 @@ namespace mainView
 
 				input::handleViewportWheel(doc, imgOrigin);
 				const ImVec2 displaySize = input::computeViewportDisplaySize(cf.image.size, doc.viewportZoomStep, fbScale);
-				input::handleMouse(doc, imgOrigin, displaySize, isSwitchSource);
+				input::handleMouse(doc, imgOrigin, displaySize, viewportPicking);
 
 				const GLuint mainPreviewTex = (doc.documentId == active.documentId)
 					? paramExplorer::mainViewPreviewTexture(doc)
@@ -696,7 +720,8 @@ namespace mainView
 				const ImVec2 imgMax(imgOrigin.x + displaySize.x, imgOrigin.y + displaySize.y);
 				if (displayTex != 0)
 					ImGui::GetWindowDrawList()->AddImage((ImTextureID)(intptr_t)displayTex, imgOrigin, imgMax);
-				if (mainPreviewTex != 0)
+				if (mainPreviewTex != 0 ||
+					(doc.documentId == active.documentId && paramFractalPicking && active.paramExplorer.useMainView))
 				{
 					paramExplorer::drawMainViewPreviewOverlay(doc, imgOrigin, displaySize);
 				}
@@ -733,12 +758,113 @@ namespace mainView
 					}
 					formulaSwitch::drawSourceViewportOverlay(ws.switchMode, imgOrigin, displaySize);
 				}
+				// Cross-window Parameter Explorer picking: hover ANY open fractal window
+				// to preview its complex coordinate on the active document's target parameter,
+				// and click to apply without switching the active document.
+				else if (paramFractalPicking)
+				{
+					ParamExplorerState& ex = active.paramExplorer;
+					const ImGuiIO& io = ImGui::GetIO();
+					const bool navDragging = doc.nav.draggingCenter || doc.nav.draggingZoom || doc.nav.draggingRotate;
+					const bool popupOpen = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+					if (canvasHovered && !navDragging && !popupOpen && displaySize.x > 0.f && displaySize.y > 0.f)
+					{
+						const double imgX = static_cast<double>(io.MousePos.x - imgOrigin.x) *
+							static_cast<double>(cf.image.size.x) / static_cast<double>(displaySize.x);
+						const double imgY = static_cast<double>(io.MousePos.y - imgOrigin.y) *
+							static_cast<double>(cf.image.size.y) / static_cast<double>(displaySize.y);
+						const Complex<double> hoveredZ = cf.image.image2complex(cl_double2{ imgX, imgY });
+
+						Complex<double> curVal = ex.lastKnownCurrentValue;
+						paramExplorer::readParamValue(active.active().cf, ex.target, curVal);
+						const Complex<double> projected = paramExplorer::projectPickedComplex(
+							hoveredZ, ex.target.kind, ex.scalarPickComponent, curVal, ex.axisLock);
+
+						if (!ex.hasHoveredValue || projected.x != ex.hoveredValue.x || projected.y != ex.hoveredValue.y)
+							active.viewportNeedsRefresh = true;
+
+						ex.hoveredValue = projected;
+						ex.hasHoveredValue = true;
+						ex.hoveredSourceDocId = doc.documentId;
+						ex.hoveredSourceScreenPos = io.MousePos;
+						ex.hoveredSourceZ = hoveredZ;
+						ex.mouseOverSourceViewport = true;
+
+						const bool anyModifier = (io.KeyCtrl || io.KeyShift || io.KeyAlt);
+						if (!anyModifier)
+						{
+							ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+							if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+							{
+								if (paramExplorer::writeParamValue(active.active().cf, ex.target, projected))
+								{
+									ex.lastKnownCurrentValue = projected;
+									active.active().markChanged(Change::Render);
+									active.viewportNeedsRefresh = true;
+								}
+							}
+						}
+					}
+					paramExplorer::drawFractalPickSourceOverlay(active, doc.documentId, imgOrigin, displaySize);
+				}
 
 				// Right-click context menu on the fractal viewport.
 				if (ImGui::BeginPopupContextItem("##viewport_context_menu"))
 				{
-					if (doc.documentId != ws.activeDocId)
+					if (!paramFractalPicking && doc.documentId != ws.activeDocId)
 						reqActivateDocId = doc.documentId;
+
+					if (paramFractalPicking)
+					{
+						ParamExplorerState& ex = active.paramExplorer;
+						if (ImGui::MenuItem("Exit Parameter Picking", "Esc"))
+						{
+							if (!ex.explorerWindowOpen)
+								paramExplorer::close(active);
+							else
+							{
+								ex.pickFromFractal = false;
+								ex.mouseOverSourceViewport = false;
+								ex.hoveredSourceDocId = 0;
+							}
+							active.viewportNeedsRefresh = true;
+						}
+						if (ex.target.kind != ParamKind::Complex)
+						{
+							if (ImGui::BeginMenu("Pick Component"))
+							{
+								if (ImGui::MenuItem("Re(z)", nullptr, ex.scalarPickComponent == ScalarPickComponent::Real))
+									ex.scalarPickComponent = ScalarPickComponent::Real;
+								if (ImGui::MenuItem("Im(z)", nullptr, ex.scalarPickComponent == ScalarPickComponent::Imag))
+									ex.scalarPickComponent = ScalarPickComponent::Imag;
+								if (ImGui::MenuItem("|z|", nullptr, ex.scalarPickComponent == ScalarPickComponent::Magnitude))
+									ex.scalarPickComponent = ScalarPickComponent::Magnitude;
+								ImGui::EndMenu();
+							}
+						}
+						else
+						{
+							if (ImGui::MenuItem("Lock Re", nullptr, ex.axisLock == ComplexAxisLock::Real))
+								ex.axisLock = paramExplorer::toggleComplexAxisLock(ex.axisLock, ComplexAxisLock::Real);
+							if (ImGui::MenuItem("Lock Im", nullptr, ex.axisLock == ComplexAxisLock::Imag))
+								ex.axisLock = paramExplorer::toggleComplexAxisLock(ex.axisLock, ComplexAxisLock::Imag);
+						}
+						if (ImGui::MenuItem("Use Main View Preview", nullptr, ex.useMainView))
+						{
+							ex.useMainView = !ex.useMainView;
+							paramExplorer::setUseMainViewPreference(ex.useMainView);
+							ex.previewOpen = !ex.useMainView;
+							ex.focusPreview = !ex.useMainView;
+							active.viewportNeedsRefresh = true;
+						}
+						if (!ex.explorerWindowOpen && ImGui::MenuItem("Open Grid Explorer"))
+						{
+							ex.explorerWindowOpen = true;
+							ex.focusExplorer = true;
+							active.viewportNeedsRefresh = true;
+						}
+						ImGui::Separator();
+					}
 
 					if (isSwitchSource)
 					{
@@ -790,7 +916,7 @@ namespace mainView
 				const bool winFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 				if (winFocused)
 				{
-					if (doc.documentId != ws.activeDocId)
+					if (!paramFractalPicking && doc.documentId != ws.activeDocId)
 						reqActivateDocId = doc.documentId;
 					focus.note(true, FocusPanel::MainView);
 				}

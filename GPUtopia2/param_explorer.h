@@ -52,6 +52,15 @@ enum class ComplexAxisLock
 	Imag  // Lock Im component to current value; vary Re only
 };
 
+// Which scalar quantity of a complex coordinate `z` picked from an open fractal
+// viewport is used when exploring a 1D (real or int) parameter.
+enum class ScalarPickComponent
+{
+	Real,      // Re(z)
+	Imag,      // Im(z)
+	Magnitude  // |z|
+};
+
 // Identifies one editable 1D or 2D parameter on a specific layer.
 struct ParamRef
 {
@@ -70,10 +79,20 @@ struct ParamRef
 struct ParamExplorerState
 {
 	bool open = false;
+	bool explorerWindowOpen = false;
 	bool previewOpen = false;
 	bool useMainView = paramExplorer::useMainViewPreference();
 	bool focusExplorer = false;
 	bool focusPreview = false;
+
+	// When true, hovering over any open fractal viewport drives `hoveredValue`
+	// and left-clicking applies it without switching the active document.
+	bool pickFromFractal = false;
+	ScalarPickComponent scalarPickComponent = ScalarPickComponent::Real;
+	uint64_t hoveredSourceDocId = 0;
+	ImVec2 hoveredSourceScreenPos = ImVec2(0.f, 0.f);
+	Complex<double> hoveredSourceZ = { 0., 0. };
+	bool mouseOverSourceViewport = false;
 
 	ParamRef target;
 
@@ -170,6 +189,14 @@ namespace paramExplorer
 	Complex<double> applyComplexAxisLock(const Complex<double>& candidate,
 		const Complex<double>& lockedRef, ComplexAxisLock lock);
 
+	// Convert a complex coordinate `pickedZ` hovered/clicked on an open fractal
+	// viewport into a parameter value for `kind` (applying `axisLock` for
+	// Complex, or projecting via `component` and rounding for Int).
+	Complex<double> projectPickedComplex(const Complex<double>& pickedZ, ParamKind kind,
+		ScalarPickComponent component, const Complex<double>& currentVal, ComplexAxisLock axisLock);
+
+	const char* scalarPickComponentLabel(ScalarPickComponent component);
+
 	// 1D ruler screen <-> parameter transforms.
 	double screenToScalar(float screenX, float canvasCenterX, double viewCenterX, double unitsPerPixel);
 	float scalarToScreen(double x, float canvasCenterX, double viewCenterX, double unitsPerPixel);
@@ -199,11 +226,20 @@ namespace paramExplorer
 	bool drawExploreIconButton(ParamExplorerState& explorer, FractalLayer& L,
 		const ParamRef& ref, const ImVec2& widgetMin, const ImVec2& widgetMax, bool widgetActive);
 
-	// Open (or refocus) the explorer and preview windows on `ref`.
+	// Open (or refocus) the gridded explorer and preview windows on `ref`.
 	void open(ParamExplorerState& explorer, const FractalLayer& L, const ParamRef& ref);
 
-	// Close both windows and release the preview's GPU buffers.
+	// Open (or toggle off) direct fractal-viewport picking on `ref` without
+	// opening the gridded Explorer window.
+	void openFractalPicker(ParamExplorerState& explorer, const FractalLayer& L, const ParamRef& ref);
+
+	// Close explorer/picker and preview windows and release the preview's GPU buffers.
 	void close(AppState& app);
+
+	// Draw crosshair and translucent status pill over a fractal viewport being
+	// hovered as a coordinate picker for `targetApp.paramExplorer`.
+	void drawFractalPickSourceOverlay(const AppState& targetApp, uint64_t sourceDocId,
+		const ImVec2& imgOrigin, const ImVec2& imgSize);
 
 	// Draw the Explorer window (complex plane or 1D ruler). Call inside drawPanels
 	// before layerSync::applyChanges so click-to-apply takes effect immediately.

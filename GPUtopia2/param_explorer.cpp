@@ -212,6 +212,40 @@ namespace paramExplorer
 				ptrCol);
 		}
 
+		void drawPickCrosshairGlyph(ImDrawList* dl, const ImVec2& bMin, const ImVec2& bMax, bool active)
+		{
+			const float cx = std::floor(0.5f * (bMin.x + bMax.x)) + 0.5f;
+			const float cy = std::floor(0.5f * (bMin.y + bMax.y)) + 0.5f;
+			const float r = std::max(3.f, 0.5f * std::min(bMax.x - bMin.x, bMax.y - bMin.y) - 5.f);
+			const float outer = r + 2.5f;
+			const float inner = std::max(1.8f, r - 2.2f);
+
+			const ImU32 ringCol = active ? IM_COL32(130, 235, 255, 255) : IM_COL32(195, 210, 228, 230);
+			const ImU32 dotCol = IM_COL32(255, 205, 70, 255);
+
+			dl->AddCircle(ImVec2(cx, cy), r, ringCol, 16, 1.2f);
+			dl->AddLine(ImVec2(cx - outer, cy), ImVec2(cx - inner, cy), ringCol, 1.2f);
+			dl->AddLine(ImVec2(cx + inner, cy), ImVec2(cx + outer, cy), ringCol, 1.2f);
+			dl->AddLine(ImVec2(cx, cy - outer), ImVec2(cx, cy - inner), ringCol, 1.2f);
+			dl->AddLine(ImVec2(cx, cy + inner), ImVec2(cx, cy + outer), ringCol, 1.2f);
+			dl->AddCircleFilled(ImVec2(cx, cy), 1.8f, dotCol);
+		}
+
+		bool drawScalarComponentSelector(ScalarPickComponent& comp)
+		{
+			static const char* const kItems[] = { "Re(z)", "Im(z)", "|z|" };
+			int cur = static_cast<int>(comp);
+			ImGui::SetNextItemWidth(68.f);
+			if (ImGui::Combo("##pick_comp", &cur, kItems, IM_ARRAYSIZE(kItems)))
+			{
+				comp = static_cast<ScalarPickComponent>(cur);
+				return true;
+			}
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Which component of the hovered fractal coordinate z to extract");
+			return false;
+		}
+
 		// Render the interactive 2D complex-plane grid inside the Explorer window.
 		void drawComplexPlaneCanvas(ParamExplorerState& ex, FractalLayer& L, const Complex<double>& curVal)
 		{
@@ -855,6 +889,41 @@ namespace paramExplorer
 		}
 	}
 
+	Complex<double> projectPickedComplex(const Complex<double>& pickedZ, const ParamKind kind,
+		const ScalarPickComponent component, const Complex<double>& currentVal, const ComplexAxisLock axisLock)
+	{
+		if (kind == ParamKind::Complex)
+			return applyComplexAxisLock(pickedZ, currentVal, axisLock);
+
+		double scalar = pickedZ.x;
+		switch (component)
+		{
+		case ScalarPickComponent::Real:
+			scalar = pickedZ.x;
+			break;
+		case ScalarPickComponent::Imag:
+			scalar = pickedZ.y;
+			break;
+		case ScalarPickComponent::Magnitude:
+			scalar = std::hypot(pickedZ.x, pickedZ.y);
+			break;
+		}
+		if (kind == ParamKind::Int)
+			scalar = std::round(scalar);
+		return Complex<double>(scalar, 0.0);
+	}
+
+	const char* scalarPickComponentLabel(const ScalarPickComponent component)
+	{
+		switch (component)
+		{
+		case ScalarPickComponent::Real:      return "Re(z)";
+		case ScalarPickComponent::Imag:      return "Im(z)";
+		case ScalarPickComponent::Magnitude: return "|z|";
+		}
+		return "Re(z)";
+	}
+
 	double screenToScalar(float screenX, float canvasCenterX, double viewCenterX, double unitsPerPixel)
 	{
 		return viewCenterX + static_cast<double>(screenX - canvasCenterX) * unitsPerPixel;
@@ -1002,13 +1071,15 @@ namespace paramExplorer
 
 		const float btnSize = ImGui::GetFrameHeight();
 		const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
-		const ImVec2 hoverMax(widgetMax.x + spacing + btnSize + 4.f, widgetMax.y);
+		const ImVec2 hoverMax(widgetMax.x + 2.f * (spacing + btnSize) + 4.f, widgetMax.y);
 		const bool winHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
 		const bool rowHovered = winHovered && ImGui::IsMouseHoveringRect(widgetMin, hoverMax, false);
-		const bool isExplored = explorer.open && (explorer.target == ref);
+		const bool isTarget = explorer.open && (explorer.target == ref);
+		const bool isGridExplored = isTarget && explorer.explorerWindowOpen;
+		const bool isFractalPicking = isTarget && explorer.pickFromFractal;
 		const bool isEditing = (explorer.editingParam == ref);
 
-		if (!(widgetActive || isEditing || rowHovered || isExplored))
+		if (!(widgetActive || isEditing || rowHovered || isTarget))
 			return false;
 
 		ImGui::SameLine(0.f, spacing);
@@ -1019,23 +1090,25 @@ namespace paramExplorer
 		ImGui::PushID(static_cast<int>(ref.section));
 		ImGui::PushID(ref.mappingIndex);
 		ImGui::PushID(ref.name.c_str());
-		if (isExplored)
+
+		// Button 1: Gridded 2D/1D Parameter Explorer
+		if (isGridExplored)
 		{
 			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.44f, 0.62f, 1.f));
 			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.54f, 0.74f, 1.f));
 			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.14f, 0.36f, 0.52f, 1.f));
 		}
-		const bool clicked = ImGui::Button("##explore_param", ImVec2(btnSize, btnSize));
-		if (isExplored)
+		const bool exploreClicked = ImGui::Button("##explore_param", ImVec2(btnSize, btnSize));
+		if (isGridExplored)
 			ImGui::PopStyleColor(3);
 
 		const ImVec2 bMin = ImGui::GetItemRectMin();
 		const ImVec2 bMax = ImGui::GetItemRectMax();
 		ImDrawList* dl = ImGui::GetWindowDrawList();
 		if (ref.kind == ParamKind::Complex)
-			draw2DIconGlyph(dl, bMin, bMax, isExplored);
+			draw2DIconGlyph(dl, bMin, bMax, isGridExplored);
 		else
-			draw1DIconGlyph(dl, bMin, bMax, isExplored);
+			draw1DIconGlyph(dl, bMin, bMax, isGridExplored);
 
 		if (ImGui::IsItemHovered())
 		{
@@ -1045,47 +1118,131 @@ namespace paramExplorer
 				ref.kind == ParamKind::Complex ? "2D complex plane" : "1D scale");
 		}
 
+		// Button 2: Pick directly from any open fractal viewport
+		ImGui::SameLine(0.f, spacing);
+		if (isFractalPicking)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.50f, 0.56f, 1.f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.60f, 0.68f, 1.f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.40f, 0.46f, 1.f));
+		}
+		const bool pickClicked = ImGui::Button("##pick_from_fractal_param", ImVec2(btnSize, btnSize));
+		if (isFractalPicking)
+			ImGui::PopStyleColor(3);
+
+		const ImVec2 pMin = ImGui::GetItemRectMin();
+		const ImVec2 pMax = ImGui::GetItemRectMax();
+		drawPickCrosshairGlyph(dl, pMin, pMax, isFractalPicking);
+
+		if (ImGui::IsItemHovered())
+		{
+			explorer.editingIconHoveredThisFrame = true;
+			if (isFractalPicking)
+				ImGui::SetTooltip("Picking '%s' from open fractal windows (click to stop)", ref.name.c_str());
+			else
+				ImGui::SetTooltip("Pick '%s' from any open fractal window", ref.name.c_str());
+		}
+
 		ImGui::PopID();
 		ImGui::PopID();
 		ImGui::PopID();
 
-		if (clicked)
+		if (exploreClicked)
 			open(explorer, L, ref);
-		return clicked;
+		else if (pickClicked)
+			openFractalPicker(explorer, L, ref);
+		return exploreClicked || pickClicked;
+	}
+
+	namespace
+	{
+		bool initExplorerTarget(ParamExplorerState& explorer, const FractalLayer& L, const ParamRef& ref)
+		{
+			Complex<double> curVal;
+			if (!readParamValue(L.cf, ref, curVal))
+				return false;
+
+			if (explorer.previewLayerId == 0)
+				explorer.previewLayerId = newLayerId();
+
+			const bool switchingParam = !explorer.open || !(explorer.target == ref);
+			if (switchingParam)
+			{
+				explorer.target = ref;
+				explorer.viewCenter = curVal;
+				const double mag = (ref.kind == ParamKind::Complex)
+					? std::hypot(curVal.x, curVal.y)
+					: std::fabs(curVal.x);
+				explorer.pendingInitialSpan = niceInitialSpan(mag, ref.kind == ParamKind::Int);
+				explorer.hasHoveredValue = false;
+				explorer.hoveredValue = curVal;
+				explorer.lastKnownCurrentValue = curVal;
+				explorer.axisLock = ComplexAxisLock::None;
+				explorer.panning = false;
+				explorer.hoveredSourceDocId = 0;
+				explorer.mouseOverSourceViewport = false;
+				explorer.desiredPreviewSize = computePreviewSize(L.cf.image.size, 360.f, 250.f, kMaxPreviewSide);
+				explorer.imageHalf.clear();
+				explorer.textureDirty = false;
+				explorer.hasPreviewTexParam = false;
+				cancelPreviewRender(explorer);
+			}
+			return true;
+		}
 	}
 
 	void open(ParamExplorerState& explorer, const FractalLayer& L, const ParamRef& ref)
 	{
-		Complex<double> curVal;
-		if (!readParamValue(L.cf, ref, curVal))
+		const bool switchingParam = !explorer.open || !(explorer.target == ref);
+		if (!initExplorerTarget(explorer, L, ref))
 			return;
 
-		if (explorer.previewLayerId == 0)
-			explorer.previewLayerId = newLayerId();
-
-		const bool switchingParam = !explorer.open || !(explorer.target == ref);
 		if (switchingParam)
-		{
-			explorer.target = ref;
-			explorer.viewCenter = curVal;
-			const double mag = (ref.kind == ParamKind::Complex)
-				? std::hypot(curVal.x, curVal.y)
-				: std::fabs(curVal.x);
-			explorer.pendingInitialSpan = niceInitialSpan(mag, ref.kind == ParamKind::Int);
-			explorer.hasHoveredValue = false;
-			explorer.hoveredValue = curVal;
-			explorer.lastKnownCurrentValue = curVal;
-			explorer.axisLock = ComplexAxisLock::None;
-			explorer.panning = false;
-			explorer.desiredPreviewSize = computePreviewSize(L.cf.image.size, 360.f, 250.f, kMaxPreviewSide);
-			explorer.imageHalf.clear();
-			explorer.textureDirty = false;
-			explorer.hasPreviewTexParam = false;
-			cancelPreviewRender(explorer);
-		}
+			explorer.pickFromFractal = false;
 
 		explorer.open = true;
+		explorer.explorerWindowOpen = true;
 		explorer.focusExplorer = true;
+		if (explorer.useMainView)
+		{
+			explorer.previewOpen = false;
+			explorer.focusPreview = false;
+		}
+		else
+		{
+			explorer.previewOpen = true;
+			explorer.focusPreview = true;
+		}
+	}
+
+	void openFractalPicker(ParamExplorerState& explorer, const FractalLayer& L, const ParamRef& ref)
+	{
+		// Clicking the active crosshair icon again toggles picking off.
+		if (explorer.open && explorer.pickFromFractal && explorer.target == ref)
+		{
+			explorer.pickFromFractal = false;
+			explorer.mouseOverSourceViewport = false;
+			explorer.hoveredSourceDocId = 0;
+			if (!explorer.explorerWindowOpen)
+			{
+				explorer.open = false;
+				explorer.previewOpen = false;
+				explorer.hasHoveredValue = false;
+				explorer.imageHalf.clear();
+				explorer.textureDirty = false;
+				explorer.hasPreviewTexParam = false;
+				cancelPreviewRender(explorer);
+			}
+			return;
+		}
+
+		if (!initExplorerTarget(explorer, L, ref))
+			return;
+
+		explorer.open = true;
+		explorer.pickFromFractal = true;
+		explorer.explorerWindowOpen = false;
+		explorer.focusExplorer = false;
 		if (explorer.useMainView)
 		{
 			explorer.previewOpen = false;
@@ -1102,7 +1259,11 @@ namespace paramExplorer
 	{
 		ParamExplorerState& ex = app.paramExplorer;
 		ex.open = false;
+		ex.explorerWindowOpen = false;
 		ex.previewOpen = false;
+		ex.pickFromFractal = false;
+		ex.hoveredSourceDocId = 0;
+		ex.mouseOverSourceViewport = false;
 		ex.panning = false;
 		ex.hasHoveredValue = false;
 		ex.axisLock = ComplexAxisLock::None;
@@ -1153,6 +1314,9 @@ namespace paramExplorer
 			ex.hoveredValue = curVal;
 			ex.hasHoveredValue = false;
 		}
+
+		if (!ex.explorerWindowOpen)
+			return false;
 
 		const bool is2D = (ex.target.kind == ParamKind::Complex);
 		const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -1253,6 +1417,31 @@ namespace paramExplorer
 					ImGui::SetTooltip("Hide the small preview window and preview in the Main View instead");
 			}
 
+			{
+				const float cbW = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
+					ImGui::CalcTextSize("Pick from fractal").x;
+				const float nextX = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + cbW;
+				const float maxX = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+				if (nextX <= maxX)
+					ImGui::SameLine();
+				if (ImGui::Checkbox("Pick from fractal", &ex.pickFromFractal))
+				{
+					if (!ex.pickFromFractal)
+					{
+						ex.mouseOverSourceViewport = false;
+						ex.hoveredSourceDocId = 0;
+					}
+				}
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("Hover over any open fractal window to preview its coordinate and click to apply");
+
+				if (ex.pickFromFractal && !is2D)
+				{
+					ImGui::SameLine();
+					drawScalarComponentSelector(ex.scalarPickComponent);
+				}
+			}
+
 			if (!ex.useMainView && !ex.previewOpen)
 			{
 				const float btnW = ImGui::CalcTextSize("Show Preview").x + ImGui::GetStyle().FramePadding.x * 2.f;
@@ -1322,7 +1511,8 @@ namespace paramExplorer
 		if (ImGui::Begin(title.c_str(), &keepPreviewOpen))
 		{
 			const Complex<double> shownVal = ex.hasHoveredValue ? ex.hoveredValue : curVal;
-			const std::string valStr = formatParamValue(shownVal, ex.target.kind, ex.unitsPerPixel);
+			const double precHint = ex.pickFromFractal ? 1e-4 : ex.unitsPerPixel;
+			const std::string valStr = formatParamValue(shownVal, ex.target.kind, precHint);
 			ImGui::Text("%s = %s", ex.target.name.c_str(), valStr.c_str());
 			ImGui::SameLine();
 			if (L.compiling())
@@ -1334,10 +1524,55 @@ namespace paramExplorer
 			else
 				ImGui::TextDisabled("(rendering...)");
 
-			const ImVec2 avail = ImGui::GetContentRegionAvail();
-			if (avail.x >= 32.f && avail.y >= 32.f)
+			const bool directFractalPick = ex.pickFromFractal && !ex.explorerWindowOpen;
+			if (directFractalPick)
 			{
-				ex.desiredPreviewSize = computePreviewSize(L.cf.image.size, avail.x, avail.y, kMaxPreviewSide);
+				if (ex.target.kind != ParamKind::Complex)
+				{
+					drawScalarComponentSelector(ex.scalarPickComponent);
+					ImGui::SameLine();
+				}
+				else
+				{
+					bool lockRe = (ex.axisLock == ComplexAxisLock::Real);
+					if (ImGui::Checkbox("Lock Re##prev_lock_re", &lockRe))
+						ex.axisLock = toggleComplexAxisLock(ex.axisLock, ComplexAxisLock::Real);
+					ImGui::SameLine();
+					bool lockIm = (ex.axisLock == ComplexAxisLock::Imag);
+					if (ImGui::Checkbox("Lock Im##prev_lock_im", &lockIm))
+						ex.axisLock = toggleComplexAxisLock(ex.axisLock, ComplexAxisLock::Imag);
+					ImGui::SameLine();
+				}
+
+				if (ImGui::Checkbox("Use main view##prev_main", &ex.useMainView))
+				{
+					setUseMainViewPreference(ex.useMainView);
+					if (ex.useMainView)
+					{
+						ex.previewOpen = false;
+						ex.focusPreview = false;
+					}
+					cancelPreviewRender(ex);
+				}
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Grid"))
+				{
+					ex.explorerWindowOpen = true;
+					ex.focusExplorer = true;
+				}
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip("Open the gridded Parameter Explorer window");
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Done"))
+					keepPreviewOpen = false;
+			}
+
+			const float footerH = directFractalPick ? (ImGui::GetTextLineHeightWithSpacing() + 2.f) : 0.f;
+			const ImVec2 avail = ImGui::GetContentRegionAvail();
+			const float imgAvailH = std::max(32.f, avail.y - footerH);
+			if (avail.x >= 32.f && imgAvailH >= 32.f)
+			{
+				ex.desiredPreviewSize = computePreviewSize(L.cf.image.size, avail.x, imgAvailH, kMaxPreviewSide);
 
 				if (ex.textureDirty)
 					uploadPreviewTexture(ex);
@@ -1352,26 +1587,39 @@ namespace paramExplorer
 						static_cast<double>(std::max(1, L.cf.image.size.y));
 					float drawW = avail.x;
 					float drawH = static_cast<float>(drawW / aspect);
-					if (drawH > avail.y)
+					if (drawH > imgAvailH)
 					{
-						drawH = avail.y;
+						drawH = imgAvailH;
 						drawW = static_cast<float>(drawH * aspect);
 					}
 					const ImVec2 cur = ImGui::GetCursorPos();
 					ImGui::SetCursorPos(ImVec2(
 						cur.x + std::max(0.f, 0.5f * (avail.x - drawW)),
-						cur.y + std::max(0.f, 0.5f * (avail.y - drawH))));
+						cur.y + std::max(0.f, 0.5f * (imgAvailH - drawH))));
 					ImGui::Image((ImTextureID)(intptr_t)ex.previewTex, ImVec2(drawW, drawH));
+					if (directFractalPick)
+						ImGui::SetCursorPosY(cur.y + imgAvailH + 2.f);
+				}
+				else if (directFractalPick)
+				{
+					ImGui::Dummy(ImVec2(avail.x, imgAvailH));
 				}
 			}
+			if (directFractalPick)
+				ImGui::TextDisabled("Hover any open fractal window to preview | Click: apply | Esc: done");
 		}
 		const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 		ImGui::End();
 
 		if (!keepPreviewOpen)
 		{
-			ex.previewOpen = false;
-			cancelPreviewRender(ex);
+			if (!ex.explorerWindowOpen)
+				close(app);
+			else
+			{
+				ex.previewOpen = false;
+				cancelPreviewRender(ex);
+			}
 		}
 		return focused;
 	}
@@ -1424,9 +1672,25 @@ namespace paramExplorer
 			return;
 
 		const Complex<double> shownVal = ex.hasHoveredValue ? ex.hoveredValue : curVal;
-		const std::string valStr = formatParamValue(shownVal, ex.target.kind, ex.unitsPerPixel);
+		const double precHint = ex.pickFromFractal ? 1e-4 : ex.unitsPerPixel;
+		const std::string valStr = formatParamValue(shownVal, ex.target.kind, precHint);
 		char statusBuf[256];
-		if (L.compiling())
+		if (ex.pickFromFractal)
+		{
+			if (ex.target.kind != ParamKind::Complex)
+			{
+				std::snprintf(statusBuf, sizeof(statusBuf),
+					"Picking %s (%s) = %s | Click any fractal window | Esc: done",
+					ex.target.name.c_str(), scalarPickComponentLabel(ex.scalarPickComponent), valStr.c_str());
+			}
+			else
+			{
+				std::snprintf(statusBuf, sizeof(statusBuf),
+					"Picking %s = %s | Click any fractal window | Esc: done",
+					ex.target.name.c_str(), valStr.c_str());
+			}
+		}
+		else if (L.compiling())
 			std::snprintf(statusBuf, sizeof(statusBuf), "Preview: %s = %s (compiling...)", ex.target.name.c_str(), valStr.c_str());
 		else if (ex.currentSamples > 0)
 			std::snprintf(statusBuf, sizeof(statusBuf), "Preview: %s = %s (%u/%u)",
@@ -1449,6 +1713,65 @@ namespace paramExplorer
 		dl->AddRectFilled(boxMin, boxMax, IM_COL32(14, 18, 24, 200), 4.f);
 		dl->AddRect(boxMin, boxMax, IM_COL32(100, 215, 255, 160), 4.f);
 		dl->AddText(ImVec2(boxMin.x + pad.x, boxMin.y + pad.y), IM_COL32(230, 245, 255, 255), statusBuf);
+		dl->PopClipRect();
+	}
+
+	void drawFractalPickSourceOverlay(const AppState& targetApp, const uint64_t sourceDocId,
+		const ImVec2& imgOrigin, const ImVec2& imgSize)
+	{
+		const ParamExplorerState& ex = targetApp.paramExplorer;
+		if (!ex.open || !ex.pickFromFractal)
+			return;
+
+		const bool hoveringThisViewport = ex.mouseOverSourceViewport && (ex.hoveredSourceDocId == sourceDocId);
+		if (!hoveringThisViewport)
+			return;
+
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		const ImVec2 imgMax(imgOrigin.x + imgSize.x, imgOrigin.y + imgSize.y);
+		dl->PushClipRect(imgOrigin, imgMax, true);
+
+		const float hx = std::floor(ex.hoveredSourceScreenPos.x) + 0.5f;
+		const float hy = std::floor(ex.hoveredSourceScreenPos.y) + 0.5f;
+		dl->AddLine(ImVec2(hx, imgOrigin.y), ImVec2(hx, imgMax.y), IM_COL32(105, 220, 255, 110), 1.f);
+		dl->AddLine(ImVec2(imgOrigin.x, hy), ImVec2(imgMax.x, hy), IM_COL32(105, 220, 255, 110), 1.f);
+		dl->AddCircle(ImVec2(hx, hy), 6.5f, IM_COL32(105, 220, 255, 245), 20, 1.8f);
+		dl->AddCircleFilled(ImVec2(hx, hy), 2.2f, IM_COL32(255, 210, 80, 255));
+
+		// Only draw the source pill if this viewport is not already drawing the
+		// target's main-view overlay pill in the same corner.
+		const bool alreadyHasTargetPill = (sourceDocId == targetApp.documentId) && ex.useMainView;
+		if (!alreadyHasTargetPill)
+		{
+			const std::string valStr = formatParamValue(ex.hoveredValue, ex.target.kind, 1e-4);
+			char statusBuf[256];
+			if (ex.target.kind != ParamKind::Complex)
+			{
+				std::snprintf(statusBuf, sizeof(statusBuf),
+					"Pick %s (%s) = %s | Click: apply | Esc: done",
+					ex.target.name.c_str(), scalarPickComponentLabel(ex.scalarPickComponent), valStr.c_str());
+			}
+			else
+			{
+				std::snprintf(statusBuf, sizeof(statusBuf),
+					"Pick %s = %s | Click: apply | Esc: done",
+					ex.target.name.c_str(), valStr.c_str());
+			}
+
+			const ImVec2 winMin = ImGui::GetWindowContentRegionMin();
+			const ImVec2 winPos = ImGui::GetWindowPos();
+			const ImVec2 visibleOrigin(
+				std::max(imgOrigin.x, winPos.x + winMin.x),
+				std::max(imgOrigin.y, winPos.y + winMin.y));
+			const ImVec2 pad(8.f, 4.f);
+			const ImVec2 textSize = ImGui::CalcTextSize(statusBuf);
+			const ImVec2 boxMin(visibleOrigin.x + 8.f, visibleOrigin.y + 8.f);
+			const ImVec2 boxMax(boxMin.x + textSize.x + pad.x * 2.f, boxMin.y + textSize.y + pad.y * 2.f);
+
+			dl->AddRectFilled(boxMin, boxMax, IM_COL32(14, 18, 24, 210), 4.f);
+			dl->AddRect(boxMin, boxMax, IM_COL32(100, 215, 255, 180), 4.f);
+			dl->AddText(ImVec2(boxMin.x + pad.x, boxMin.y + pad.y), IM_COL32(230, 245, 255, 255), statusBuf);
+		}
 		dl->PopClipRect();
 	}
 
@@ -1528,6 +1851,18 @@ namespace paramExplorer
 	void stepPreview(AppState& app)
 	{
 		ParamExplorerState& ex = app.paramExplorer;
+		if (!ex.open)
+		{
+			if (!ex.hasReleasedGpu && ex.previewLayerId != 0)
+			{
+				GpuJob job;
+				job.kind = GpuJob::Kind::Release;
+				job.layer = ex.previewLayerId;
+				app.gpu.submit(std::move(job));
+				ex.hasReleasedGpu = true;
+			}
+			return;
+		}
 		if (!previewActive(ex))
 			return;
 		if (!app.frameLayer)

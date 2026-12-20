@@ -274,6 +274,105 @@ int main()
 		setUseMainViewPreference(false);
 	}
 
+	std::printf("10 Fractal-viewport coordinate projection for Complex, Real, and Int parameters\n");
+	{
+		const Complex<double> picked(-3.0, 4.0); // |z| = 5.0
+		const Complex<double> current(1.25, -0.75);
+
+		// Complex with no lock -> exact z
+		const Complex<double> cNone = projectPickedComplex(picked, ParamKind::Complex,
+			ScalarPickComponent::Real, current, ComplexAxisLock::None);
+		CHECK_NEAR(cNone.x, -3.0, 1e-12);
+		CHECK_NEAR(cNone.y, 4.0, 1e-12);
+
+		// Complex with Re lock -> keeps current Re, takes picked Im
+		const Complex<double> cLockRe = projectPickedComplex(picked, ParamKind::Complex,
+			ScalarPickComponent::Real, current, ComplexAxisLock::Real);
+		CHECK_NEAR(cLockRe.x, 1.25, 1e-12);
+		CHECK_NEAR(cLockRe.y, 4.0, 1e-12);
+
+		// Complex with Im lock -> takes picked Re, keeps current Im
+		const Complex<double> cLockIm = projectPickedComplex(picked, ParamKind::Complex,
+			ScalarPickComponent::Real, current, ComplexAxisLock::Imag);
+		CHECK_NEAR(cLockIm.x, -3.0, 1e-12);
+		CHECK_NEAR(cLockIm.y, -0.75, 1e-12);
+
+		// Real projections: Re(z), Im(z), |z|
+		const Complex<double> rRe = projectPickedComplex(picked, ParamKind::Real,
+			ScalarPickComponent::Real, current, ComplexAxisLock::None);
+		const Complex<double> rIm = projectPickedComplex(picked, ParamKind::Real,
+			ScalarPickComponent::Imag, current, ComplexAxisLock::None);
+		const Complex<double> rMag = projectPickedComplex(picked, ParamKind::Real,
+			ScalarPickComponent::Magnitude, current, ComplexAxisLock::None);
+		CHECK_NEAR(rRe.x, -3.0, 1e-12);
+		CHECK_NEAR(rRe.y, 0.0, 1e-12);
+		CHECK_NEAR(rIm.x, 4.0, 1e-12);
+		CHECK_NEAR(rIm.y, 0.0, 1e-12);
+		CHECK_NEAR(rMag.x, 5.0, 1e-12);
+		CHECK_NEAR(rMag.y, 0.0, 1e-12);
+
+		// Int projections round to nearest integer
+		const Complex<double> pickedFrac(-2.6, 3.4);
+		const Complex<double> iRe = projectPickedComplex(pickedFrac, ParamKind::Int,
+			ScalarPickComponent::Real, current, ComplexAxisLock::None);
+		const Complex<double> iIm = projectPickedComplex(pickedFrac, ParamKind::Int,
+			ScalarPickComponent::Imag, current, ComplexAxisLock::None);
+		const Complex<double> iMag = projectPickedComplex(pickedFrac, ParamKind::Int,
+			ScalarPickComponent::Magnitude, current, ComplexAxisLock::None);
+		CHECK_NEAR(iRe.x, -3.0, 1e-12);
+		CHECK_NEAR(iRe.y, 0.0, 1e-12);
+		CHECK_NEAR(iIm.x, 3.0, 1e-12);
+		CHECK_NEAR(iIm.y, 0.0, 1e-12);
+		CHECK_NEAR(iMag.x, 4.0, 1e-12); // hypot(-2.6, 3.4) ~= 4.28 -> 4
+		CHECK_NEAR(iMag.y, 0.0, 1e-12);
+	}
+
+	std::printf("11 openFractalPicker() direct picking, toggle-off, and Grid Explorer transition\n");
+	{
+		FractalLayer layer;
+		layer.cf.params.fractalParameterMaps.complexParameters["seed"] = { Complex<double>(-0.6, 0.4), 0 };
+		layer.cf.params.fractalParameterMaps.realParameters["scale"] = { 1.5, 1 };
+		const ParamRef seedRef{ layer.id, ParamSection::Formula, ParamKind::Complex, "seed" };
+		const ParamRef scaleRef{ layer.id, ParamSection::Formula, ParamKind::Real, "scale" };
+
+		// Direct fractal picking without Use main view opens preview, NOT grid window
+		ParamExplorerState ex;
+		ex.useMainView = false;
+		openFractalPicker(ex, layer, seedRef);
+		CHECK(ex.open);
+		CHECK(ex.pickFromFractal);
+		CHECK(!ex.explorerWindowOpen);
+		CHECK(ex.previewOpen);
+		CHECK(ex.target == seedRef);
+
+		// Clicking crosshair again on same param closes direct picking session
+		openFractalPicker(ex, layer, seedRef);
+		CHECK(!ex.open);
+		CHECK(!ex.pickFromFractal);
+		CHECK(!ex.previewOpen);
+
+		// With Use main view enabled, direct fractal picking keeps small preview closed
+		ex.useMainView = true;
+		openFractalPicker(ex, layer, scaleRef);
+		CHECK(ex.open);
+		CHECK(ex.pickFromFractal);
+		CHECK(!ex.explorerWindowOpen);
+		CHECK(!ex.previewOpen);
+		CHECK(ex.target == scaleRef);
+
+		// Opening Grid Explorer on the same param keeps pickFromFractal active and shows grid
+		open(ex, layer, scaleRef);
+		CHECK(ex.open);
+		CHECK(ex.explorerWindowOpen);
+		CHECK(ex.pickFromFractal);
+
+		// Clicking crosshair again while Grid Explorer is open turns off pickFromFractal but keeps Grid Explorer open
+		openFractalPicker(ex, layer, scaleRef);
+		CHECK(ex.open);
+		CHECK(ex.explorerWindowOpen);
+		CHECK(!ex.pickFromFractal);
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }
