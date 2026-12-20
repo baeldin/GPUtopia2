@@ -203,13 +203,16 @@ namespace scheduler
 		return true;
 	}
 
-	void schedulePending(AppState& app, const bool runParamExplorer)
+	void schedulePending(AppState& app, const bool runParamExplorer, const bool pauseRenders)
 	{
 		if (runParamExplorer)
 		{
 			paramExplorer::stepPreview(app);
 			elementBrowser::stepPreview(app);
 		}
+
+		const bool paused = pauseRenders ||
+			(runParamExplorer && paramExplorer::isPreviewRendering(app.paramExplorer));
 
 		for (auto& lp : app.layers) {
 			FractalLayer& li = *lp;
@@ -224,7 +227,7 @@ namespace scheduler
 			}
 			if (li.jobsInFlight > 0)
 				continue;
-			if (!li.fractalKernelReady || !li.imgKernelReady || li.hasError())
+			if (paused || !li.fractalKernelReady || !li.imgKernelReady || li.hasError())
 			{
 				li.renderTimer.pause();
 				continue;
@@ -270,7 +273,7 @@ namespace scheduler
 				app.gpu.recycleImage(std::move(r.image));
 		}
 
-		schedulePending(app, true);
+		schedulePending(app, true, false);
 		return consumed;
 	}
 }

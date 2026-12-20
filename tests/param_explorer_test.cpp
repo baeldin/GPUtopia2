@@ -5,6 +5,7 @@
 #include <string>
 
 #include "cl_fractal.h"
+#include "formula_switch.h"
 #include "fractal_layer.h"
 #include "param_explorer.h"
 
@@ -371,6 +372,47 @@ int main()
 		CHECK(ex.open);
 		CHECK(ex.explorerWindowOpen);
 		CHECK(!ex.pickFromFractal);
+	}
+
+	std::printf("12 Preview rendering state reporting for main-render pausing\n");
+	{
+		ParamExplorerState ex;
+		CHECK(!isPreviewRendering(ex));
+
+		ex.open = true;
+		ex.previewOpen = true;
+		ex.useMainView = false;
+		CHECK(!isPreviewRendering(ex));
+
+		ex.jobsInFlight = 1;
+		CHECK(isPreviewRendering(ex));
+
+		ex.jobsInFlight = 0;
+		ex.hasRenderedState = true;
+		ex.currentSamples = 2;
+		ex.targetSamples = 13;
+		CHECK(isPreviewRendering(ex));
+
+		ex.currentSamples = 13;
+		CHECK(!isPreviewRendering(ex));
+
+		// SwitchModeState reporting
+		SwitchModeState sw;
+		CHECK(!formulaSwitch::isPreviewRendering(sw));
+		sw.active = true;
+		CHECK(!formulaSwitch::isPreviewRendering(sw));
+		sw.compilesInFlight = 1;
+		CHECK(formulaSwitch::isPreviewRendering(sw));
+		sw.compilesInFlight = 0;
+		sw.jobsInFlight = 1;
+		CHECK(formulaSwitch::isPreviewRendering(sw));
+		sw.jobsInFlight = 0;
+		sw.hasRenderedState = true;
+		sw.currentSamples = 1;
+		sw.targetSamples = 13;
+		CHECK(formulaSwitch::isPreviewRendering(sw));
+		sw.currentSamples = 13;
+		CHECK(!formulaSwitch::isPreviewRendering(sw));
 	}
 
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);

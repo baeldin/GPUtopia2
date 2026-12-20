@@ -1988,4 +1988,13 @@ namespace paramExplorer
 		ex.hasReleasedGpu = false;
 		app.gpu.submitPriority(std::move(job));
 	}
+
+	bool isPreviewRendering(const ParamExplorerState& ex)
+	{
+		if (!previewActive(ex))
+			return false;
+		if (ex.jobsInFlight > 0)
+			return true;
+		return ex.hasRenderedState && ex.currentSamples < ex.targetSamples;
+	}
 }

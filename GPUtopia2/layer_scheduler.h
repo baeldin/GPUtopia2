@@ -28,7 +28,9 @@ namespace scheduler
 
 	// Submit the next pending render/tonemap job for every idle visible layer
 	// of `app` (and step its parameter explorer preview when `runParamExplorer`).
-	void schedulePending(AppState& app, bool runParamExplorer = true);
+	// When `pauseRenders` is true (e.g. while an interactive preview is rendering),
+	// no new main-window render/tonemap jobs are submitted and idle layer timers pause.
+	void schedulePending(AppState& app, bool runParamExplorer = true, bool pauseRenders = false);
 
 	// Apply finished GPU work to the layers, then give every visible layer
 	// that is idle its next job. Each layer has at most one render or tonemap

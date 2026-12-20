@@ -63,6 +63,7 @@ struct GpuJob
 	double maxSeconds = 0.;         // Render: also stop after the first sample batch that ends past this (0: no limit)
 	int samplesPerRun = 1;          // Render: minimum samples per kernel launch (auto-adapted upward when fast)
 	flameRenderSettings frs;        // tonemapping settings to use
+	bool isPriority = false;        // set by submitPriority(); non-priority renders yield to queued priority jobs
 };
 
 // What came of a job. Every submitted job produces exactly one result.
@@ -118,6 +119,7 @@ private:
 	std::mutex jobMutex;
 	std::condition_variable_any jobReady;
 	std::deque<GpuJob> jobs;
+	std::atomic<int> queuedPriorityJobs{ 0 };
 
 	mutable std::mutex resultMutex;
 	std::vector<GpuResult> results;

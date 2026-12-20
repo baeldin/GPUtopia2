@@ -642,15 +642,24 @@ namespace mainView
 				ws.gpu->recycleImage(std::move(r.image));
 		}
 
-		// Schedule GPU work: switch preview, active document (and its parameter
-		// explorer), then background documents.
+		// Schedule GPU work: interactive previews first. Pause main/document
+		// renders while any preview is actively compiling or rendering samples
+		// so previews stay maximally responsive.
 		AppState* switchSourceDoc = findDoc(ws, ws.switchMode.sourceDocId);
 		formulaSwitch::stepPreview(ws.switchMode, switchSourceDoc, *ws.gpu);
-		scheduler::schedulePending(active, true);
+		paramExplorer::stepPreview(active);
+		elementBrowser::stepPreview(active);
+		const bool elementBrowserRendering = active.elementBrowser.open &&
+			(active.elementBrowser.jobsInFlight > 0 || active.elementBrowser.hasPendingThumbnails);
+		const bool pauseMainRenders =
+			formulaSwitch::isPreviewRendering(ws.switchMode) ||
+			paramExplorer::isPreviewRendering(active.paramExplorer) ||
+			elementBrowserRendering;
+		scheduler::schedulePending(active, false, pauseMainRenders);
 		for (auto& dp : ws.docs)
 		{
 			if (dp.get() != &active)
-				scheduler::schedulePending(*dp, false);
+				scheduler::schedulePending(*dp, false, pauseMainRenders);
 		}
 
 		focus.note(paramExplorer::drawPreviewWindow(active), FocusPanel::None);

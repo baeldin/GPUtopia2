@@ -925,6 +925,15 @@ namespace formulaSwitch
 		gpu.submitPriority(std::move(job));
 	}
 
+	bool isPreviewRendering(const SwitchModeState& sw)
+	{
+		if (!sw.active)
+			return false;
+		if (sw.jobsInFlight > 0 || sw.compiling())
+			return true;
+		return sw.hasRenderedState && sw.currentSamples < sw.targetSamples;
+	}
+
 	void drawSourceViewportOverlay(const SwitchModeState& sw, const ImVec2& imgOrigin, const ImVec2& imgSize)
 	{
 		if (!sw.active)

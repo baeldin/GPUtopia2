@@ -102,6 +102,7 @@ void GpuWorker::submit(GpuJob job)
 
 void GpuWorker::submitPriority(GpuJob job)
 {
+	job.isPriority = true;
 	{
 		std::lock_guard lock(jobMutex);
 		auto it = jobs.begin();
@@ -113,6 +114,7 @@ void GpuWorker::submitPriority(GpuJob job)
 			++it;
 		}
 		jobs.insert(it, std::move(job));
+		queuedPriorityJobs.fetch_add(1, std::memory_order_relaxed);
 	}
 	jobReady.notify_one();
 }
@@ -183,6 +185,8 @@ void GpuWorker::run(std::stop_token stop)
 			}
 			job = std::move(jobs.front());
 			jobs.pop_front();
+			if (job.isPriority)
+				queuedPriorityJobs.fetch_sub(1, std::memory_order_relaxed);
 		}
 		GpuResult result;
 		result.kind = job.kind;
@@ -303,6 +307,10 @@ void GpuWorker::execute(const GpuJob& job, GpuResult& result)
 			// VSync frame at small sample counts. Always at a sample boundary.
 			if (current > job.sampleStart)
 			{
+				// Yield promptly to an interactive preview job waiting in the
+				// queue, preserving all samples accumulated so far.
+				if (!job.isPriority && queuedPriorityJobs.load(std::memory_order_relaxed) > 0)
+					break;
 				const double jobElapsed = std::chrono::duration<double>(clock::now() - jobStart).count();
 				if (job.maxSeconds > 0. && jobElapsed >= job.maxSeconds)
 					break;

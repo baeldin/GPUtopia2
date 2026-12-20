@@ -168,6 +168,10 @@ namespace formulaSwitch
 	// Keep the preview compiled and rendering for the currently hovered coordinate.
 	void stepPreview(SwitchModeState& sw, AppState* sourceDoc, GpuWorker& gpu);
 
+	// True while Switch Mode's preview is compiling or actively rendering samples
+	// (used to pause main-window rendering so previews stay responsive).
+	bool isPreviewRendering(const SwitchModeState& sw);
+
 	// Draw crosshair and translucent status pill over the source viewport while picking.
 	void drawSourceViewportOverlay(const SwitchModeState& sw, const ImVec2& imgOrigin, const ImVec2& imgSize);
 

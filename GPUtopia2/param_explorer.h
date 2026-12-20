@@ -265,4 +265,8 @@ namespace paramExplorer
 
 	// Schedule or cancel preview GPU render jobs as needed. Called from scheduler::step.
 	void stepPreview(AppState& app);
+
+	// True while the explorer preview has GPU work in flight or remaining
+	// preview samples to render (used to pause main-window rendering).
+	bool isPreviewRendering(const ParamExplorerState& ex);
 }
