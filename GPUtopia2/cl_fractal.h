@@ -517,6 +517,9 @@ public:
 	color insideSolidColor = defaultSolidColor();
 	color outsideSolidColor = defaultSolidColor();
 	color mappingSolidColor = defaultSolidColor();
+	// Transient calculation purpose (not saved): 0 = normal render,
+	// 1 = thumbnail/browser preview, 2 = interactive explore/switch preview.
+	int calcPurpose = 0;
 	clFractalStatus status;
 	uint32_t verbosity = 0;
 	clFractal() {}

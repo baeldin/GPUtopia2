@@ -1614,6 +1614,65 @@ int main()
 		}
 	}
 
+	std::printf("XVII Built-in calcPurpose specialization\n");
+	{
+		const std::filesystem::path tmpCol =
+			std::filesystem::temp_directory_path() / "gputopia_calc_purpose_test.cl";
+		{
+			std::ofstream out(tmpCol);
+			out <<
+				"__parameters:\n"
+				"__init:\n"
+				"__loop:\n"
+				"__final:\n"
+				"    if (calcPurpose == 1)\n"
+				"        outColor += toColor4((float4)(0.0f, 1.0f, 0.0f, 1.0f));\n"
+				"    else if (calcPurpose == 2)\n"
+				"        outColor += toColor4((float4)(0.0f, 0.0f, 1.0f, 1.0f));\n"
+				"    else\n"
+				"        outColor += toColor4((float4)(1.0f, 0.0f, 0.0f, 1.0f));\n";
+		}
+
+		newCLF(app);
+		runUntilIdle(app);
+		L().cf.insideColoringCLFragmentFile = tmpCol.string();
+		L().cf.outsideColoringCLFragmentFile = tmpCol.string();
+		L().cf.image.size = clSize(16, 16);
+		L().cf.image.targetQuality = 1;
+		L().cf.image.updateComplexSubplane();
+		L().cf.image.resetStatus();
+		L().cf.calcPurpose = 0;
+		L().markChanged(Change::Fragments | Change::Size);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+		{
+			const color px = L().layerImageToFloat()[8 * 16 + 8];
+			CHECK(px.r > 0.95f && px.g < 0.05f && px.b < 0.05f);
+		}
+
+		L().cf.calcPurpose = 1;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const color px = L().layerImageToFloat()[8 * 16 + 8];
+			CHECK(px.r < 0.05f && px.g > 0.95f && px.b < 0.05f);
+		}
+
+		L().cf.calcPurpose = 2;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const color px = L().layerImageToFloat()[8 * 16 + 8];
+			CHECK(px.r < 0.05f && px.g < 0.05f && px.b > 0.95f);
+		}
+
+		L().cf.calcPurpose = 0;
+		std::error_code ec;
+		std::filesystem::remove(tmpCol, ec);
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }

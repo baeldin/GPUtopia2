@@ -666,6 +666,7 @@ namespace formulaSwitch
 		sw.scope = scope;
 		sw.validation = std::move(validation);
 		sw.previewBaseCf = std::move(baseCf);
+		sw.previewBaseCf.calcPurpose = 2;
 		sw.initialDefaultZ = initialPickedDefault(sw.previewBaseCf, sw.validation.spec);
 		sw.hoveredZ = sw.initialDefaultZ;
 		sw.hasHoveredZ = false;
@@ -817,6 +818,7 @@ namespace formulaSwitch
 			if (buildSwitchedFractal(L->cf, sw.validation, nullptr, refreshed))
 			{
 				sw.previewBaseCf = std::move(refreshed);
+				sw.previewBaseCf.calcPurpose = 2;
 			}
 		}
 

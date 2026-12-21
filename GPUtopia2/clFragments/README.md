@@ -116,7 +116,8 @@ A few names belong to the template and are never renamed:
 ## Available in every section
 
 From the template: `z0` (the sample's position in the complex plane), `iter`,
-`maxIterations`, `bailout`, `gradient` and `nColors` (for `getColor`),
+`maxIterations`, `bailout`, `calcPurpose` (`0` = normal render, `1` = thumbnail
+or browser preview, `2` = interactive preview), `gradient` and `nColors` (for `getColor`),
 `pixelIdx`, `image_size`, `complex_subplane`, `rot`, `flameWarmup`,
 `colorsRGBA` (for `setColor`).
 

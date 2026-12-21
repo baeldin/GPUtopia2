@@ -64,6 +64,8 @@ std::string buildSpecializationFlags(const clFractal& cf)
     flags += " -DSPEC_FLAME_POINT_SELECTION=" + std::to_string(cf.flamePointSelection);
     flags += " -DSPEC_INSIDE_TRANSFER=" + std::to_string(sanitizeColorTransferFunction(cf.insideTransferFunction));
     flags += " -DSPEC_OUTSIDE_TRANSFER=" + std::to_string(sanitizeColorTransferFunction(cf.outsideTransferFunction));
+    if (cf.calcPurpose != 0)
+        flags += " -DSPEC_CALC_PURPOSE=" + std::to_string(cf.calcPurpose);
     auto addEnums = [&](const char* prefix, const parameterMapEnum& m) {
         for (const auto& [name, entry] : m)
         {

@@ -199,6 +199,10 @@ __kernel void computeLoop(
 #else
     const int mode = mode_arg;
 #endif
+#ifndef SPEC_CALC_PURPOSE
+#define SPEC_CALC_PURPOSE 0
+#endif
+    const int calcPurpose = SPEC_CALC_PURPOSE;
 #ifdef SPEC_INSIDE_TRANSFER
     const int insideTransfer = SPEC_INSIDE_TRANSFER;
 #else

@@ -611,6 +611,7 @@ namespace elementBrowser
 							continue;
 					}
 					clFractal cf(*ls.fractal);
+					cf.calcPurpose = 1;
 					cf.image.size = wantSize;
 					cf.image.updateComplexSubplane();
 					const uint32_t maxSamples = (cf.mode >= 1) ? kMaxFlameThumbSamples : kMaxEscapeThumbSamples;
@@ -649,6 +650,7 @@ namespace elementBrowser
 					outError = "Fragment parse error";
 				return false;
 			}
+			previewCf.calcPurpose = 1;
 			previewCf.image.size = wantSize;
 			previewCf.image.updateComplexSubplane();
 			const uint32_t maxSamples = (previewCf.mode >= 1) ? kMaxFlameThumbSamples : kMaxEscapeThumbSamples;

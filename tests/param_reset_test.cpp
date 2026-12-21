@@ -902,6 +902,21 @@ __bailout:
 		CHECK(L.cf.outsideSolidColor == clFractal::defaultSolidColor());
 		CHECK((L.pendingChanges & Change::Render) != 0);
 	}
+
+	void testCalcPurposeSpecialization()
+	{
+		clFractal cf;
+		CHECK(cf.calcPurpose == 0);
+		CHECK(cf.makeCLCode(NEW_FILES));
+		CHECK(cf.fullCLcode.find("#ifndef SPEC_CALC_PURPOSE") != std::string::npos);
+		CHECK(cf.fullCLcode.find("const int calcPurpose = SPEC_CALC_PURPOSE;") != std::string::npos);
+		CHECK(buildSpecializationFlags(cf).find("SPEC_CALC_PURPOSE") == std::string::npos);
+
+		cf.calcPurpose = 1;
+		CHECK(buildSpecializationFlags(cf).find("-DSPEC_CALC_PURPOSE=1") != std::string::npos);
+		cf.calcPurpose = 2;
+		CHECK(buildSpecializationFlags(cf).find("-DSPEC_CALC_PURPOSE=2") != std::string::npos);
+	}
 }
 
 int main()
@@ -916,6 +931,7 @@ int main()
 	testBlueNoiseDefault();
 	testBoolParameterAndBooleanEnumCheckbox();
 	testConditionalSolidMasking();
+	testCalcPurposeSpecialization();
 	testFormulaDoubleClickAndResetButton();
 	testColoringDoubleClickAndResetButton();
 	testMappingAndMultiEditDoubleClickAndReset();
