@@ -163,12 +163,14 @@ namespace
 		src.cf.params.outsideColoringParameterMaps.realParameters["density"] = { 3.5, 0 };
 		src.cf.params.outsideColoringParameterMaps.integerParameters["steps"] = { 12, 1 };
 		src.cf.outsideGradientShift = 0.375f;
+		src.cf.outsideColorDensity = 2.75f;
 		src.cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::None);
 		src.cf.outsideSolidColor = color(0.25f, 0.5f, 0.75f, 0.6f);
 
 		const json j = clipboardOps::serializeColoring(
 			src.cf.outsideColoringCLFragmentFile, src.cf.params.outsideColoringParameterMaps,
-			src.cf.outsideGradientShift, src.cf.outsideTransferFunction, src.cf.outsideSolidColor);
+			src.cf.outsideGradientShift, src.cf.outsideTransferFunction, src.cf.outsideSolidColor,
+			src.cf.outsideColoringCLFragmentEntry, src.cf.outsideColorDensity);
 		CHECK(clipboardOps::classifyJson(j) == clipboardOps::ContentKind::ColoringAlgorithm);
 
 		// Paste outside coloring into inside coloring!
@@ -176,6 +178,7 @@ namespace
 		dst.cf.fractalCLFragmentFile = "clFragments/fractalFormulas/burningship.cl";
 		dst.cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_iteration.cl";
 		dst.cf.outsideGradientShift = 0.125f;
+		dst.cf.outsideColorDensity = 4.5f;
 		dst.cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::Sqr);
 		dst.cf.outsideSolidColor = color(0.9f, 0.1f, 0.2f, 1.f);
 		dst.cf.gradient.setShift(0.6f);
@@ -187,6 +190,8 @@ namespace
 		CHECK(dst.cf.params.insideColoringParameterMaps.integerParameters.at("steps").first == 12);
 		CHECK(dst.cf.insideGradientShift == 0.375f);
 		CHECK(dst.cf.outsideGradientShift == 0.125f); // untouched
+		CHECK(dst.cf.insideColorDensity == 2.75f);
+		CHECK(dst.cf.outsideColorDensity == 4.5f);    // untouched
 		CHECK(dst.cf.insideTransferFunction == static_cast<int>(ColorTransferFunction::None));
 		CHECK(dst.cf.outsideTransferFunction == static_cast<int>(ColorTransferFunction::Sqr)); // untouched
 		CHECK(dst.cf.insideSolidColor == color(0.25f, 0.5f, 0.75f, 0.6f));
@@ -202,23 +207,34 @@ namespace
 		CHECK(dst.cf.outsideColoringCLFragmentFile == "clFragments/coloringAlgorithms/exp_smoothing.cl");
 		CHECK(dst.cf.params.outsideColoringParameterMaps.realParameters.at("density").first == 3.5);
 		CHECK(dst.cf.outsideGradientShift == 0.375f);
+		CHECK(dst.cf.outsideColorDensity == 2.75f);
 		CHECK(dst.cf.outsideTransferFunction == static_cast<int>(ColorTransferFunction::None));
 		CHECK(dst.cf.outsideSolidColor == color(0.25f, 0.5f, 0.75f, 0.6f));
 		CHECK((dst.pendingChanges & Change::Code) != 0);
 
-		// Legacy coloring JSON without gradientShift, transferFunction, or solidColor
-		// defaults shift to 0.0, transfer to Linear (0), and solidColor to opaque black.
+		// Legacy coloring JSON without gradientShift, colorDensity, transferFunction, or solidColor
+		// defaults shift to 0.0, colorDensity to 1.0, transfer to Linear (1), and solidColor to opaque black.
 		json legacyColoring = j;
 		legacyColoring.erase("gradientShift");
+		legacyColoring.erase("colorDensity");
 		legacyColoring.erase("transferFunction");
 		legacyColoring.erase("solidColor");
 		clipboardOps::applyColoringJson(dst, false, legacyColoring);
 		CHECK(dst.cf.outsideGradientShift == 0.f);
 		CHECK(dst.cf.insideGradientShift == 0.375f);
+		CHECK(dst.cf.outsideColorDensity == 1.f);
+		CHECK(dst.cf.insideColorDensity == 2.75f);
 		CHECK(dst.cf.outsideTransferFunction == static_cast<int>(ColorTransferFunction::Linear));
 		CHECK(dst.cf.insideTransferFunction == static_cast<int>(ColorTransferFunction::None));
 		CHECK(dst.cf.outsideSolidColor == color(0.f, 0.f, 0.f, 1.f));
 		CHECK(dst.cf.insideSolidColor == color(0.25f, 0.5f, 0.75f, 0.6f));
+
+		// Legacy coloring JSON with old per-fragment `colorDensity` parameter migrates it.
+		json legacyParamDensity = legacyColoring;
+		legacyParamDensity["params"]["realParameters"]["colorDensity"] = json::array({ 6.25, 0 });
+		clipboardOps::applyColoringJson(dst, false, legacyParamDensity);
+		CHECK(dst.cf.outsideColorDensity == 6.25f);
+		CHECK(dst.cf.insideColorDensity == 2.75f);
 
 		// Out-of-range transferFunction in clipboard JSON sanitizes to Linear.
 		json invalidTransfer = j;
@@ -242,22 +258,26 @@ namespace
 		// Verify real fragment parsing preserves pasted parameter values (when clFragments is in CWD).
 		if (dst.cf.clFragmentExists("clFragments/full_template.cl") &&
 			dst.cf.clFragmentExists("clFragments/fractalFormulas/julia.cl") &&
-			dst.cf.clFragmentExists("clFragments/coloringAlgorithms/exp_smoothing.cl"))
+			dst.cf.clFragmentExists("clFragments/coloringAlgorithms/smoothMandelbrot.cl"))
 		{
 			FractalLayer live;
 			live.cf.fractalCLFragmentFile = "clFragments/fractalFormulas/julia.cl";
-			live.cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/exp_smoothing.cl";
+			live.cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/smoothMandelbrot.cl";
 			CHECK(live.cf.makeCLCode(NEW_FILES));
 			CHECK(live.cf.params.fractalParameterMaps.complexParameters.count("seed") == 1);
 			live.cf.params.fractalParameterMaps.complexParameters["seed"].first = Complex<double>(0.285, 0.01);
 			live.cf.bailout = 42.f;
 			live.cf.useDouble = true;
-			CHECK(live.cf.params.outsideColoringParameterMaps.realParameters.count("colorDensity") == 1);
-			live.cf.params.outsideColoringParameterMaps.realParameters["colorDensity"].first = 4.75;
+			CHECK(live.cf.params.outsideColoringParameterMaps.realParameters.count("colorDensity") == 0);
+			CHECK(live.cf.params.outsideColoringParameterMaps.realParameters.count("power") == 1);
+			live.cf.params.outsideColoringParameterMaps.realParameters["power"].first = 3.5;
+			live.cf.outsideColorDensity = 4.75f;
 
 			const json fj = clipboardOps::serializeFormula(live.cf);
 			const json cj = clipboardOps::serializeColoring(
-				live.cf.outsideColoringCLFragmentFile, live.cf.params.outsideColoringParameterMaps);
+				live.cf.outsideColoringCLFragmentFile, live.cf.params.outsideColoringParameterMaps,
+				live.cf.outsideGradientShift, live.cf.outsideTransferFunction, live.cf.outsideSolidColor,
+				live.cf.outsideColoringCLFragmentEntry, live.cf.outsideColorDensity);
 
 			FractalLayer target;
 			CHECK(target.cf.makeCLCode(NEW_FILES));
@@ -268,8 +288,9 @@ namespace
 			CHECK(target.cf.params.fractalParameterMaps.complexParameters.at("seed").first.y == 0.01);
 			CHECK(target.cf.bailout == 42.f);
 			CHECK(target.cf.useDouble == true);
-			CHECK(target.cf.insideColoringCLFragmentFile == "clFragments/coloringAlgorithms/exp_smoothing.cl");
-			CHECK(target.cf.params.insideColoringParameterMaps.realParameters.at("colorDensity").first == 4.75);
+			CHECK(target.cf.insideColoringCLFragmentFile == "clFragments/coloringAlgorithms/smoothMandelbrot.cl");
+			CHECK(target.cf.params.insideColoringParameterMaps.realParameters.at("power").first == 3.5);
+			CHECK(target.cf.insideColorDensity == 4.75f);
 		}
 	}
 
@@ -376,8 +397,10 @@ namespace
 		CHECK(dst.cf.insideGradientShift == 0.15f);
 		CHECK(dst.cf.outsideGradientShift == 0.85f);
 
-		// clFractalContainer round-trip preserves shifts, transfer functions, and solid colors independently.
+		// clFractalContainer round-trip preserves shifts, densities, transfer functions, and solid colors independently.
 		dst.cf.gradient.setShift(0.2f);
+		dst.cf.insideColorDensity = 0.75f;
+		dst.cf.outsideColorDensity = 3.25f;
 		dst.cf.insideTransferFunction = static_cast<int>(ColorTransferFunction::None);
 		dst.cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::Tanh);
 		dst.cf.insideSolidColor = color(0.1f, 0.2f, 0.3f, 0.4f);
@@ -387,23 +410,37 @@ namespace
 		CHECK(cfReloaded.gradient.shift == 0.2f);
 		CHECK(cfReloaded.insideGradientShift == 0.15f);
 		CHECK(cfReloaded.outsideGradientShift == 0.85f);
+		CHECK(cfReloaded.insideColorDensity == 0.75f);
+		CHECK(cfReloaded.outsideColorDensity == 3.25f);
 		CHECK(cfReloaded.insideTransferFunction == static_cast<int>(ColorTransferFunction::None));
 		CHECK(cfReloaded.outsideTransferFunction == static_cast<int>(ColorTransferFunction::Tanh));
 		CHECK(cfReloaded.insideSolidColor == color(0.1f, 0.2f, 0.3f, 0.4f));
 		CHECK(cfReloaded.outsideSolidColor == color(0.8f, 0.7f, 0.6f, 0.9f));
 
-		// Legacy clFractalContainer JSON without transfer/solid fields defaults to Linear + opaque black,
-		// and out-of-range values sanitize to Linear (0).
+		// Legacy clFractalContainer JSON without density/transfer/solid fields defaults cleanly,
+		// and out-of-range values sanitize to Linear (1).
 		json legacyCfJson = cfJson;
+		legacyCfJson.erase("insideColorDensity");
+		legacyCfJson.erase("outsideColorDensity");
 		legacyCfJson.erase("insideTransferFunction");
 		legacyCfJson.erase("outsideTransferFunction");
 		legacyCfJson.erase("insideSolidColor");
 		legacyCfJson.erase("outsideSolidColor");
 		const clFractal cfLegacy(legacyCfJson.get<clFractalContainer>());
+		CHECK(cfLegacy.insideColorDensity == 1.f);
+		CHECK(cfLegacy.outsideColorDensity == 1.f);
 		CHECK(cfLegacy.insideTransferFunction == static_cast<int>(ColorTransferFunction::Linear));
 		CHECK(cfLegacy.outsideTransferFunction == static_cast<int>(ColorTransferFunction::Linear));
 		CHECK(cfLegacy.insideSolidColor == color(0.f, 0.f, 0.f, 1.f));
 		CHECK(cfLegacy.outsideSolidColor == color(0.f, 0.f, 0.f, 1.f));
+
+		// Legacy clFractalContainer JSON with per-fragment realParameters["colorDensity"] migrates cleanly.
+		json migratedCfJson = legacyCfJson;
+		migratedCfJson["params"]["insideColoringParameterMaps"]["realParameters"]["colorDensity"] = json::array({ 2.5, 0 });
+		migratedCfJson["params"]["outsideColoringParameterMaps"]["realParameters"]["colorDensity"] = json::array({ 5.25, 1 });
+		const clFractal cfMigrated(migratedCfJson.get<clFractalContainer>());
+		CHECK(cfMigrated.insideColorDensity == 2.5f);
+		CHECK(cfMigrated.outsideColorDensity == 5.25f);
 
 		json badTransferCfJson = cfJson;
 		badTransferCfJson["insideTransferFunction"] = -5;

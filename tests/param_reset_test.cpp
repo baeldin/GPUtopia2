@@ -482,6 +482,26 @@ namespace
 		CHECK((L.pendingChanges & Change::NoHistory) == 0);
 		h.settle(drawOutside);
 
+		// 1b. Color Density drag widget double-click (frame and label) resets to 1.f WITH history.
+		ImVec2 densityFrame, densityLabel;
+		CHECK(findWidgetFrameCenter(h, "Outside", "Color Density", densityFrame, densityLabel, drawOutside));
+		L.cf.outsideColorDensity = 4.25f;
+		L.pendingChanges = Change::None;
+		h.doubleClickAt(densityFrame, drawOutside);
+		CHECK(L.cf.outsideColorDensity == clFractal::defaultColorDensity);
+		CHECK((L.pendingChanges & Change::Render) != 0);
+		CHECK((L.pendingChanges & Change::NoHistory) == 0);
+		CHECK(GImGui->ActiveId == 0);
+		h.settle(drawOutside);
+
+		L.cf.outsideColorDensity = -2.5f;
+		L.pendingChanges = Change::None;
+		h.doubleClickAt(densityLabel, drawOutside);
+		CHECK(L.cf.outsideColorDensity == clFractal::defaultColorDensity);
+		CHECK((L.pendingChanges & Change::Render) != 0);
+		CHECK((L.pendingChanges & Change::NoHistory) == 0);
+		h.settle(drawOutside);
+
 		// 2. Transfer Function combo double-click resets from Log to Linear.
 		ImVec2 tfFrame, tfLabel;
 		CHECK(findWidgetFrameCenter(h, "Outside", "Transfer Function", tfFrame, tfLabel, drawOutside));
@@ -563,11 +583,11 @@ namespace
 		CHECK((L.pendingChanges & Change::Render) != 0);
 		h.settle(drawOutside);
 
-		// 5. "Reset Parameters" button in Outside resets transfer function, solid color, shift, and fragment params.
+		// 5. "Reset Parameters" button in Outside resets transfer function, solid color, density, shift, and fragment params.
 		L.cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::None);
 		L.cf.outsideSolidColor = color(1.f, 0.f, 0.f, 1.f);
+		L.cf.outsideColorDensity = 9.0f;
 		L.cf.outsideGradientShift = 0.75f;
-		L.cf.params.outsideColoringParameterMaps.realParameters.at("colorDensity").first = 9.0;
 		L.cf.params.outsideColoringParameterMaps.realParameters.at("power").first = 5.0;
 		L.pendingChanges = Change::None;
 
@@ -576,6 +596,7 @@ namespace
 		h.clickAt(resetBtn, drawOutside);
 		CHECK(L.cf.outsideTransferFunction == clFractal::defaultTransferFunction);
 		CHECK(L.cf.outsideSolidColor == clFractal::defaultSolidColor());
+		CHECK(L.cf.outsideColorDensity == clFractal::defaultColorDensity);
 		CHECK(L.cf.outsideGradientShift == clFractal::defaultGradientShift);
 		CHECK(parametersMatchDefaults(L.cf.params.outsideColoringParameterMaps, L.cf.defaultParams.outsideColoringParameterMaps));
 		CHECK((L.pendingChanges & Change::Render) != 0);
@@ -587,14 +608,15 @@ namespace
 			insideSettingsWindow(selected, explorer);
 		};
 		L.cf.insideTransferFunction = static_cast<int>(ColorTransferFunction::Exp);
+		L.cf.insideColorDensity = 4.2f;
 		L.cf.insideGradientShift = 0.3f;
-		L.cf.params.insideColoringParameterMaps.realParameters.at("colorDensity").first = 4.2;
 		L.pendingChanges = Change::None;
 
 		ImVec2 insideResetBtn, unusedLabel2;
 		CHECK(findWidgetFrameCenter(h, "Inside", "Reset Parameters", insideResetBtn, unusedLabel2, drawInside));
 		h.clickAt(insideResetBtn, drawInside);
 		CHECK(L.cf.insideTransferFunction == clFractal::defaultTransferFunction);
+		CHECK(L.cf.insideColorDensity == clFractal::defaultColorDensity);
 		CHECK(L.cf.insideGradientShift == clFractal::defaultGradientShift);
 		CHECK(parametersMatchDefaults(L.cf.params.insideColoringParameterMaps, L.cf.defaultParams.insideColoringParameterMaps));
 		CHECK((L.pendingChanges & Change::Render) != 0);

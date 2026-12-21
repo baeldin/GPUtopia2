@@ -1,5 +1,4 @@
 __parameters:
-float parameter colorDensity = 1.f;
 __init:
 //=====| coloring init
         real min_distance = 1e20;
@@ -14,7 +13,7 @@ __loop:
 				if ((uint)xy.x < (uint)image_size.x && (uint)xy.y < (uint)image_size.y)
 				{
 					int pixelIndex = (image_size.y - 1 - xy.y) * image_size.x + xy.x;
-					color4 col = getColor(gradient, @colorDensity * (float)sqrt(min_distance), nColors);
+					color4 col = getColor(gradient, (float)sqrt(min_distance), nColors);
 					setColor(colorsRGBA, col, pixelIndex);
 				}
 			}

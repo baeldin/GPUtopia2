@@ -195,7 +195,8 @@ __kernel void computeLoop(
     const float2 gradient_shift,       // 13: {insideShift, outsideShift} in [0, 1)
     const int2 transfer_func_arg,      // 14: {insideTransfer, outsideTransfer}
     const float4 inside_solid_color,   // 15: premultiplied linear RGBA for inside None transfer
-    const float4 outside_solid_color   // 16: premultiplied linear RGBA for outside None transfer
+    const float4 outside_solid_color,  // 16: premultiplied linear RGBA for outside None transfer
+    const float2 color_density         // 17: {insideColorDensity, outsideColorDensity}
 ,
     const int ciPar_diag_sample_count,
     const int ciPar_pattern_arg,
@@ -409,12 +410,12 @@ __kernel void computeLoop(
             }
             else
             {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
     ciVar_gaussIdx = floor(z.x + 10000) * 10000 + floor(z.y);
     ciVar_dot_dist = 0.25 * ciPar_dot_size * ciPar_dot_size;
 
 #undef getColor
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
     coVar_gaussIdx = floor(z.x + 10000) * 10000 + floor(z.y);
     coVar_dot_dist = 0.25 * coPar_dot_size * coPar_dot_size;
 
@@ -449,7 +450,7 @@ bailedOut = true;
 
                 if (flamePointSelection != 1)
                 {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
                     //=========| coloring loop
 			// empty for smooth mandelbrot
 
@@ -457,7 +458,7 @@ bailedOut = true;
                 }
                 if (flamePointSelection != 2)
                 {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
                     //=========| coloring loop
 			// empty for smooth mandelbrot
 
@@ -490,12 +491,12 @@ bailedOut = true;
                 {
     z = z0;
 
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
     ciVar_gaussIdx = floor(z.x + 10000) * 10000 + floor(z.y);
     ciVar_dot_dist = 0.25 * ciPar_dot_size * ciPar_dot_size;
 
 #undef getColor
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
     coVar_gaussIdx = floor(z.x + 10000) * 10000 + floor(z.y);
     coVar_dot_dist = 0.25 * coPar_dot_size * coPar_dot_size;
 
@@ -514,7 +515,7 @@ bailedOut = true;
                 color4 outColor = (color4)(0);
                 if (bailedOut)
                 {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
                     //=====| coloring final
 // 		// this part has to set colorsR/G/B/A[i], 
 float4 coVar_dotColor = (float4)(1.f, 1.f, 1.f, 1.f);
@@ -540,7 +541,7 @@ outColor += toColor4(coVar_dotColor);
                 }
                 else
                 {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
                     //=====| coloring final
 // 		// this part has to set colorsR/G/B/A[i], 
 float4 ciVar_dotColor = (float4)(1.f, 1.f, 1.f, 1.f);
@@ -659,14 +660,14 @@ bailedOut = true;
                 //=====| fractal formula init
 complex z = z0;
 
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
                 
 //=====| coloring init 
 const int ciVar_gaussIdx = floor(z.x + 10000) * 10000 + floor(z.y);
 const float ciVar_dot_dist = 0.25 * ciPar_dot_size * ciPar_dot_size;
 
 #undef getColor
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
                 
 //=====| coloring init 
 const int coVar_gaussIdx = floor(z.x + 10000) * 10000 + floor(z.y);
@@ -682,7 +683,7 @@ const float coVar_dot_dist = 0.25 * coPar_dot_size * coPar_dot_size;
 #ifdef FLAME
                     if (flamePointSelection != 1)
                     {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
                         //=========| coloring loop
 			// empty for smooth mandelbrot
 
@@ -690,19 +691,19 @@ const float coVar_dot_dist = 0.25 * coPar_dot_size * coPar_dot_size;
                     }
                     if (flamePointSelection != 2)
                     {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
                         //=========| coloring loop
 			// empty for smooth mandelbrot
 
 #undef getColor
                     }
 #else
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
                     //=========| coloring loop
 			// empty for smooth mandelbrot
 
 #undef getColor
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
                     //=========| coloring loop
 			// empty for smooth mandelbrot
 
@@ -716,7 +717,7 @@ bailedOut = true;
                 }
                 if (bailedOut)
                 {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
                     //=====| coloring final
 // 		// this part has to set colorsR/G/B/A[i], 
 float4 coVar_dotColor = (float4)(1.f, 1.f, 1.f, 1.f);
@@ -742,7 +743,7 @@ outColor += toColor4(coVar_dotColor);
 		        }
                 else
                 {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
                     //=====| coloring final
 // 		// this part has to set colorsR/G/B/A[i], 
 float4 ciVar_dotColor = (float4)(1.f, 1.f, 1.f, 1.f);

@@ -63,6 +63,7 @@ enum class FractalKernelArg : int {
     TRANSFER_FUNC = 14,
     INSIDE_SOLID_COLOR = 15,
     OUTSIDE_SOLID_COLOR = 16,
+    COLOR_DENSITY = 17,
     // Add any further indices here if needed.
 };
 

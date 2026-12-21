@@ -1,5 +1,4 @@
 __parameters:
-float parameter colorDensity = 1.f;
 real parameter power = 2.;
 enum parameter repeat = 1 {No, Yes};
 __init:
@@ -12,7 +11,7 @@ __final:
 		c = pow(c / length(dz), (real)1. / @power);
 		if (@repeat == 0)
 		    c = c > (real)1. ? (real)1. : c;
-		outColor += getColor(gradient, @colorDensity * c, nColors);
+		outColor += getColor(gradient, c, nColors);
 __functions:
 //=====| functions for use in the init, loop, and final parts
 

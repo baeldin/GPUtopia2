@@ -30,7 +30,8 @@ namespace clipboardOps
 		float gradientShift = 0.f,
 		int transferFunction = static_cast<int>(ColorTransferFunction::Linear),
 		const color& solidColor = color(0.f, 0.f, 0.f, 1.f),
-		const std::string& fragmentEntry = "");
+		const std::string& fragmentEntry = "",
+		float colorDensity = clFractal::defaultColorDensity);
 	json serializeFormula(const clFractal& cf);
 	json serializeMapping(const MappingSlot& slot);
 	json serializeGradient(const Gradient& grad);

@@ -351,6 +351,11 @@ inline int sanitizeColorTransferFunction(const int value)
 	return static_cast<int>(ColorTransferFunction::Linear);
 }
 
+inline float sanitizeColorDensity(const float value)
+{
+	return std::isfinite(value) ? value : 1.f;
+}
+
 class gradientContainer;
 
 class clFractalContainer
@@ -374,6 +379,8 @@ public:
 	int flameWarmup = 0;
 	float insideGradientShift = 0.f;
 	float outsideGradientShift = 0.f;
+	float insideColorDensity = 1.f;
+	float outsideColorDensity = 1.f;
 	int insideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
 	int outsideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
 	color insideSolidColor = color(0.f, 0.f, 0.f, 1.f);
@@ -406,6 +413,8 @@ inline void to_json(json& j, const clFractalContainer& c)
 	j["flameWarmup"] = c.flameWarmup;
 	j["insideGradientShift"] = c.insideGradientShift;
 	j["outsideGradientShift"] = c.outsideGradientShift;
+	j["insideColorDensity"] = c.insideColorDensity;
+	j["outsideColorDensity"] = c.outsideColorDensity;
 	j["insideTransferFunction"] = c.insideTransferFunction;
 	j["outsideTransferFunction"] = c.outsideTransferFunction;
 	j["insideSolidColor"] = c.insideSolidColor;
@@ -434,6 +443,20 @@ inline void from_json(const json& j, clFractalContainer& c)
 	c.flameWarmup = j.value("flameWarmup", def.flameWarmup);
 	c.insideGradientShift = j.value("insideGradientShift", def.insideGradientShift);
 	c.outsideGradientShift = j.value("outsideGradientShift", def.outsideGradientShift);
+	if (j.contains("insideColorDensity"))
+		c.insideColorDensity = j.value("insideColorDensity", def.insideColorDensity);
+	else if (const auto it = c.params.insideColoringParameterMaps.realParameters.find("colorDensity");
+		it != c.params.insideColoringParameterMaps.realParameters.end())
+		c.insideColorDensity = static_cast<float>(it->second.first);
+	else
+		c.insideColorDensity = def.insideColorDensity;
+	if (j.contains("outsideColorDensity"))
+		c.outsideColorDensity = j.value("outsideColorDensity", def.outsideColorDensity);
+	else if (const auto it = c.params.outsideColoringParameterMaps.realParameters.find("colorDensity");
+		it != c.params.outsideColoringParameterMaps.realParameters.end())
+		c.outsideColorDensity = static_cast<float>(it->second.first);
+	else
+		c.outsideColorDensity = def.outsideColorDensity;
 	c.insideTransferFunction = j.value("insideTransferFunction", def.insideTransferFunction);
 	c.outsideTransferFunction = j.value("outsideTransferFunction", def.outsideTransferFunction);
 	c.insideSolidColor = j.value("insideSolidColor", def.insideSolidColor);
@@ -470,6 +493,7 @@ public:
 	std::vector<float> timings;
 	static constexpr float defaultBailout = 128.f;
 	static constexpr float defaultGradientShift = 0.f;
+	static constexpr float defaultColorDensity = 1.f;
 	static constexpr int defaultTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
 	static color defaultSolidColor() { return color(0.f, 0.f, 0.f, 1.f); }
 	bool useDouble = false;
@@ -483,6 +507,8 @@ public:
 	cl_int flameWarmup = 0;
 	float insideGradientShift = defaultGradientShift;
 	float outsideGradientShift = defaultGradientShift;
+	float insideColorDensity = defaultColorDensity;
+	float outsideColorDensity = defaultColorDensity;
 	int insideTransferFunction = defaultTransferFunction;
 	int outsideTransferFunction = defaultTransferFunction;
 	color insideSolidColor = defaultSolidColor();
@@ -554,6 +580,8 @@ public:
 		cfc.flameWarmup = this->flameWarmup;
 		cfc.insideGradientShift = Gradient::normalizeShift(this->insideGradientShift);
 		cfc.outsideGradientShift = Gradient::normalizeShift(this->outsideGradientShift);
+		cfc.insideColorDensity = sanitizeColorDensity(this->insideColorDensity);
+		cfc.outsideColorDensity = sanitizeColorDensity(this->outsideColorDensity);
 		cfc.insideTransferFunction = sanitizeColorTransferFunction(this->insideTransferFunction);
 		cfc.outsideTransferFunction = sanitizeColorTransferFunction(this->outsideTransferFunction);
 		cfc.insideSolidColor = clamp(this->insideSolidColor);

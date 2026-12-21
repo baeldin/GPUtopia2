@@ -153,6 +153,27 @@ int main()
 		// Writing Complex updates both real and imag parts.
 		CHECK(writeParamValue(cf, refComplex, Complex<double>(-0.75, 1.25)));
 		CHECK(cf.params.fractalParameterMaps.complexParameters["exponent"].first == Complex<double>(-0.75, 1.25));
+
+		// Built-in Color Density (Inside and Outside) read/write independently without
+		// colliding with fragment realParameters.
+		cf.insideColorDensity = 1.25f;
+		cf.outsideColorDensity = 2.5f;
+		const ParamRef refOutDens = colorDensityRef(1, ParamSection::Outside);
+		const ParamRef refInDens = colorDensityRef(1, ParamSection::Inside);
+		const ParamRef refBadDens = colorDensityRef(1, ParamSection::Formula);
+		CHECK(readParamValue(cf, refOutDens, v) && std::fabs(v.x - 2.5) < 1e-6 && v.y == 0.0);
+		CHECK(readParamValue(cf, refInDens, v) && std::fabs(v.x - 1.25) < 1e-6 && v.y == 0.0);
+		CHECK(!readParamValue(cf, refBadDens, v));
+
+		CHECK(writeParamValue(cf, refOutDens, Complex<double>(6.75, 99.0)));
+		CHECK(std::fabs(cf.outsideColorDensity - 6.75f) < 1e-6f);
+		CHECK(std::fabs(cf.insideColorDensity - 1.25f) < 1e-6f);
+		CHECK(std::fabs(cf.params.outsideColoringParameterMaps.realParameters["colorDensity"].first - 9.25) < 1e-12);
+
+		CHECK(writeParamValue(cf, refInDens, Complex<double>(-3.5, 0.0)));
+		CHECK(std::fabs(cf.insideColorDensity - (-3.5f)) < 1e-6f);
+		CHECK(std::fabs(cf.outsideColorDensity - 6.75f) < 1e-6f);
+		CHECK(!writeParamValue(cf, refBadDens, Complex<double>(4.0, 0.0)));
 	}
 
 	std::printf("6 computePreviewSize aspect ratio and bounds\n");

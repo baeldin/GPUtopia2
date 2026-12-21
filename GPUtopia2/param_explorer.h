@@ -45,6 +45,13 @@ enum class ParamKind
 	Complex  // 2D complex value
 };
 
+// Built-in general settings that also support the Parameter Explorer.
+enum class BuiltinParam
+{
+	None,
+	ColorDensity // insideColorDensity (ParamSection::Inside) or outsideColorDensity (ParamSection::Outside)
+};
+
 enum class ComplexAxisLock
 {
 	None,
@@ -69,6 +76,7 @@ struct ParamRef
 	ParamKind kind = ParamKind::Real;
 	std::string name;
 	int mappingIndex = -1; // index into clFractal::mappings when section == ParamSection::Mapping
+	BuiltinParam builtin = BuiltinParam::None;
 
 	bool valid() const { return layerId != 0 && !name.empty(); }
 	bool operator==(const ParamRef& o) const = default;
@@ -156,6 +164,11 @@ struct ParamExplorerState
 namespace paramExplorer
 {
 	// --- Pure math & parameter-access helpers (unit-tested headlessly) -----
+
+	inline ParamRef colorDensityRef(const uint64_t layerId, const ParamSection section)
+	{
+		return ParamRef{ layerId, section, ParamKind::Real, "Color Density", -1, BuiltinParam::ColorDensity };
+	}
 
 	parameterMaps* sectionParamsPtr(clFractal& cf, const ParamRef& ref);
 	const parameterMaps* sectionParamsPtr(const clFractal& cf, const ParamRef& ref);

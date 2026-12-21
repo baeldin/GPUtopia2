@@ -117,8 +117,9 @@ From the helper files pasted into every kernel (`complex.cl`, `colors.cl`,
 `cexp`, `clog`, `csin`, `ccos`, `conj` and `abs` (the magnitude; `cabs` takes
 the absolute value of each component and returns a complex); `getColor(gradient, index,
 nColors)` to look up the gradient (automatically applying the inside or outside
-coloring's transfer function — or its solid color when set to None — followed by
-the layer's gradient shift plus the inside or outside coloring's own gradient shift); `setColor(colorsRGBA, color, pixelIndex)`
+coloring's transfer function — or its solid color when set to None — multiplying
+by the inside or outside coloring's color density, and applying the layer's
+gradient shift plus the inside or outside coloring's own gradient shift); `setColor(colorsRGBA, color, pixelIndex)`
 to add a color to a pixel.
 
 ## Coloring output

@@ -139,6 +139,73 @@ namespace
 		return true;
 	}
 
+	template <typename DensityGetter>
+	void drawColoringColorDensity(const std::vector<FractalLayer*>& selected, const ParamSection section,
+		DensityGetter&& densityGetter, ParamExplorerState& explorer, const bool disabled,
+		bool& dragModified, const char* tooltip)
+	{
+		const auto sharedDensity = multiEdit::sharedValue(selected,
+			[&](const FractalLayer& L) { return densityGetter(const_cast<FractalLayer&>(L)); });
+		float densityEdit = clFractal::defaultColorDensity;
+		const bool edited = multiEdit::dragFloat("Color Density", sharedDensity, densityEdit, 0.02f, 0.f, 0.f, "%.5g");
+		const ImVec2 rMin = ImGui::GetItemRectMin();
+		const ImVec2 rMax = ImGui::GetItemRectMax();
+		const bool resetDblClick = isItemDoubleClickedForReset(rMin, rMax);
+		if (resetDblClick)
+		{
+			cancelActiveWidgetEdit();
+			bool anyChanged = false;
+			for (FractalLayer* lp : selected)
+			{
+				if (densityGetter(*lp) != clFractal::defaultColorDensity)
+				{
+					densityGetter(*lp) = clFractal::defaultColorDensity;
+					anyChanged = true;
+				}
+			}
+			dragModified = false;
+			if (anyChanged)
+				multiEdit::markChangedAll(selected, Change::Render);
+		}
+		else if (edited)
+		{
+			densityEdit = sanitizeColorDensity(densityEdit);
+			bool anyChanged = false;
+			for (FractalLayer* lp : selected)
+			{
+				if (densityGetter(*lp) != densityEdit)
+				{
+					densityGetter(*lp) = densityEdit;
+					anyChanged = true;
+				}
+			}
+			if (anyChanged)
+			{
+				dragModified = true;
+				multiEdit::markChangedAll(selected, Change::Render | Change::NoHistory);
+			}
+		}
+		if (ImGui::IsItemDeactivatedAfterEdit() && dragModified)
+		{
+			multiEdit::markHistoryDirtyAll(selected);
+			dragModified = false;
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("%s", tooltip);
+		const bool active = !resetDblClick && (ImGui::IsItemActive() || ImGui::IsItemFocused() || edited);
+		if (selected.size() == 1 && !disabled)
+		{
+			FractalLayer& primary = *selected[0];
+			paramExplorer::drawExploreIconButton(explorer, primary,
+				paramExplorer::colorDensityRef(primary.id, section), rMin, rMax, active);
+		}
+		if (dragModified && !ImGui::IsAnyItemActive())
+		{
+			multiEdit::markHistoryDirtyAll(selected);
+			dragModified = false;
+		}
+	}
+
 	template <typename ShiftGetter>
 	void drawColoringGradientShift(const std::vector<FractalLayer*>& selected, ShiftGetter&& shiftGetter,
 		bool& sliderModified, const char* tooltip)
@@ -855,6 +922,7 @@ bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplo
 	if (selected.empty())
 		return false;
 	bool focused = false;
+	static bool densityDragModified = false;
 	static bool shiftSliderModified = false;
 	static bool solidColorModified = false;
 	bool allSameColoring = false;
@@ -869,6 +937,7 @@ bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplo
 		{
 			if (sanitizeColorTransferFunction(lp->cf.insideTransferFunction) != clFractal::defaultTransferFunction ||
 				!(lp->cf.insideSolidColor == defSolid) ||
+				lp->cf.insideColorDensity != clFractal::defaultColorDensity ||
 				lp->cf.insideGradientShift != clFractal::defaultGradientShift ||
 				!parametersMatchDefaults(lp->cf.params.insideColoringParameterMaps, lp->cf.defaultParams.insideColoringParameterMaps))
 			{
@@ -893,6 +962,11 @@ bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplo
 					lp->cf.insideSolidColor = defSolid;
 					anyChanged = true;
 				}
+				if (lp->cf.insideColorDensity != clFractal::defaultColorDensity)
+				{
+					lp->cf.insideColorDensity = clFractal::defaultColorDensity;
+					anyChanged = true;
+				}
 				if (lp->cf.insideGradientShift != clFractal::defaultGradientShift)
 				{
 					lp->cf.insideGradientShift = clFractal::defaultGradientShift;
@@ -904,6 +978,7 @@ bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplo
 					anyChanged = true;
 				}
 			}
+			densityDragModified = false;
 			shiftSliderModified = false;
 			solidColorModified = false;
 			if (anyChanged)
@@ -916,6 +991,10 @@ bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplo
 			"Remap the inside coloring index before looking up the gradient, or choose None for a solid color.\nIndependent of outside coloring.\nDouble-click to reset to default.",
 			"Solid RGBA color used for inside pixels when Transfer Function is None.\nDouble-click to reset to default.");
 		ImGui::BeginDisabled(allSolid);
+		drawColoringColorDensity(selected, ParamSection::Inside,
+			[](FractalLayer& L) -> float& { return L.cf.insideColorDensity; },
+			explorer, allSolid, densityDragModified,
+			"Scale how fast the gradient repeats for inside coloring only.\nIndependent of outside coloring.\nCtrl+click to enter an exact value. Double-click to reset.");
 		drawColoringGradientShift(selected,
 			[](FractalLayer& L) -> float& { return L.cf.insideGradientShift; },
 			shiftSliderModified,
@@ -937,9 +1016,10 @@ bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplo
 		}
 		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	}
-	else if ((shiftSliderModified || solidColorModified) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+	else if ((densityDragModified || shiftSliderModified || solidColorModified) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
 	{
 		multiEdit::markHistoryDirtyAll(selected);
+		densityDragModified = false;
 		shiftSliderModified = false;
 		solidColorModified = false;
 	}
@@ -952,6 +1032,7 @@ bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 	if (selected.empty())
 		return false;
 	bool focused = false;
+	static bool densityDragModified = false;
 	static bool shiftSliderModified = false;
 	static bool solidColorModified = false;
 	bool allSameColoring = false;
@@ -966,6 +1047,7 @@ bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 		{
 			if (sanitizeColorTransferFunction(lp->cf.outsideTransferFunction) != clFractal::defaultTransferFunction ||
 				!(lp->cf.outsideSolidColor == defSolid) ||
+				lp->cf.outsideColorDensity != clFractal::defaultColorDensity ||
 				lp->cf.outsideGradientShift != clFractal::defaultGradientShift ||
 				!parametersMatchDefaults(lp->cf.params.outsideColoringParameterMaps, lp->cf.defaultParams.outsideColoringParameterMaps))
 			{
@@ -990,6 +1072,11 @@ bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 					lp->cf.outsideSolidColor = defSolid;
 					anyChanged = true;
 				}
+				if (lp->cf.outsideColorDensity != clFractal::defaultColorDensity)
+				{
+					lp->cf.outsideColorDensity = clFractal::defaultColorDensity;
+					anyChanged = true;
+				}
 				if (lp->cf.outsideGradientShift != clFractal::defaultGradientShift)
 				{
 					lp->cf.outsideGradientShift = clFractal::defaultGradientShift;
@@ -1001,6 +1088,7 @@ bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 					anyChanged = true;
 				}
 			}
+			densityDragModified = false;
 			shiftSliderModified = false;
 			solidColorModified = false;
 			if (anyChanged)
@@ -1013,6 +1101,10 @@ bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 			"Remap the outside coloring index before looking up the gradient, or choose None for a solid color.\nIndependent of inside coloring.\nDouble-click to reset to default.",
 			"Solid RGBA color used for outside pixels when Transfer Function is None.\nDouble-click to reset to default.");
 		ImGui::BeginDisabled(allSolid);
+		drawColoringColorDensity(selected, ParamSection::Outside,
+			[](FractalLayer& L) -> float& { return L.cf.outsideColorDensity; },
+			explorer, allSolid, densityDragModified,
+			"Scale how fast the gradient repeats for outside coloring only.\nIndependent of inside coloring.\nCtrl+click to enter an exact value. Double-click to reset.");
 		drawColoringGradientShift(selected,
 			[](FractalLayer& L) -> float& { return L.cf.outsideGradientShift; },
 			shiftSliderModified,
@@ -1034,9 +1126,10 @@ bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 		}
 		focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 	}
-	else if ((shiftSliderModified || solidColorModified) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+	else if ((densityDragModified || shiftSliderModified || solidColorModified) && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
 	{
 		multiEdit::markHistoryDirtyAll(selected);
+		densityDragModified = false;
 		shiftSliderModified = false;
 		solidColorModified = false;
 	}

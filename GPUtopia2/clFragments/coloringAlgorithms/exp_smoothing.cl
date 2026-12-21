@@ -1,5 +1,4 @@
 __parameters:
-float parameter colorDensity = 1.f;
 __init:
 //=====| coloring init 
 	    real sum1 = 0.f;
@@ -17,11 +16,11 @@ __final:
 //
 		if (bailedOut)
 		{
-			outColor += getColor(gradient, @colorDensity * 0.01f * sum2, nColors);
+			outColor += getColor(gradient, 0.01f * sum2, nColors);
 		}
 		else
 		{
-			outColor += getColor(gradient, @colorDensity * 0.01f * sum1, nColors);
+			outColor += getColor(gradient, 0.01f * sum1, nColors);
 		}
 __functions:
 // void

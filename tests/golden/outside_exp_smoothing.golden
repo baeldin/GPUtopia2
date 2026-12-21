@@ -38,12 +38,7 @@
   "outsideColoringParameterMaps": {
     "integerParameters": {},
     "boolParameters": {},
-    "realParameters": {
-      "colorDensity": [
-        1.0,
-        3
-      ]
-    },
+    "realParameters": {},
     "complexParameters": {},
     "enumParameters": {},
     "funcParameters": {}
@@ -51,12 +46,7 @@
   "insideColoringParameterMaps": {
     "integerParameters": {},
     "boolParameters": {},
-    "realParameters": {
-      "colorDensity": [
-        1.0,
-        2
-      ]
-    },
+    "realParameters": {},
     "complexParameters": {},
     "enumParameters": {},
     "funcParameters": {}
@@ -178,12 +168,11 @@ __kernel void computeLoop(
     const float2 gradient_shift,       // 13: {insideShift, outsideShift} in [0, 1)
     const int2 transfer_func_arg,      // 14: {insideTransfer, outsideTransfer}
     const float4 inside_solid_color,   // 15: premultiplied linear RGBA for inside None transfer
-    const float4 outside_solid_color   // 16: premultiplied linear RGBA for outside None transfer
+    const float4 outside_solid_color,  // 16: premultiplied linear RGBA for outside None transfer
+    const float2 color_density         // 17: {insideColorDensity, outsideColorDensity}
 ,
     const complex fPar_exponent_arg,
-    const int fPar_test_arg,
-    const real ciPar_colorDensity,
-    const real coPar_colorDensity)
+    const int fPar_test_arg)
 {
 #ifdef SPEC_FLAME_POINT_SELECTION
     const int flamePointSelection = SPEC_FLAME_POINT_SELECTION;
@@ -390,11 +379,11 @@ __kernel void computeLoop(
             }
             else
             {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
     ciVar_min_distance = 1e20;
 
 #undef getColor
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
     coVar_sum1 = 0.f;
     coVar_sum2 = 0.f;
     coVar_z_old = z;
@@ -442,7 +431,7 @@ __kernel void computeLoop(
 
                 if (flamePointSelection != 1)
                 {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
                     //=========| coloring loop
 			// empty for smooth mandelbrot
 			complex ciVar_dz = z - rint(z);
@@ -454,7 +443,7 @@ __kernel void computeLoop(
                 }
                 if (flamePointSelection != 2)
                 {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
                     //=========| coloring loop
             coVar_sum1 += exp(-1.f / length(z - coVar_z_old));
             coVar_sum2 += exp(-length(z));
@@ -489,11 +478,11 @@ __kernel void computeLoop(
                 {
     z = z0;
 
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
     ciVar_min_distance = 1e20;
 
 #undef getColor
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
     coVar_sum1 = 0.f;
     coVar_sum2 = 0.f;
     coVar_z_old = z;
@@ -513,25 +502,25 @@ __kernel void computeLoop(
                 color4 outColor = (color4)(0);
                 if (bailedOut)
                 {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
                     //=====| coloring final
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.]
 //
 		if (bailedOut)
 		{
-			outColor += getColor(gradient, coPar_colorDensity * 0.01f * coVar_sum2, nColors);
+			outColor += getColor(gradient, 0.01f * coVar_sum2, nColors);
 		}
 		else
 		{
-			outColor += getColor(gradient, coPar_colorDensity * 0.01f * coVar_sum1, nColors);
+			outColor += getColor(gradient, 0.01f * coVar_sum1, nColors);
 		}
 
 #undef getColor
                 }
                 else
                 {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
                     //=====| coloring final
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.)
@@ -539,7 +528,7 @@ __kernel void computeLoop(
 		// float c = 0.01f * ((float)iter + il * lp - il * log(0.5f * log(dot(z, z))));
 
 		// c = sqrt(c);
-		outColor += getColor(gradient, ciPar_colorDensity * (float)sqrt(ciVar_min_distance), nColors);
+		outColor += getColor(gradient, (float)sqrt(ciVar_min_distance), nColors);
 
 #undef getColor
                 }
@@ -644,12 +633,12 @@ __kernel void computeLoop(
                 //=====| fractal formula init
         complex z = z0;
     
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
                 //=====| coloring init
         real ciVar_min_distance = 1e20;
 
 #undef getColor
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
                 //=====| coloring init 
 	    real coVar_sum1 = 0.f;
 	    real coVar_sum2 = 0.f;
@@ -671,7 +660,7 @@ __kernel void computeLoop(
 #ifdef FLAME
                     if (flamePointSelection != 1)
                     {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
                         //=========| coloring loop
 			// empty for smooth mandelbrot
 			complex ciVar_dz = z - rint(z);
@@ -683,7 +672,7 @@ __kernel void computeLoop(
                     }
                     if (flamePointSelection != 2)
                     {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
                         //=========| coloring loop
             coVar_sum1 += exp(-1.f / length(z - coVar_z_old));
             coVar_sum2 += exp(-length(z));
@@ -692,7 +681,7 @@ __kernel void computeLoop(
 #undef getColor
                     }
 #else
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
                     //=========| coloring loop
 			// empty for smooth mandelbrot
 			complex ciVar_dz = z - rint(z);
@@ -701,7 +690,7 @@ __kernel void computeLoop(
 			
 
 #undef getColor
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
                     //=========| coloring loop
             coVar_sum1 += exp(-1.f / length(z - coVar_z_old));
             coVar_sum2 += exp(-length(z));
@@ -717,25 +706,25 @@ __kernel void computeLoop(
                 }
                 if (bailedOut)
                 {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.y, outsideTransfer, outside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
                     //=====| coloring final
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.]
 //
 		if (bailedOut)
 		{
-			outColor += getColor(gradient, coPar_colorDensity * 0.01f * coVar_sum2, nColors);
+			outColor += getColor(gradient, 0.01f * coVar_sum2, nColors);
 		}
 		else
 		{
-			outColor += getColor(gradient, coPar_colorDensity * 0.01f * coVar_sum1, nColors);
+			outColor += getColor(gradient, 0.01f * coVar_sum1, nColors);
 		}
 
 #undef getColor
 		        }
                 else
                 {
-#define getColor(g, idx, n) getColorMapped((g), (idx), (n), gradient_shift.x, insideTransfer, inside_solid_color)
+#define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
                     //=====| coloring final
 // 		// this part has to set colors[i], the components have
 // 		// to be in [0., 1.)
@@ -743,7 +732,7 @@ __kernel void computeLoop(
 		// float c = 0.01f * ((float)iter + il * lp - il * log(0.5f * log(dot(z, z))));
 
 		// c = sqrt(c);
-		outColor += getColor(gradient, ciPar_colorDensity * (float)sqrt(ciVar_min_distance), nColors);
+		outColor += getColor(gradient, (float)sqrt(ciVar_min_distance), nColors);
 
 #undef getColor
 		        }

@@ -422,6 +422,8 @@ __mapping:
 		base.bailout = 256.f;
 		base.outsideGradientShift = 0.37f;
 		base.insideGradientShift = 0.62f;
+		base.outsideColorDensity = 2.25f;
+		base.insideColorDensity = 0.5f;
 		base.fractalCLFragmentFile = fPath.string();
 		base.fractalCLFragmentEntry = "Mandelbrot";
 		base.outsideColoringCLFragmentFile = cPath.string();
@@ -462,8 +464,10 @@ __mapping:
 				"mapping and its custom param preserved during formula preview");
 			check(sub.maxIter == 777 && sub.bailout == 256.f &&
 				std::fabs(sub.image.zoom - 42.0) < 1e-9 &&
-				std::fabs(sub.outsideGradientShift - 0.37f) < 1e-6,
-				"location, iterations, bailout, and gradient shift preserved during formula preview");
+				std::fabs(sub.outsideGradientShift - 0.37f) < 1e-6 &&
+				std::fabs(sub.outsideColorDensity - 2.25f) < 1e-6 &&
+				std::fabs(sub.insideColorDensity - 0.5f) < 1e-6,
+				"location, iterations, bailout, color density, and gradient shift preserved during formula preview");
 		}
 
 		// 2. Substitute Outside Coloring -> ONLY outside coloring changes; formula custom param stays!

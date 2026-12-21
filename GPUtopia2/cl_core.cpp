@@ -329,7 +329,12 @@ void clCore::setDefaultFractalArguments(clLayerState& ls, const clFractal& cf)
     const cl_float4 outsideSolidColor = toPremulLinear(cf.outsideSolidColor);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::INSIDE_SOLID_COLOR), insideSolidColor, "inside_solid_color", cf.verbosity);
     err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::OUTSIDE_SOLID_COLOR), outsideSolidColor, "outside_solid_color", cf.verbosity);
-    ls.fractalKernel.argumentCount = 17;
+    const cl_float2 colorDensity = {
+        sanitizeColorDensity(cf.insideColorDensity),
+        sanitizeColorDensity(cf.outsideColorDensity)
+    };
+    err = setKernelArg(ls.fractalKernel.kernel, static_cast<int>(FractalKernelArg::COLOR_DENSITY), colorDensity, "color_density", cf.verbosity);
+    ls.fractalKernel.argumentCount = 18;
     // the image kernel reads and writes the same buffers
     setReusedBufferArgument(ls.imgKernel.kernel, 0, ls.imgIntRGBABuffer, "intImgBuffer", cf.verbosity);
     setReusedBufferArgument(ls.imgKernel.kernel, 2, ls.imgHalfBuffer, "imgHalfColorValues", cf.verbosity);

@@ -533,44 +533,51 @@ int main()
 
 	std::printf("V loading a coloring keeps the other fragments' parameters\n");
 	{
-		// mandelbrot with by_iteration outside; both colorings used here have
-		// a real parameter colorDensity
+		// mandelbrot with smoothMandelbrot outside and distance_estimator inside;
+		// both colorings have a real parameter `power` (default 2.0)
 		L().cf.fractalCLFragmentFile = "clFragments/fractalFormulas/mandelbrot.cl";
-		L().cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/by_iteration.cl";
+		L().cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/smoothMandelbrot.cl";
 		L().cf.mode = 0;
 		L().markChanged(Change::Fragments);
 		runUntilIdle(app);
 		auto& p = L().cf.params;
 		p.fractalParameterMaps.complexParameters.at("exponent").first = Complex<double>(2.5, 0.3);
-		p.outsideColoringParameterMaps.realParameters.at("colorDensity").first = 5.;
+		p.outsideColoringParameterMaps.realParameters.at("power").first = 5.;
+		L().cf.outsideColorDensity = 3.5f;
 		L().markChanged(Change::Render);
 		runUntilIdle(app);
 
-		L().cf.insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/buddha.cl";
+		L().cf.insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/distance_estimator.cl";
 		L().markChanged(Change::Fragments);
 		runUntilIdle(app);
 		CHECK(p.fractalParameterMaps.complexParameters.at("exponent").first.y == 0.3);
-		CHECK(p.outsideColoringParameterMaps.realParameters.at("colorDensity").first == 5.);
-		CHECK(p.insideColoringParameterMaps.realParameters.at("colorDensity").first == 1.);
+		CHECK(p.outsideColoringParameterMaps.realParameters.at("power").first == 5.);
+		CHECK(p.insideColoringParameterMaps.realParameters.at("power").first == 2.);
+		CHECK(L().cf.outsideColorDensity == 3.5f);
 		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
 
-		p.insideColoringParameterMaps.realParameters.at("colorDensity").first = 3.;
+		p.insideColoringParameterMaps.realParameters.at("power").first = 3.;
+		L().cf.insideColorDensity = 2.25f;
 		L().markChanged(Change::Render);
 		runUntilIdle(app);
-		L().cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/buddha.cl";
+		L().cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/distance_estimator.cl";
 		L().markChanged(Change::Fragments);
 		runUntilIdle(app);
 		CHECK(p.fractalParameterMaps.complexParameters.at("exponent").first.y == 0.3);
-		CHECK(p.insideColoringParameterMaps.realParameters.at("colorDensity").first == 3.);
-		CHECK(p.outsideColoringParameterMaps.realParameters.at("colorDensity").first == 1.);
+		CHECK(p.insideColoringParameterMaps.realParameters.at("power").first == 3.);
+		CHECK(p.outsideColoringParameterMaps.realParameters.at("power").first == 2.);
+		CHECK(L().cf.insideColorDensity == 2.25f);
+		CHECK(L().cf.outsideColorDensity == 3.5f);
 		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
 
 		// undo brings the previous coloring back with the value it had
 		undo(app);
 		runUntilIdle(app);
-		CHECK(L().cf.outsideColoringCLFragmentFile == "clFragments/coloringAlgorithms/by_iteration.cl");
-		CHECK(p.outsideColoringParameterMaps.realParameters.at("colorDensity").first == 5.);
-		CHECK(p.insideColoringParameterMaps.realParameters.at("colorDensity").first == 3.);
+		CHECK(L().cf.outsideColoringCLFragmentFile == "clFragments/coloringAlgorithms/smoothMandelbrot.cl");
+		CHECK(p.outsideColoringParameterMaps.realParameters.at("power").first == 5.);
+		CHECK(p.insideColoringParameterMaps.realParameters.at("power").first == 3.);
+		CHECK(L().cf.insideColorDensity == 2.25f);
+		CHECK(L().cf.outsideColorDensity == 3.5f);
 		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
 	}
 
@@ -690,10 +697,10 @@ int main()
 		CHECK(meanAbsDiff(prev2, prev35) > 0.01);
 
 		// Also verify a 1D scalar parameter in Outside coloring.
-		const ParamRef densRef{ L().id, ParamSection::Outside, ParamKind::Real, "colorDensity" };
-		paramExplorer::open(app.paramExplorer, L(), densRef);
+		const ParamRef powerRef{ L().id, ParamSection::Outside, ParamKind::Real, "power" };
+		paramExplorer::open(app.paramExplorer, L(), powerRef);
 		app.paramExplorer.desiredPreviewSize = clSize(128, 72);
-		app.paramExplorer.hoveredValue = Complex<double>(1.0, 0.0);
+		app.paramExplorer.hoveredValue = Complex<double>(2.0, 0.0);
 		app.paramExplorer.hasHoveredValue = true;
 		CHECK(runPreviewUntilDone());
 		std::vector<color> prevD1(app.paramExplorer.imageHalf.size());
@@ -704,6 +711,24 @@ int main()
 		std::vector<color> prevD8(app.paramExplorer.imageHalf.size());
 		for (size_t i = 0; i < prevD8.size(); ++i) prevD8[i] = halfToColor(app.paramExplorer.imageHalf[i]);
 		CHECK(meanAbsDiff(prevD1, prevD8) > 0.01);
+
+		// Also verify built-in Color Density in Outside coloring supports the explorer.
+		const float origOutDens = L().cf.outsideColorDensity;
+		const ParamRef outDensRef = paramExplorer::colorDensityRef(L().id, ParamSection::Outside);
+		paramExplorer::open(app.paramExplorer, L(), outDensRef);
+		app.paramExplorer.desiredPreviewSize = clSize(128, 72);
+		app.paramExplorer.hoveredValue = Complex<double>(1.0, 0.0);
+		app.paramExplorer.hasHoveredValue = true;
+		CHECK(runPreviewUntilDone());
+		std::vector<color> prevCD1(app.paramExplorer.imageHalf.size());
+		for (size_t i = 0; i < prevCD1.size(); ++i) prevCD1[i] = halfToColor(app.paramExplorer.imageHalf[i]);
+		app.paramExplorer.hoveredValue = Complex<double>(8.0, 0.0);
+		app.paramExplorer.hasHoveredValue = true;
+		CHECK(runPreviewUntilDone());
+		std::vector<color> prevCD8(app.paramExplorer.imageHalf.size());
+		for (size_t i = 0; i < prevCD8.size(); ++i) prevCD8[i] = halfToColor(app.paramExplorer.imageHalf[i]);
+		CHECK(meanAbsDiff(prevCD1, prevCD8) > 0.01);
+		CHECK(L().cf.outsideColorDensity == origOutDens);
 
 		// Main layer parameter and rendered image must be untouched.
 		CHECK(L().cf.params.fractalParameterMaps.complexParameters.at("exponent").first == origExp);
@@ -1197,7 +1222,12 @@ int main()
 			{ 0, 0, 100, 100, 200, 200, 300, 300 });
 		L().cf.insideGradientShift = 0.f;
 		L().cf.outsideGradientShift = 0.f;
-		L().cf.params.outsideColoringParameterMaps.realParameters["colorDensity"].first = 200.0;
+		L().cf.insideColorDensity = 1.f;
+		L().cf.outsideColorDensity = 1.f;
+		// Zoom out so col 36 sits at z0.x = 125.0 (outside Mandelbrot).
+		L().cf.image.center = Complex<double>(100.0, 0.0);
+		L().cf.image.zoom = 0.01; // span.x = 400 -> x(36) = (36/64 - 0.5)*400 + 100 = 125.0
+		L().cf.image.updateComplexSubplane();
 		L().cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::Tanh);
 		L().cf.insideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
 		L().markChanged(Change::Render);
@@ -1205,7 +1235,7 @@ int main()
 		CHECK(!L().hasError() && L().cf.status.done);
 		{
 			const std::vector<color> img = L().layerImageToFloat();
-			const color& px = img[row * 64 + 36]; // x = 0.625 * 200 = 125 -> tanh saturates at 1- (white)
+			const color& px = img[row * 64 + 36]; // x = 125 -> tanh saturates at 1- (white)
 			CHECK(px.r > 0.8f && px.g > 0.8f && px.b > 0.8f);
 		}
 
@@ -1220,9 +1250,15 @@ int main()
 			CHECK(px.r > 0.8f && px.g < 0.1f && px.b < 0.1f);
 		}
 
+		// Restore original viewport for solid-color checks.
+		L().cf.image.center = Complex<double>(0.5, 0.0);
+		L().cf.image.zoom = 2.0;
+		L().cf.image.updateComplexSubplane();
+
 		// 4. TransferFunction::None renders the pickable solid RGBA color independently
-		//    for inside and outside (premultiplied linear light, unaffected by index or shift).
-		L().cf.params.outsideColoringParameterMaps.realParameters["colorDensity"].first = 1.0;
+		//    for inside and outside (premultiplied linear light, unaffected by index, density, or shift).
+		L().cf.insideColorDensity = 5.0f;
+		L().cf.outsideColorDensity = 1.0f;
 		L().cf.insideGradientShift = 0.37f;
 		L().cf.outsideGradientShift = 0.61f;
 		L().cf.insideTransferFunction = static_cast<int>(ColorTransferFunction::None);
@@ -1290,6 +1326,104 @@ int main()
 			const std::vector<color> img = L().layerImageToFloat();
 			const color& px = img[row * 64 + 16];
 			CHECK(px.r == 0.f && px.g == 0.f && px.b == 0.f && std::fabs(px.a - 1.f) < 0.01f);
+		}
+	}
+
+	std::printf("XV GPU independent color density (inside, outside, transfer functions)\n");
+	{
+		newCLF(app);
+		runUntilIdle(app);
+		L().cf.fractalCLFragmentFile = "clFragments/fractalFormulas/mandelbrot.cl";
+		L().cf.insideColoringCLFragmentFile = "clFragments/coloringAlgorithms/debug_gradient.cl";
+		L().cf.outsideColoringCLFragmentFile = "clFragments/coloringAlgorithms/debug_gradient.cl";
+		L().cf.maxIter = 30;
+		L().cf.bailout = 4.f;
+		L().cf.image.size = clSize(64, 32);
+		L().cf.image.center = Complex<double>(0.5, 0.0);
+		L().cf.image.zoom = 2.0; // span.x = 2.0 -> x(col) = col / 32.0 - 0.5
+		L().cf.image.targetQuality = 1;
+		L().cf.image.updateComplexSubplane();
+		L().cf.image.resetStatus();
+		// Sharp 4-band gradient: [0, 0.25)=red, [0.25, 0.5)=green, [0.5, 0.75)=blue, [0.75, 1.0)=white
+		L().cf.gradient = Gradient(400,
+			{ color(1.f, 1.f, 1.f), color(1.f, 0.f, 0.f),
+			  color(1.f, 0.f, 0.f), color(0.f, 1.f, 0.f),
+			  color(0.f, 1.f, 0.f), color(0.f, 0.f, 1.f),
+			  color(0.f, 0.f, 1.f), color(1.f, 1.f, 1.f) },
+			{ 0, 0, 100, 100, 200, 200, 300, 300 });
+		L().cf.gradient.setShift(0.f);
+		L().cf.insideGradientShift = 0.f;
+		L().cf.outsideGradientShift = 0.f;
+		L().cf.insideColorDensity = 1.f;
+		L().cf.outsideColorDensity = 1.f;
+		L().cf.insideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+		L().cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+		L().markChanged(Change::Fragments | Change::Size);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+
+		// Confirm colorDensity is no longer an explicit fragment parameter.
+		CHECK(L().cf.params.insideColoringParameterMaps.realParameters.count("colorDensity") == 0);
+		CHECK(L().cf.params.outsideColoringParameterMaps.realParameters.count("colorDensity") == 0);
+
+		const int row = 16;
+		const int insideIdx = row * 64 + 20;  // x = 0.125 (inside)
+		const int outsideIdx = row * 64 + 36; // x = 0.625 (outside)
+		auto isRed   = [](const color& c) { return c.r > 0.8f && c.g < 0.1f && c.b < 0.1f; };
+		auto isGreen = [](const color& c) { return c.g > 0.8f && c.r < 0.1f && c.b < 0.1f; };
+		auto isBlue  = [](const color& c) { return c.b > 0.8f && c.r < 0.1f && c.g < 0.1f; };
+		auto isWhite = [](const color& c) { return c.r > 0.8f && c.g > 0.8f && c.b > 0.8f; };
+
+		// 1. Baseline (density 1.0): inside x=0.125 -> red; outside x=0.625 -> blue.
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			CHECK(isRed(img[insideIdx]));
+			CHECK(isBlue(img[outsideIdx]));
+		}
+
+		// 2. Increase insideColorDensity only to 3.0:
+		//    inside idx = 0.125 * 3 = 0.375 -> green; outside stays blue.
+		L().cf.insideColorDensity = 3.0f;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			CHECK(isGreen(img[insideIdx]));
+			CHECK(isBlue(img[outsideIdx]));
+		}
+
+		// 3. Change outsideColorDensity independently to -1.0 (reverses gradient):
+		//    outside idx = -0.625 -> frac = 0.375 -> green; inside stays green.
+		L().cf.outsideColorDensity = -1.0f;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			CHECK(isGreen(img[insideIdx]));
+			CHECK(isGreen(img[outsideIdx]));
+		}
+
+		// 4. Density applies AFTER transfer function:
+		//    For Log transfer on x=0.625, log1p(0.625) ~= 0.4855.
+		//    With density=1.0 -> 0.4855 (green); with density=1.7 -> 0.825 (white).
+		L().cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::Log);
+		L().cf.outsideColorDensity = 1.0f;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			CHECK(isGreen(img[outsideIdx]));
+		}
+		L().cf.outsideColorDensity = 1.7f;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			CHECK(isWhite(img[outsideIdx]));
 		}
 	}
 

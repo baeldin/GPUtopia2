@@ -2,7 +2,6 @@
 
 "Smooth Iteration" {
 __parameters:
-real parameter colorDensity = 2.0;
 real parameter power = 2.0;
 real parameter escapeRadius = 128.0;
 __init:
@@ -12,12 +11,11 @@ __loop:
     // computed at __final:
 __final:
     real c = (real)iter + il * lp - il * log((real)0.5 * log(max(dot(z, z), (real)1.0001)));
-    outColor += getColor(gradient, @colorDensity * (real)0.01 * c, nColors);
+    outColor += getColor(gradient, (real)0.01 * c, nColors);
 }
 
 "Exponential Smoothing" {
 __parameters:
-real parameter colorDensity = 1.5;
 __init:
     real sumDiv = (real)0.;
     real sumConv = (real)0.;
@@ -28,12 +26,11 @@ __loop:
     zOld = z;
 __final:
     real idx = bailedOut ? sumDiv : sumConv;
-    outColor += getColor(gradient, @colorDensity * (real)0.02 * idx, nColors);
+    outColor += getColor(gradient, (real)0.02 * idx, nColors);
 }
 
 "Orbit Trap Circle" {
 __parameters:
-real parameter colorDensity = 1.0;
 real parameter radius = 1.0;
 complex parameter center = (0., 0.);
 __init:
@@ -42,12 +39,11 @@ __loop:
     real d = fabs(length(z - @center) - @radius);
     if (d < minDist) { minDist = d; }
 __final:
-    outColor += getColor(gradient, @colorDensity * minDist, nColors);
+    outColor += getColor(gradient, minDist, nColors);
 }
 
 "Orbit Trap Cross" {
 __parameters:
-real parameter colorDensity = 1.5;
 complex parameter center = (0., 0.);
 __init:
     real minDist = (real)1e6;
@@ -56,12 +52,11 @@ __loop:
     real d = min(fabs(p.x), fabs(p.y));
     if (d < minDist) { minDist = d; }
 __final:
-    outColor += getColor(gradient, @colorDensity * minDist, nColors);
+    outColor += getColor(gradient, minDist, nColors);
 }
 
 "Gaussian Integer" {
 __parameters:
-real parameter colorDensity = 1.0;
 __init:
     real minDist = (real)1e6;
 __loop:
@@ -69,12 +64,11 @@ __loop:
     real d = length(z - g);
     if (d < minDist) { minDist = d; }
 __final:
-    outColor += getColor(gradient, @colorDensity * minDist * (real)1.4, nColors);
+    outColor += getColor(gradient, minDist * (real)1.4, nColors);
 }
 
 "Stripe Average" {
 __parameters:
-real parameter colorDensity = 1.0;
 real parameter stripeDensity = 3.0;
 __init:
     real acc = (real)0.;
@@ -84,5 +78,5 @@ __loop:
     acc += lastStripe;
 __final:
     real avg = (iter > 0) ? (acc / (real)iter) : (real)0.;
-    outColor += getColor(gradient, @colorDensity * avg, nColors);
+    outColor += getColor(gradient, avg, nColors);
 }

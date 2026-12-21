@@ -135,16 +135,17 @@ color4 getColorShifted(__constant const float4* colors, const float idxIn, const
 	return getColor(colors, idxIn - shift, nColors);
 }
 
-// Transfer- and shift-aware gradient lookup: when `transfer == 0` (None), returns
-// the pre-linearized premultiplied `solidColor` directly; otherwise applies the
-// coloring transfer function to `idxIn`, shifts the gradient right by `shift` in
-// [0, 1), and wraps periodically.
+// Transfer-, density-, and shift-aware gradient lookup: when `transfer == 0`
+// (None), returns the pre-linearized premultiplied `solidColor` directly;
+// otherwise applies the coloring transfer function to `idxIn`, multiplies by
+// `density`, shifts the gradient right by `shift` in [0, 1), and wraps
+// periodically.
 color4 getColorMapped(__constant const float4* colors, const float idxIn, const int nColors,
-	const float shift, const int transfer, const float4 solidColor)
+	const float density, const float shift, const int transfer, const float4 solidColor)
 {
 	if (transfer == 0) // None (solid color)
 		return toColor4(solidColor);
-	return getColor(colors, applyColorTransfer(idxIn, transfer) - shift, nColors);
+	return getColor(colors, applyColorTransfer(idxIn, transfer) * density - shift, nColors);
 }
 
 #ifdef FLAME

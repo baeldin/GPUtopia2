@@ -53,11 +53,13 @@ namespace paramExplorer
 			return ex.open && (ex.useMainView || ex.previewOpen);
 		}
 
-		bool valuesDiffer(const Complex<double>& a, const Complex<double>& b, ParamKind kind)
+		bool valuesDiffer(const Complex<double>& a, const Complex<double>& b, const ParamRef& ref)
 		{
-			if (kind == ParamKind::Int)
+			if (ref.builtin == BuiltinParam::ColorDensity)
+				return sanitizeColorDensity(static_cast<float>(a.x)) != sanitizeColorDensity(static_cast<float>(b.x));
+			if (ref.kind == ParamKind::Int)
 				return std::llround(a.x) != std::llround(b.x);
-			if (kind == ParamKind::Real)
+			if (ref.kind == ParamKind::Real)
 				return a.x != b.x;
 			return a.x != b.x || a.y != b.y;
 		}
@@ -324,7 +326,7 @@ namespace paramExplorer
 				{
 					if (writeParamValue(L.cf, ex.target, ex.hoveredValue))
 					{
-						ex.lastKnownCurrentValue = ex.hoveredValue;
+						readParamValue(L.cf, ex.target, ex.lastKnownCurrentValue);
 						L.markChanged(Change::Render);
 					}
 				}
@@ -583,7 +585,7 @@ namespace paramExplorer
 				{
 					if (writeParamValue(L.cf, ex.target, ex.hoveredValue))
 					{
-						ex.lastKnownCurrentValue = ex.hoveredValue;
+						readParamValue(L.cf, ex.target, ex.lastKnownCurrentValue);
 						L.markChanged(Change::Render);
 					}
 				}
@@ -755,6 +757,20 @@ namespace paramExplorer
 
 	bool readParamValue(const clFractal& cf, const ParamRef& ref, Complex<double>& outVal)
 	{
+		if (ref.builtin == BuiltinParam::ColorDensity)
+		{
+			if (ref.section == ParamSection::Inside)
+			{
+				outVal = Complex<double>(static_cast<double>(cf.insideColorDensity), 0.0);
+				return true;
+			}
+			if (ref.section == ParamSection::Outside)
+			{
+				outVal = Complex<double>(static_cast<double>(cf.outsideColorDensity), 0.0);
+				return true;
+			}
+			return false;
+		}
 		const parameterMaps* pm = sectionParamsPtr(cf, ref);
 		if (!pm) return false;
 		switch (ref.kind)
@@ -786,6 +802,20 @@ namespace paramExplorer
 
 	bool writeParamValue(clFractal& cf, const ParamRef& ref, const Complex<double>& val)
 	{
+		if (ref.builtin == BuiltinParam::ColorDensity)
+		{
+			if (ref.section == ParamSection::Inside)
+			{
+				cf.insideColorDensity = sanitizeColorDensity(static_cast<float>(val.x));
+				return true;
+			}
+			if (ref.section == ParamSection::Outside)
+			{
+				cf.outsideColorDensity = sanitizeColorDensity(static_cast<float>(val.x));
+				return true;
+			}
+			return false;
+		}
 		parameterMaps* pm = sectionParamsPtr(cf, ref);
 		if (!pm) return false;
 		switch (ref.kind)
@@ -1088,6 +1118,7 @@ namespace paramExplorer
 			ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 0.5f * (rowHeight - btnSize));
 
 		ImGui::PushID(static_cast<int>(ref.section));
+		ImGui::PushID(static_cast<int>(ref.builtin));
 		ImGui::PushID(ref.mappingIndex);
 		ImGui::PushID(ref.name.c_str());
 
@@ -1143,6 +1174,7 @@ namespace paramExplorer
 				ImGui::SetTooltip("Pick '%s' from any open fractal window", ref.name.c_str());
 		}
 
+		ImGui::PopID();
 		ImGui::PopID();
 		ImGui::PopID();
 		ImGui::PopID();
@@ -1308,7 +1340,7 @@ namespace paramExplorer
 
 		// If the parameter was edited outside the explorer (e.g. typed in the
 		// settings panel or undone), sync the preview to the new current value.
-		if (curVal.x != ex.lastKnownCurrentValue.x || curVal.y != ex.lastKnownCurrentValue.y)
+		if (valuesDiffer(curVal, ex.lastKnownCurrentValue, ex.target))
 		{
 			ex.lastKnownCurrentValue = curVal;
 			ex.hoveredValue = curVal;
@@ -1649,12 +1681,12 @@ namespace paramExplorer
 		if (ex.previewTex == 0 || ex.previewTexW <= 0 || ex.previewTexH <= 0 || !ex.hasPreviewTexParam)
 			return 0;
 
-		const bool previewingDifferent = ex.hasHoveredValue && valuesDiffer(ex.hoveredValue, curVal, ex.target.kind);
+		const bool previewingDifferent = ex.hasHoveredValue && valuesDiffer(ex.hoveredValue, curVal, ex.target);
 		// Right after left-clicking to apply, hold the already-rendered preview of the
 		// newly applied value until the main render delivers sample 1 so the viewport
 		// does not flash back to the pre-click image.
 		const bool holdingJustApplied = (L.cf.image.current_sample_count == 0) &&
-			!valuesDiffer(ex.previewTexParamValue, curVal, ex.target.kind);
+			!valuesDiffer(ex.previewTexParamValue, curVal, ex.target);
 
 		if (!previewingDifferent && !holdingJustApplied)
 			return 0;
@@ -1879,7 +1911,7 @@ namespace paramExplorer
 			!mappingTargetEnabled(L.cf, ex.target))
 			return;
 
-		if (ex.useMainView && (!ex.hasHoveredValue || !valuesDiffer(ex.hoveredValue, curVal, ex.target.kind)))
+		if (ex.useMainView && (!ex.hasHoveredValue || !valuesDiffer(ex.hoveredValue, curVal, ex.target)))
 		{
 			// In main-view mode the viewport already shows (or is rendering) curVal at
 			// full resolution, so do not compete for GPU time with a redundant preview.
@@ -1904,8 +1936,7 @@ namespace paramExplorer
 			ex.renderedSourceGeneration != srcGen ||
 			ex.renderedFrs != L.cf.frs ||
 			ex.renderedSize != wantSize ||
-			ex.renderedParamValue.x != desiredVal.x ||
-			ex.renderedParamValue.y != desiredVal.y;
+			valuesDiffer(ex.renderedParamValue, desiredVal, ex.target);
 
 		if (stateChanged)
 		{

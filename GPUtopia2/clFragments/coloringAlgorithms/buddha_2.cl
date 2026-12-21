@@ -1,5 +1,4 @@
 __parameters:
-float parameter colorDensity = 1.f;
 __init:
 //=====| coloring init
         real d = 1e10;
@@ -15,7 +14,7 @@ __loop:
 				if (xy.x < image_size.x && xy.x >= 0 && xy.y < image_size.y && xy.y >= 0)
 				{
 					int pixelIndex = (image_size.y - 1 - xy.y) * image_size.x + xy.x;
-					color4 col = getColor(gradient, @colorDensity * d, nColors);
+					color4 col = getColor(gradient, d, nColors);
 					setColor(colorsRGBA, col, pixelIndex);
 				}
 			}

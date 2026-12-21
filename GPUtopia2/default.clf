@@ -44,15 +44,11 @@
                         "realParameters": {
                             "bailout": [
                                 128.0,
-                                5
-                            ],
-                            "colorDensity": [
-                                2.0,
                                 3
                             ],
                             "power": [
                                 2.0,
-                                4
+                                2
                             ]
                         },
                         "complexParameters": {},
@@ -61,12 +57,7 @@
                     "insideColoringParameterMaps": {
                         "integerParameters": {},
                         "boolParameters": {},
-                        "realParameters": {
-                            "colorDensity": [
-                                1.0,
-                                2
-                            ]
-                        },
+                        "realParameters": {},
                         "complexParameters": {},
                         "enumParameters": {}
                     }
@@ -107,6 +98,8 @@
                 "flameWarmup": 0,
                 "insideGradientShift": 0.0,
                 "outsideGradientShift": 0.0,
+                "insideColorDensity": 1.0,
+                "outsideColorDensity": 2.0,
                 "insideTransferFunction": 0,
                 "outsideTransferFunction": 1,
                 "insideSolidColor": {

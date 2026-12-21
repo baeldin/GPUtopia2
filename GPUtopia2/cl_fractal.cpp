@@ -69,6 +69,8 @@ clFractal::clFractal(const clFractalContainer& cfc)
 	this->flameWarmup = cfc.flameWarmup;
 	this->insideGradientShift = Gradient::normalizeShift(cfc.insideGradientShift);
 	this->outsideGradientShift = Gradient::normalizeShift(cfc.outsideGradientShift);
+	this->insideColorDensity = sanitizeColorDensity(cfc.insideColorDensity);
+	this->outsideColorDensity = sanitizeColorDensity(cfc.outsideColorDensity);
 	this->insideTransferFunction = sanitizeColorTransferFunction(cfc.insideTransferFunction);
 	this->outsideTransferFunction = sanitizeColorTransferFunction(cfc.outsideTransferFunction);
 	this->insideSolidColor = clamp(cfc.insideSolidColor);

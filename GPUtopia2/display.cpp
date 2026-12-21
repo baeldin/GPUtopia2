@@ -809,7 +809,7 @@ namespace mainView
 							{
 								if (paramExplorer::writeParamValue(active.active().cf, ex.target, projected))
 								{
-									ex.lastKnownCurrentValue = projected;
+									paramExplorer::readParamValue(active.active().cf, ex.target, ex.lastKnownCurrentValue);
 									active.active().markChanged(Change::Render);
 									active.viewportNeedsRefresh = true;
 								}

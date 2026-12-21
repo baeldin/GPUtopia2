@@ -306,7 +306,9 @@ __bailout:
 
 		// Customize Mandelbrot state
 		mb.params.fractalParameterMaps.complexParameters["exponent"].first = Complex<double>(3.0, 0.5);
-		mb.params.outsideColoringParameterMaps.realParameters["colorDensity"].first = 2.75;
+		mb.params.outsideColoringParameterMaps.realParameters["power"].first = 3.25;
+		mb.outsideColorDensity = 2.75f;
+		mb.insideColorDensity = 1.5f;
 		mb.bailout = 256.f;
 		mb.maxIter = 750;
 		mb.useDouble = true;
@@ -337,7 +339,9 @@ __bailout:
 		CHECK(ju.useDouble == true);
 		CHECK(ju.image.size == clSize(800, 600));
 		CHECK(ju.image.targetQuality == 7);
-		CHECK(std::fabs(ju.params.outsideColoringParameterMaps.realParameters.at("colorDensity").first - 2.75) < 1e-12);
+		CHECK(std::fabs(ju.params.outsideColoringParameterMaps.realParameters.at("power").first - 3.25) < 1e-12);
+		CHECK(std::fabs(ju.outsideColorDensity - 2.75f) < 1e-6f);
+		CHECK(std::fabs(ju.insideColorDensity - 1.5f) < 1e-6f);
 
 		// View location reset to default
 		CHECK(ju.image.center.x == 0.0 && ju.image.center.y == 0.0);

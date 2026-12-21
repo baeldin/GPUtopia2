@@ -49,7 +49,7 @@ namespace clipboardOps
 
 	json serializeColoring(const std::string& fragmentFile, const parameterMaps& params,
 		const float gradientShift, const int transferFunction, const color& solidColor,
-		const std::string& fragmentEntry)
+		const std::string& fragmentEntry, const float colorDensity)
 	{
 		json j;
 		j["format"] = kFormatColoring;
@@ -59,6 +59,7 @@ namespace clipboardOps
 			j["fragmentEntry"] = fragmentEntry;
 		j["params"] = params;
 		j["gradientShift"] = Gradient::normalizeShift(gradientShift);
+		j["colorDensity"] = sanitizeColorDensity(colorDensity);
 		j["transferFunction"] = sanitizeColorTransferFunction(transferFunction);
 		j["solidColor"] = clamp(solidColor);
 		return j;
@@ -339,6 +340,12 @@ namespace clipboardOps
 		const std::string entry = j.value("fragmentEntry", std::string());
 		const parameterMaps params = j.at("params").get<parameterMaps>();
 		const float gradientShift = Gradient::normalizeShift(j.value("gradientShift", 0.f));
+		float colorDensity = clFractal::defaultColorDensity;
+		if (j.contains("colorDensity"))
+			colorDensity = sanitizeColorDensity(j.value("colorDensity", clFractal::defaultColorDensity));
+		else if (const auto it = params.realParameters.find("colorDensity");
+			it != params.realParameters.end())
+			colorDensity = sanitizeColorDensity(static_cast<float>(it->second.first));
 		const int transferFunction = sanitizeColorTransferFunction(
 			j.value("transferFunction", static_cast<int>(ColorTransferFunction::Linear)));
 		const color solidColor = j.contains("solidColor")
@@ -353,6 +360,7 @@ namespace clipboardOps
 			L.cf.paramsInsideFile = file;
 			L.cf.paramsInsideEntry = entry;
 			L.cf.insideGradientShift = gradientShift;
+			L.cf.insideColorDensity = colorDensity;
 			L.cf.insideTransferFunction = transferFunction;
 			L.cf.insideSolidColor = solidColor;
 		}
@@ -364,6 +372,7 @@ namespace clipboardOps
 			L.cf.paramsOutsideFile = file;
 			L.cf.paramsOutsideEntry = entry;
 			L.cf.outsideGradientShift = gradientShift;
+			L.cf.outsideColorDensity = colorDensity;
 			L.cf.outsideTransferFunction = transferFunction;
 			L.cf.outsideSolidColor = solidColor;
 		}
@@ -550,12 +559,12 @@ namespace clipboardOps
 			return CopyStringToClipboard(
 				serializeColoring(L.cf.insideColoringCLFragmentFile, L.cf.params.insideColoringParameterMaps,
 					L.cf.insideGradientShift, L.cf.insideTransferFunction, L.cf.insideSolidColor,
-					L.cf.insideColoringCLFragmentEntry).dump(4));
+					L.cf.insideColoringCLFragmentEntry, L.cf.insideColorDensity).dump(4));
 		case FocusPanel::OutsideColoring:
 			return CopyStringToClipboard(
 				serializeColoring(L.cf.outsideColoringCLFragmentFile, L.cf.params.outsideColoringParameterMaps,
 					L.cf.outsideGradientShift, L.cf.outsideTransferFunction, L.cf.outsideSolidColor,
-					L.cf.outsideColoringCLFragmentEntry).dump(4));
+					L.cf.outsideColoringCLFragmentEntry, L.cf.outsideColorDensity).dump(4));
 		case FocusPanel::Mapping:
 			return copyMapping(L.cf.mappings[L.selectedMapping]);
 		case FocusPanel::Gradient:
