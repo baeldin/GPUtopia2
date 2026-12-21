@@ -1565,6 +1565,55 @@ int main()
 		std::filesystem::remove(tmpFormula, ec);
 	}
 
+	std::printf("XVI Conditional #solid masking in mappings and colorings\n");
+	{
+		newCLF(app);
+		runUntilIdle(app);
+		L().cf.fractalCLFragmentFile = "clFragments/fractalFormulas/mandelbrot.cl";
+		L().cf.insideColoringCLFragmentFile = "../tests/fragments/coloring_solid.cl";
+		L().cf.outsideColoringCLFragmentFile = "../tests/fragments/coloring_solid.cl";
+		L().cf.mappings.clear();
+		MappingSlot ms;
+		ms.fragmentFile = "../tests/fragments/mapping_solid.cl";
+		ms.enabled = true;
+		L().cf.mappings.push_back(ms);
+		L().cf.maxIter = 20;
+		L().cf.bailout = 4.f;
+		L().cf.image.size = clSize(64, 32);
+		L().cf.image.center = Complex<double>(0.0, 0.0);
+		L().cf.image.zoom = 1.0; // span.x = 4.0 -> x in [-2, 2], y in [-1, 1]
+		L().cf.image.targetQuality = 1;
+		L().cf.image.updateComplexSubplane();
+		L().cf.image.resetStatus();
+		L().cf.insideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+		L().cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+		const color mapSolid(0.8f, 0.2f, 0.4f, 0.75f);
+		const color inSolid(0.1f, 0.9f, 0.3f, 0.5f);
+		L().cf.mappingSolidColor = mapSolid;
+		L().cf.insideSolidColor = inSolid;
+		L().cf.outsideSolidColor = color(0.2f, 0.3f, 0.9f, 1.f);
+		L().markChanged(Change::Fragments | Change::Size);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+		{
+			const std::vector<color> img = L().layerImageToFloat();
+			// Corner pixel (col 0, row 16 -> x = -2.0, y = 0): |z|^2 = 4 > radius^2 (1) -> masked by mapping!
+			const color& maskedPx = img[16 * 64 + 0];
+			CHECK(std::fabs(maskedPx.r - sRGBtoLinear(mapSolid.r)) < 0.02f);
+			CHECK(std::fabs(maskedPx.g - sRGBtoLinear(mapSolid.g)) < 0.02f);
+			CHECK(std::fabs(maskedPx.b - sRGBtoLinear(mapSolid.b)) < 0.02f);
+			CHECK(std::fabs(maskedPx.a - mapSolid.a) < 0.02f);
+
+			// Center pixel (col 32, row 16 -> x = 0, y = 0): passes mapping (z = 0), stays inside,
+			// hits dot(z, z) < 1.0 in coloring_solid.cl -> paints insideSolidColor even though Transfer == Linear!
+			const color& solidColPx = img[16 * 64 + 32];
+			CHECK(std::fabs(solidColPx.r - sRGBtoLinear(inSolid.r)) < 0.02f);
+			CHECK(std::fabs(solidColPx.g - sRGBtoLinear(inSolid.g)) < 0.02f);
+			CHECK(std::fabs(solidColPx.b - sRGBtoLinear(inSolid.b)) < 0.02f);
+			CHECK(std::fabs(solidColPx.a - inSolid.a) < 0.02f);
+		}
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }

@@ -64,6 +64,7 @@ enum class FractalKernelArg : int {
     INSIDE_SOLID_COLOR = 15,
     OUTSIDE_SOLID_COLOR = 16,
     COLOR_DENSITY = 17,
+    MAPPING_SOLID_COLOR = 18,
     // Add any further indices here if needed.
 };
 

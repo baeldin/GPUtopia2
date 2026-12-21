@@ -385,6 +385,7 @@ public:
 	int outsideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
 	color insideSolidColor = color(0.f, 0.f, 0.f, 1.f);
 	color outsideSolidColor = color(0.f, 0.f, 0.f, 1.f);
+	color mappingSolidColor = color(0.f, 0.f, 0.f, 1.f);
 	gradientContainer gradCont;
 	clFractalContainer() {};
 };
@@ -419,6 +420,7 @@ inline void to_json(json& j, const clFractalContainer& c)
 	j["outsideTransferFunction"] = c.outsideTransferFunction;
 	j["insideSolidColor"] = c.insideSolidColor;
 	j["outsideSolidColor"] = c.outsideSolidColor;
+	j["mappingSolidColor"] = c.mappingSolidColor;
 	j["gradCont"] = c.gradCont;
 }
 
@@ -461,6 +463,7 @@ inline void from_json(const json& j, clFractalContainer& c)
 	c.outsideTransferFunction = j.value("outsideTransferFunction", def.outsideTransferFunction);
 	c.insideSolidColor = j.value("insideSolidColor", def.insideSolidColor);
 	c.outsideSolidColor = j.value("outsideSolidColor", def.outsideSolidColor);
+	c.mappingSolidColor = j.value("mappingSolidColor", def.mappingSolidColor);
 	c.gradCont = j.value("gradCont", def.gradCont);
 }
 
@@ -513,6 +516,7 @@ public:
 	int outsideTransferFunction = defaultTransferFunction;
 	color insideSolidColor = defaultSolidColor();
 	color outsideSolidColor = defaultSolidColor();
+	color mappingSolidColor = defaultSolidColor();
 	clFractalStatus status;
 	uint32_t verbosity = 0;
 	clFractal() {}
@@ -586,6 +590,7 @@ public:
 		cfc.outsideTransferFunction = sanitizeColorTransferFunction(this->outsideTransferFunction);
 		cfc.insideSolidColor = clamp(this->insideSolidColor);
 		cfc.outsideSolidColor = clamp(this->outsideSolidColor);
+		cfc.mappingSolidColor = clamp(this->mappingSolidColor);
 		cfc.gradCont = this->gradient.toExport();
 		return cfc;
 	}

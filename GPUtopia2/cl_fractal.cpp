@@ -75,6 +75,7 @@ clFractal::clFractal(const clFractalContainer& cfc)
 	this->outsideTransferFunction = sanitizeColorTransferFunction(cfc.outsideTransferFunction);
 	this->insideSolidColor = clamp(cfc.insideSolidColor);
 	this->outsideSolidColor = clamp(cfc.outsideSolidColor);
+	this->mappingSolidColor = clamp(cfc.mappingSolidColor);
 	this->gradient = Gradient(cfc.gradCont);
 }
 

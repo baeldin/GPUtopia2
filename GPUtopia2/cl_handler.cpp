@@ -308,10 +308,13 @@ bool clFractal::makeCLCode(const bool newFiles)
 		if (!allMappingCode.empty())
 			allMappingCode += '\n';
 		allMappingCode +=
+			"if (!mappingSolid)\n"
 			"{\n"
-			"    complex z = z0;\n" +
+			"    complex z = z0;\n"
+			"    bool solid = false;\n" +
 			mappingBody +
 			"    z0 = z;\n"
+			"    mappingSolid = solid;\n"
 			"}";
 	}
 	replaceAll(code, "//@__mappingFunctions", allMappingFunctions);

@@ -844,6 +844,64 @@ __bailout:
 		h.step(ufFlagPt, false, false, draw);
 		CHECK(L.cf.params.fractalParameterMaps.enumParameters.at("ufFlag").first.value == 1);
 	}
+
+	void testConditionalSolidMasking()
+	{
+		// Verify parser preserves `solid` (mappings) and `solidColor` (colorings),
+		// and makeCLCode emits mappingSolid short-circuit + solidColor macros.
+		clFractal cf;
+		cf.outsideColoringCLFragmentFile = "../tests/fragments/coloring_solid.cl";
+		MappingSlot ms;
+		ms.fragmentFile = "../tests/fragments/mapping_solid.cl";
+		ms.enabled = true;
+		cf.mappings = { ms };
+		CHECK(cf.makeCLCode(NEW_FILES));
+		CHECK(cf.fullCLcode.find("m0Var_solid") == std::string::npos);
+		CHECK(cf.fullCLcode.find("coVar_solidColor") == std::string::npos);
+		CHECK(cf.fullCLcode.find("bool mappingSolid = false;") != std::string::npos);
+		CHECK(cf.fullCLcode.find("bool solid = false;") != std::string::npos);
+		CHECK(cf.fullCLcode.find("solid = true;") != std::string::npos);
+		CHECK(cf.fullCLcode.find("mappingSolid = solid;") != std::string::npos);
+		CHECK(cf.fullCLcode.find("outColor += toColor4(mapping_solid_color);") != std::string::npos);
+		CHECK(cf.fullCLcode.find("#define solidColor toColor4(outside_solid_color)") != std::string::npos);
+		CHECK(cf.fullCLcode.find("#define solidColor toColor4(inside_solid_color)") != std::string::npos);
+		CHECK(cf.fullCLcode.find("outColor += solidColor;") != std::string::npos);
+
+		// Mapping Solid Color picker in Mapping panel: double-click resets to default.
+		// Outside Solid Color picker is also visible when Transfer Function != None.
+		ImGuiHarness h;
+		FractalLayer L = makeDefaultLayer();
+		L.cf.mappingSolidColor = color(0.2f, 0.7f, 0.4f, 0.8f);
+		L.cf.outsideTransferFunction = static_cast<int>(ColorTransferFunction::Linear);
+		L.cf.outsideSolidColor = color(0.6f, 0.3f, 0.1f, 0.9f);
+		ParamExplorerState explorer;
+		std::vector<FractalLayer*> selected{ &L };
+
+		auto drawMapping = [&]() {
+			ImGui::SetNextWindowPos(ImVec2(10.f, 10.f), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(480.f, 520.f), ImGuiCond_Always);
+			mappingSettingsWindow(selected, explorer);
+		};
+		ImVec2 mapColR;
+		CHECK(findColorEditSubItem(h, "Mapping", "Solid Color", "##X", mapColR, drawMapping));
+		L.pendingChanges = Change::None;
+		h.doubleClickAt(mapColR, drawMapping);
+		CHECK(L.cf.mappingSolidColor == clFractal::defaultSolidColor());
+		CHECK((L.pendingChanges & Change::Render) != 0);
+		h.settle(drawMapping);
+
+		auto drawOutside = [&]() {
+			ImGui::SetNextWindowPos(ImVec2(500.f, 10.f), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(480.f, 520.f), ImGuiCond_Always);
+			outsideSettingsWindow(selected, explorer);
+		};
+		ImVec2 outColR;
+		CHECK(findColorEditSubItem(h, "Outside", "Solid Color", "##X", outColR, drawOutside));
+		L.pendingChanges = Change::None;
+		h.doubleClickAt(outColR, drawOutside);
+		CHECK(L.cf.outsideSolidColor == clFractal::defaultSolidColor());
+		CHECK((L.pendingChanges & Change::Render) != 0);
+	}
 }
 
 int main()
@@ -857,6 +915,7 @@ int main()
 	testDefaultCaptureAndHelpers();
 	testBlueNoiseDefault();
 	testBoolParameterAndBooleanEnumCheckbox();
+	testConditionalSolidMasking();
 	testFormulaDoubleClickAndResetButton();
 	testColoringDoubleClickAndResetButton();
 	testMappingAndMultiEditDoubleClickAndReset();

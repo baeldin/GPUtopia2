@@ -105,9 +105,10 @@ __kernel void computeLoop(
     const int3 band_info,              // 12: {firstTileRow, tileRowCount, tileRowStride} (8 rows/tile-row)
     const float2 gradient_shift,       // 13: {insideShift, outsideShift} in [0, 1)
     const int2 transfer_func_arg,      // 14: {insideTransfer, outsideTransfer}
-    const float4 inside_solid_color,   // 15: premultiplied linear RGBA for inside None transfer
-    const float4 outside_solid_color,  // 16: premultiplied linear RGBA for outside None transfer
-    const float2 color_density         // 17: {insideColorDensity, outsideColorDensity}
+    const float4 inside_solid_color,   // 15: premultiplied linear RGBA for inside solid color
+    const float4 outside_solid_color,  // 16: premultiplied linear RGBA for outside solid color
+    const float2 color_density,        // 17: {insideColorDensity, outsideColorDensity}
+    const float4 mapping_solid_color   // 18: premultiplied linear RGBA for masked mappings
 //@__kernelArguments)
 {
 #ifdef SPEC_FLAME_POINT_SELECTION
@@ -289,7 +290,13 @@ __kernel void computeLoop(
                 }
                 z0 = get_complex_coordinates_fast(sample_position, px_scale, half_span, complex_subplane.xy, rot);
             }
+            bool mappingSolid = false;
             //@__mappingCode
+            if (mappingSolid)
+            {
+                active = false;
+                continue;
+            }
 //@__formulaInitAssigns
             if (flamePointSelection > 0)
             {
@@ -298,10 +305,14 @@ __kernel void computeLoop(
             else
             {
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
+#define solidColor toColor4(inside_solid_color)
 //@__coloringInsideInitAssigns
+#undef solidColor
 #undef getColor
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
+#define solidColor toColor4(outside_solid_color)
 //@__coloringOutsideInitAssigns
+#undef solidColor
 #undef getColor
                 splatting = true;
             }
@@ -329,13 +340,17 @@ __kernel void computeLoop(
                 if (flamePointSelection != 1)
                 {
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
+#define solidColor toColor4(inside_solid_color)
                     //@__coloringInsideLoop
+#undef solidColor
 #undef getColor
                 }
                 if (flamePointSelection != 2)
                 {
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
+#define solidColor toColor4(outside_solid_color)
                     //@__coloringOutsideLoop
+#undef solidColor
 #undef getColor
                 }
                 //@__bailout
@@ -362,10 +377,14 @@ __kernel void computeLoop(
                 {
 //@__formulaInitAssigns
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
+#define solidColor toColor4(inside_solid_color)
 //@__coloringInsideInitAssigns
+#undef solidColor
 #undef getColor
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
+#define solidColor toColor4(outside_solid_color)
 //@__coloringOutsideInitAssigns
+#undef solidColor
 #undef getColor
                     iter = 0;
                     bailedOut = false;
@@ -382,13 +401,17 @@ __kernel void computeLoop(
                 if (bailedOut)
                 {
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
+#define solidColor toColor4(outside_solid_color)
                     //@__coloringOutsideFinal
+#undef solidColor
 #undef getColor
                 }
                 else
                 {
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
+#define solidColor toColor4(inside_solid_color)
                     //@__coloringInsideFinal
+#undef solidColor
 #undef getColor
                 }
                 if (any(outColor != (color4)(0)))
@@ -448,7 +471,15 @@ __kernel void computeLoop(
                     z0 = pixel_center_z;
                 }
             }
+            bool mappingSolid = false;
             //@__mappingCode
+            if (mappingSolid)
+            {
+#ifndef FLAME
+                outColor += toColor4(mapping_solid_color);
+#endif
+                continue;
+            }
 #ifdef FLAME
             if (flamePointSelection > 0)
             {
@@ -479,10 +510,14 @@ __kernel void computeLoop(
                 int iter = 0;
                 //@__formulaInit
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
+#define solidColor toColor4(inside_solid_color)
                 //@__coloringInsideInit
+#undef solidColor
 #undef getColor
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
+#define solidColor toColor4(outside_solid_color)
                 //@__coloringOutsideInit
+#undef solidColor
 #undef getColor
 
                 bool bailedOut = false;
@@ -493,21 +528,29 @@ __kernel void computeLoop(
                     if (flamePointSelection != 1)
                     {
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
+#define solidColor toColor4(inside_solid_color)
                         //@__coloringInsideLoop
+#undef solidColor
 #undef getColor
                     }
                     if (flamePointSelection != 2)
                     {
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
+#define solidColor toColor4(outside_solid_color)
                         //@__coloringOutsideLoop
+#undef solidColor
 #undef getColor
                     }
 #else
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
+#define solidColor toColor4(inside_solid_color)
                     //@__coloringInsideLoop
+#undef solidColor
 #undef getColor
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
+#define solidColor toColor4(outside_solid_color)
                     //@__coloringOutsideLoop
+#undef solidColor
 #undef getColor
 #endif
                     //@__bailout
@@ -516,13 +559,17 @@ __kernel void computeLoop(
                 if (bailedOut)
                 {
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.y, gradient_shift.y, outsideTransfer, outside_solid_color)
+#define solidColor toColor4(outside_solid_color)
                     //@__coloringOutsideFinal
+#undef solidColor
 #undef getColor
 		        }
                 else
                 {
 #define getColor(g, idx, n) getColorMapped((g), (idx), (n), color_density.x, gradient_shift.x, insideTransfer, inside_solid_color)
+#define solidColor toColor4(inside_solid_color)
                     //@__coloringInsideFinal
+#undef solidColor
 #undef getColor
 		        }
             }

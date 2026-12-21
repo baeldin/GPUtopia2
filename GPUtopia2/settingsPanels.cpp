@@ -279,6 +279,68 @@ namespace
 		}
 	}
 
+	template <typename SolidColorGetter>
+	void drawSolidColorPicker(const std::vector<FractalLayer*>& selected,
+		SolidColorGetter&& solidColorGetter, bool& colorModified,
+		const char* colorPopupId, const char* tooltip)
+	{
+		const auto sharedColor = multiEdit::sharedValue(selected,
+			[&](const FractalLayer& L) { return solidColorGetter(const_cast<FractalLayer&>(L)); });
+		color solidEdit;
+		const ImGuiColorEditFlags colorFlags =
+			ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf;
+		const bool colorEdited = multiEdit::colorEdit4("Solid Color", sharedColor, solidEdit, colorFlags, colorPopupId);
+		const ImVec2 colMin = ImGui::GetItemRectMin();
+		const ImVec2 colMax = ImGui::GetItemRectMax();
+		if (isItemDoubleClickedForReset(colMin, colMax, /*allowBlockedByPopup=*/true))
+		{
+			cancelActiveWidgetEdit(/*closePopups=*/true);
+			const color defCol = clFractal::defaultSolidColor();
+			bool anyChanged = false;
+			for (FractalLayer* lp : selected)
+			{
+				if (!(solidColorGetter(*lp) == defCol))
+				{
+					solidColorGetter(*lp) = defCol;
+					anyChanged = true;
+				}
+			}
+			colorModified = false;
+			if (anyChanged)
+				multiEdit::markChangedAll(selected, Change::Render);
+		}
+		else if (colorEdited)
+		{
+			solidEdit = clamp(solidEdit);
+			bool anyChanged = false;
+			for (FractalLayer* lp : selected)
+			{
+				if (!(solidEdit == solidColorGetter(*lp)))
+				{
+					solidColorGetter(*lp) = solidEdit;
+					anyChanged = true;
+				}
+			}
+			if (anyChanged)
+			{
+				colorModified = true;
+				multiEdit::markChangedAll(selected, Change::Render | Change::NoHistory);
+			}
+		}
+		if (ImGui::IsItemDeactivatedAfterEdit() && colorModified)
+		{
+			multiEdit::markHistoryDirtyAll(selected);
+			colorModified = false;
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("%s", tooltip);
+		if (colorModified && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+		{
+			multiEdit::markHistoryDirtyAll(selected);
+			colorModified = false;
+		}
+	}
+
 	// Returns true when all selected layers have Transfer Function == None (solid color).
 	template <typename TransferGetter, typename SolidColorGetter>
 	bool drawColoringTransferFunction(const std::vector<FractalLayer*>& selected,
@@ -329,68 +391,10 @@ namespace
 		if (ImGui::IsItemHovered())
 			ImGui::SetTooltip("%s", transferTooltip);
 
-		const bool allSolid = sharedTf.has_value() &&
-			*sharedTf == static_cast<int>(ColorTransferFunction::None);
+		drawSolidColorPicker(selected, solidColorGetter, colorModified, colorPopupId, solidColorTooltip);
 
-		if (allSolid)
-		{
-			const auto sharedColor = multiEdit::sharedValue(selected,
-				[&](const FractalLayer& L) { return solidColorGetter(const_cast<FractalLayer&>(L)); });
-			color solidEdit;
-			const ImGuiColorEditFlags colorFlags =
-				ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf;
-			const bool colorEdited = multiEdit::colorEdit4("Solid Color", sharedColor, solidEdit, colorFlags, colorPopupId);
-			const ImVec2 colMin = ImGui::GetItemRectMin();
-			const ImVec2 colMax = ImGui::GetItemRectMax();
-			if (isItemDoubleClickedForReset(colMin, colMax, /*allowBlockedByPopup=*/true))
-			{
-				cancelActiveWidgetEdit(/*closePopups=*/true);
-				const color defCol = clFractal::defaultSolidColor();
-				bool anyChanged = false;
-				for (FractalLayer* lp : selected)
-				{
-					if (!(solidColorGetter(*lp) == defCol))
-					{
-						solidColorGetter(*lp) = defCol;
-						anyChanged = true;
-					}
-				}
-				colorModified = false;
-				if (anyChanged)
-					multiEdit::markChangedAll(selected, Change::Render);
-			}
-			else if (colorEdited)
-			{
-				solidEdit = clamp(solidEdit);
-				bool anyChanged = false;
-				for (FractalLayer* lp : selected)
-				{
-					if (!(solidEdit == solidColorGetter(*lp)))
-					{
-						solidColorGetter(*lp) = solidEdit;
-						anyChanged = true;
-					}
-				}
-				if (anyChanged)
-				{
-					colorModified = true;
-					multiEdit::markChangedAll(selected, Change::Render | Change::NoHistory);
-				}
-			}
-			if (ImGui::IsItemDeactivatedAfterEdit() && colorModified)
-			{
-				multiEdit::markHistoryDirtyAll(selected);
-				colorModified = false;
-			}
-			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("%s", solidColorTooltip);
-		}
-		if (colorModified && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
-		{
-			multiEdit::markHistoryDirtyAll(selected);
-			colorModified = false;
-		}
-		return allSolid;
+		return sharedTf.has_value() &&
+			*sharedTf == static_cast<int>(ColorTransferFunction::None);
 	}
 
 	// One widget per parameter shared across all selected layers, grouped by
@@ -989,7 +993,7 @@ bool insideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExplo
 			[](FractalLayer& L) -> color& { return L.cf.insideSolidColor; },
 			solidColorModified, "##inside_mixed_solid_color",
 			"Remap the inside coloring index before looking up the gradient, or choose None for a solid color.\nIndependent of outside coloring.\nDouble-click to reset to default.",
-			"Solid RGBA color used for inside pixels when Transfer Function is None.\nDouble-click to reset to default.");
+			"Solid RGBA color used for inside pixels when Transfer Function is None or when a coloring masks a pixel as solid.\nDouble-click to reset to default.");
 		ImGui::BeginDisabled(allSolid);
 		drawColoringColorDensity(selected, ParamSection::Inside,
 			[](FractalLayer& L) -> float& { return L.cf.insideColorDensity; },
@@ -1099,7 +1103,7 @@ bool outsideSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 			[](FractalLayer& L) -> color& { return L.cf.outsideSolidColor; },
 			solidColorModified, "##outside_mixed_solid_color",
 			"Remap the outside coloring index before looking up the gradient, or choose None for a solid color.\nIndependent of inside coloring.\nDouble-click to reset to default.",
-			"Solid RGBA color used for outside pixels when Transfer Function is None.\nDouble-click to reset to default.");
+			"Solid RGBA color used for outside pixels when Transfer Function is None or when a coloring masks a pixel as solid.\nDouble-click to reset to default.");
 		ImGui::BeginDisabled(allSolid);
 		drawColoringColorDensity(selected, ParamSection::Outside,
 			[](FractalLayer& L) -> float& { return L.cf.outsideColorDensity; },
@@ -1141,8 +1145,14 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 {
 	if (selected.empty())
 		return false;
+	static bool solidColorModified = false;
 	if (!ImGui::Begin("Mapping"))
 	{
+		if (solidColorModified && !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+		{
+			multiEdit::markHistoryDirtyAll(selected);
+			solidColorModified = false;
+		}
 		ImGui::End();
 		return false;
 	}
@@ -1155,6 +1165,10 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 			multiEdit::markChangedAll(selected, Change::Code);
 		drawResetParametersButton(/*allAtDefault=*/true,
 			"Select layers with matching mappings to reset mapping parameters");
+		drawSolidColorPicker(selected,
+			[](FractalLayer& L) -> color& { return L.cf.mappingSolidColor; },
+			solidColorModified, "##mapping_mixed_solid_color",
+			"Solid RGBA color used for pixels masked as solid by a mapping (escape-time mode).\nDouble-click to reset to default.");
 		ImGui::TextDisabled("Selected layers have different mappings.");
 		const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 		ImGui::End();
@@ -1267,6 +1281,10 @@ bool mappingSettingsWindow(const std::vector<FractalLayer*>& selected, ParamExpl
 			opIndex = selectedSlot;
 		}
 	}
+	drawSolidColorPicker(selected,
+		[](FractalLayer& L) -> color& { return L.cf.mappingSolidColor; },
+		solidColorModified, "##mapping_mixed_solid_color",
+		"Solid RGBA color used for pixels masked as solid by a mapping (escape-time mode).\nDouble-click to reset to default.");
 
 	// --- mapping sequence list ---
 	if (mappings.empty())

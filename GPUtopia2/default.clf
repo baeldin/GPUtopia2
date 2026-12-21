@@ -114,6 +114,12 @@
                     "b": 0.0,
                     "a": 1.0
                 },
+                "mappingSolidColor": {
+                    "r": 0.0,
+                    "g": 0.0,
+                    "b": 0.0,
+                    "a": 1.0
+                },
                 "gradCont": {
                     "name": "Unnamed Gradient",
                     "length": 400,

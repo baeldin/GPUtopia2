@@ -102,6 +102,14 @@ A few names belong to the template and are never renamed:
   being transformed (in mappings). The formula declares it in `__init:`
   (`complex z = z0;`), the colorings read it; in `__mapping:` it starts as the
   pixel's complex coordinate and its value at the end becomes `z0`.
+- `solid` – in `__mapping:`, a `bool` initialized to `false` for each mapping.
+  Setting `solid = true;` stops subsequent mappings and skips the formula loop
+  for that sample (painting the mapping's Solid Color in escape-time mode, or
+  discarding the sample in flame mode).
+- `solidColor` – in colorings (`__init:`, `__loop:`, `__final:`), a `color4`
+  macro holding the inside or outside coloring's Solid Color (matching
+  `outColor` and `getColor`). Use `outColor += solidColor;` to conditionally
+  mask a sample with the solid color.
 - `bailedOut` – the formula's `__bailout:` section has to set it.
 - `outColor` – see below.
 

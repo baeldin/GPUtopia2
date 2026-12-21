@@ -168,7 +168,7 @@ namespace fragment
 	namespace
 	{
 		// Names the template owns; fragments use them as they are.
-		const std::set<std::string> templateNames = { "z", "bailedOut", "outColor" };
+		const std::set<std::string> templateNames = { "z", "bailedOut", "outColor", "solid", "solidColor" };
 
 		const std::vector<std::string> sectionOrder = { "parameters", "mapping", "init", "loop", "bailout", "final", "functions", "switch" };
 
