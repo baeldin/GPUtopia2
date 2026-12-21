@@ -917,6 +917,99 @@ __bailout:
 		cf.calcPurpose = 2;
 		CHECK(buildSpecializationFlags(cf).find("-DSPEC_CALC_PURPOSE=2") != std::string::npos);
 	}
+
+	void testColorParameter()
+	{
+		const fragment::Prefixes pfx{ "coPar_", "coVar_", "coFunc_" };
+
+		// Parse 4-component and 3-component defaults, plus clamping out-of-range components.
+		const std::string src = R"(
+__parameters:
+color parameter c4 = (0.86, 0.92, 0.73, 0.5);
+color parameter c3 = (0.25, 0.5, 0.75);
+color parameter clamped = (-0.5, 1.5, 0.25, 2.0);
+__init:
+__loop:
+__final:
+    outColor += toColor4(sRGBtoPremulLinear(@c4));
+)";
+		const fragment::Result r = fragment::parse(src, fragment::Kind::Coloring, pfx);
+		CHECK(r.status == fragment::Ok);
+		CHECK(r.parameters.size() == 3);
+		CHECK(r.parameters[0].type == fragment::ParameterType::Color);
+		CHECK(std::fabs(r.parameters[0].rgba[0] - 0.86f) < 1e-6f);
+		CHECK(std::fabs(r.parameters[0].rgba[1] - 0.92f) < 1e-6f);
+		CHECK(std::fabs(r.parameters[0].rgba[2] - 0.73f) < 1e-6f);
+		CHECK(std::fabs(r.parameters[0].rgba[3] - 0.5f) < 1e-6f);
+		CHECK(r.parameters[1].type == fragment::ParameterType::Color);
+		CHECK(std::fabs(r.parameters[1].rgba[0] - 0.25f) < 1e-6f);
+		CHECK(std::fabs(r.parameters[1].rgba[1] - 0.5f) < 1e-6f);
+		CHECK(std::fabs(r.parameters[1].rgba[2] - 0.75f) < 1e-6f);
+		CHECK(std::fabs(r.parameters[1].rgba[3] - 1.0f) < 1e-6f);
+		CHECK(r.parameters[2].rgba[0] == 0.f && r.parameters[2].rgba[1] == 1.f &&
+			std::fabs(r.parameters[2].rgba[2] - 0.25f) < 1e-6f && r.parameters[2].rgba[3] == 1.f);
+
+		// Malformed defaults fail with InvalidParameter.
+		const std::string tooFew = R"(
+__parameters:
+color parameter bad = (0.5, 0.5);
+__init:
+__loop:
+__final:
+    outColor += solidColor;
+)";
+		CHECK(fragment::parse(tooFew, fragment::Kind::Coloring, pfx).status == fragment::InvalidParameter);
+
+		const std::string tooMany = R"(
+__parameters:
+color parameter bad = (0.5, 0.5, 0.5, 1.0, 0.0);
+__init:
+__loop:
+__final:
+    outColor += solidColor;
+)";
+		CHECK(fragment::parse(tooMany, fragment::Kind::Coloring, pfx).status == fragment::InvalidParameter);
+
+		// makeCLCode, defaultParams, SAME_FILES value preservation, and reset helpers.
+		FractalLayer L;
+		L.id = 77;
+		L.needsStartup = false;
+		L.cf.outsideColoringCLFragmentFile = "../tests/fragments/coloring_color_parameter.cl";
+		CHECK(L.cf.makeCLCode(NEW_FILES));
+		auto& colMap = L.cf.params.outsideColoringParameterMaps.colorParameters;
+		const auto& defMap = L.cf.defaultParams.outsideColoringParameterMaps.colorParameters;
+		CHECK(colMap.count("tint") == 1 && colMap.count("accent") == 1);
+		CHECK(colMap.at("tint").first == color(0.86f, 0.92f, 0.73f, 1.0f));
+		CHECK(colMap.at("accent").first == color(0.25f, 0.5f, 0.75f, 1.0f));
+		CHECK(L.cf.fullCLcode.find("const float4 coPar_tint") != std::string::npos);
+		CHECK(L.cf.fullCLcode.find("const float4 coPar_accent") != std::string::npos);
+		CHECK(parametersMatchDefaults(L.cf.params.outsideColoringParameterMaps,
+			L.cf.defaultParams.outsideColoringParameterMaps));
+
+		const color editedTint(0.1f, 0.2f, 0.3f, 0.4f);
+		colMap.at("tint").first = editedTint;
+		CHECK(!parametersMatchDefaults(L.cf.params.outsideColoringParameterMaps,
+			L.cf.defaultParams.outsideColoringParameterMaps));
+		CHECK(L.cf.makeCLCode(SAME_FILES));
+		CHECK(L.cf.params.outsideColoringParameterMaps.colorParameters.at("tint").first == editedTint);
+		CHECK(L.cf.defaultParams.outsideColoringParameterMaps.colorParameters.at("tint").first == color(0.86f, 0.92f, 0.73f, 1.0f));
+
+		// UI test: color parameter renders as ColorEdit4 in Outside panel and resets on double-click.
+		ImGuiHarness h;
+		ParamExplorerState explorer;
+		std::vector<FractalLayer*> selected{ &L };
+		auto drawOutside = [&]() {
+			ImGui::SetNextWindowPos(ImVec2(10.f, 10.f), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(480.f, 600.f), ImGuiCond_Always);
+			outsideSettingsWindow(selected, explorer);
+		};
+		ImVec2 tintRBox;
+		CHECK(findColorEditSubItem(h, "Outside", "tint", "##X", tintRBox, drawOutside));
+		L.pendingChanges = Change::None;
+		h.doubleClickAt(tintRBox, drawOutside);
+		CHECK(L.cf.params.outsideColoringParameterMaps.colorParameters.at("tint").first == defMap.at("tint").first);
+		CHECK((L.pendingChanges & Change::Render) != 0);
+	}
 }
 
 int main()
@@ -932,6 +1025,7 @@ int main()
 	testBoolParameterAndBooleanEnumCheckbox();
 	testConditionalSolidMasking();
 	testCalcPurposeSpecialization();
+	testColorParameter();
 	testFormulaDoubleClickAndResetButton();
 	testColoringDoubleClickAndResetButton();
 	testMappingAndMultiEditDoubleClickAndReset();

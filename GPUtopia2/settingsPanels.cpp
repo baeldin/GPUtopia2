@@ -641,6 +641,61 @@ namespace
 			}
 		}
 
+		for (auto& [key, val] : firstParams->colorParameters)
+		{
+			bool presentInAll = true;
+			std::optional<color> shared = val.first;
+			for (size_t i = 1; i < selected.size(); ++i)
+			{
+				parameterMaps* pm = paramsGetter(*selected[i]);
+				auto it = pm ? pm->colorParameters.find(key) : firstParams->colorParameters.end();
+				if (!pm || it == pm->colorParameters.end()) { presentInAll = false; break; }
+				if (shared.has_value() && !(it->second.first == *shared))
+					shared.reset();
+			}
+			if (!presentInAll) continue;
+
+			color newVal;
+			const ImGuiColorEditFlags colorFlags =
+				ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf;
+			const std::string popupId = "##param_mixed_color_" + key;
+			const bool edited = multiEdit::colorEdit4(key.c_str(), shared, newVal, colorFlags, popupId.c_str());
+			const ImVec2 rMin = ImGui::GetItemRectMin();
+			const ImVec2 rMax = ImGui::GetItemRectMax();
+			if (isItemDoubleClickedForReset(rMin, rMax, /*allowBlockedByPopup=*/true))
+			{
+				cancelActiveWidgetEdit(/*closePopups=*/true);
+				for (FractalLayer* lp : selected)
+				{
+					const parameterMaps* defPm = defaultsGetter(*lp);
+					if (!defPm) continue;
+					const auto defIt = defPm->colorParameters.find(key);
+					if (defIt != defPm->colorParameters.end())
+					{
+						color& cur = paramsGetter(*lp)->colorParameters[key].first;
+						if (!(cur == defIt->second.first))
+						{
+							cur = defIt->second.first;
+							changed = true;
+						}
+					}
+				}
+			}
+			else if (edited)
+			{
+				newVal = clamp(newVal);
+				for (FractalLayer* lp : selected)
+				{
+					color& cur = paramsGetter(*lp)->colorParameters[key].first;
+					if (!(cur == newVal))
+					{
+						cur = newVal;
+						changed = true;
+					}
+				}
+			}
+		}
+
 		for (auto& [key, val] : firstParams->enumParameters)
 		{
 			bool presentInAll = true;

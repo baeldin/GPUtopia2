@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <set>
@@ -25,6 +26,7 @@ namespace fragment
 		case ParameterType::Bool:    return "bool";
 		case ParameterType::Real:    return "real";
 		case ParameterType::Complex: return "complex";
+		case ParameterType::Color:   return "color";
 		case ParameterType::Enum:    return "enum";
 		case ParameterType::Func:    return "func";
 		}
@@ -486,6 +488,30 @@ namespace fragment
 					p.real = a;
 					p.imag = b;
 					break;
+				case ParameterType::Color:
+				{
+					double c = 0., d = 1.;
+					if (!isPunct(v, pos++, "(") || !readNumber(v, pos, false, a) || !isPunct(v, pos++, ",") ||
+						!readNumber(v, pos, false, b) || !isPunct(v, pos++, ",") || !readNumber(v, pos, false, c))
+						return false;
+					if (isPunct(v, pos, ","))
+					{
+						pos++;
+						if (!readNumber(v, pos, false, d))
+							return false;
+					}
+					if (!isPunct(v, pos++, ")"))
+						return false;
+					auto clamp01 = [](const double x) {
+						if (!std::isfinite(x)) return 0.f;
+						return static_cast<float>(std::clamp(x, 0.0, 1.0));
+					};
+					p.rgba[0] = clamp01(a);
+					p.rgba[1] = clamp01(b);
+					p.rgba[2] = clamp01(c);
+					p.rgba[3] = clamp01(d);
+					break;
+				}
 				case ParameterType::Enum:
 					if (!readNumber(v, pos, true, a) || !isPunct(v, pos++, "{")) return false;
 					p.integer = static_cast<int>(a);
@@ -527,10 +553,11 @@ namespace fragment
 				else if (type == "bool") p.type = ParameterType::Bool;
 				else if (type == "real" || type == "float" || type == "double") p.type = ParameterType::Real;
 				else if (type == "complex") p.type = ParameterType::Complex;
+				else if (type == "color") p.type = ParameterType::Color;
 				else if (type == "enum") p.type = ParameterType::Enum;
 				else if (type == "func") p.type = ParameterType::Func;
 				else
-					return fail(InvalidParameter, line, "unknown parameter type '" + type + "'; use int, bool, real, float, double, complex, enum or func");
+					return fail(InvalidParameter, line, "unknown parameter type '" + type + "'; use int, bool, real, float, double, complex, color, enum or func");
 				if (v.size() < 2 || v[1]->text != "parameter")
 					return fail(InvalidParameter, line, "expected 'parameter' after '" + type + "'");
 				if (v.size() < 3 || v[2]->kind != TokenKind::Identifier)
@@ -557,6 +584,7 @@ namespace fragment
 						{ ParameterType::Bool, "true, false, 1 or 0" },
 						{ ParameterType::Real, "a number such as 0.5" },
 						{ ParameterType::Complex, "(re, im) such as (0.5, 0.)" },
+						{ ParameterType::Color, "(r, g, b) or (r, g, b, a) such as (0.86, 0.92, 0.73, 1.0)" },
 						{ ParameterType::Enum, "the default's index and the labels, such as 0 {First, Second}" },
 						{ ParameterType::Func, "a built-in function name such as sqr, sin or ident" } };
 					return fail(InvalidParameter, line, "'" + valueText + "' is not a valid default for " + type + " parameter '" +

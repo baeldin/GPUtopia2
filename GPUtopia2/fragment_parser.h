@@ -85,7 +85,7 @@ namespace fragment
 		std::string function;
 	};
 
-	enum class ParameterType { Int, Bool, Real, Complex, Enum, Func };
+	enum class ParameterType { Int, Bool, Real, Complex, Color, Enum, Func };
 
 	const char* parameterTypeName(ParameterType type);
 
@@ -105,6 +105,7 @@ namespace fragment
 		int integer = 0;        // Int, default label index for Enum, or builtin function index for Func
 		double real = 0.;       // Real, and the real part for Complex
 		double imag = 0.;       // Complex
+		float rgba[4] = { 0.f, 0.f, 0.f, 1.f }; // Color (straight sRGB RGBA in [0, 1])
 		std::vector<std::string> labels; // Enum
 	};
 

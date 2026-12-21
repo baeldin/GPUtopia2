@@ -27,6 +27,7 @@
         1
       ]
     },
+    "colorParameters": {},
     "enumParameters": {},
     "funcParameters": {}
   },
@@ -35,6 +36,7 @@
     "boolParameters": {},
     "realParameters": {},
     "complexParameters": {},
+    "colorParameters": {},
     "enumParameters": {},
     "funcParameters": {}
   },
@@ -43,6 +45,7 @@
     "boolParameters": {},
     "realParameters": {},
     "complexParameters": {},
+    "colorParameters": {},
     "enumParameters": {},
     "funcParameters": {}
   }

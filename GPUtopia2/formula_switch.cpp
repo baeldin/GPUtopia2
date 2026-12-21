@@ -432,6 +432,14 @@ namespace formulaSwitch
 					matched = true;
 				}
 			}
+			else if (auto sIt = srcParams.colorParameters.find(m.sourceParam); sIt != srcParams.colorParameters.end())
+			{
+				if (auto dIt = dstParams.colorParameters.find(m.targetParam); dIt != dstParams.colorParameters.end())
+				{
+					dIt->second.first = sIt->second.first;
+					matched = true;
+				}
+			}
 			else if (auto sIt = srcParams.enumParameters.find(m.sourceParam); sIt != srcParams.enumParameters.end())
 			{
 				if (auto dIt = dstParams.enumParameters.find(m.targetParam); dIt != dstParams.enumParameters.end())

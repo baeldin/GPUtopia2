@@ -406,6 +406,8 @@ namespace
 		dst.cf.insideSolidColor = color(0.1f, 0.2f, 0.3f, 0.4f);
 		dst.cf.outsideSolidColor = color(0.8f, 0.7f, 0.6f, 0.9f);
 		dst.cf.mappingSolidColor = color(0.3f, 0.6f, 0.9f, 0.75f);
+		dst.cf.params.outsideColoringParameterMaps.colorParameters["tint"] =
+			std::make_pair(color(0.4f, 0.6f, 0.8f, 0.5f), 5);
 		const json cfJson = dst.cf.toExport();
 		const clFractal cfReloaded(cfJson.get<clFractalContainer>());
 		CHECK(cfReloaded.gradient.shift == 0.2f);
@@ -418,10 +420,13 @@ namespace
 		CHECK(cfReloaded.insideSolidColor == color(0.1f, 0.2f, 0.3f, 0.4f));
 		CHECK(cfReloaded.outsideSolidColor == color(0.8f, 0.7f, 0.6f, 0.9f));
 		CHECK(cfReloaded.mappingSolidColor == color(0.3f, 0.6f, 0.9f, 0.75f));
+		CHECK(cfReloaded.params.outsideColoringParameterMaps.colorParameters.count("tint") == 1);
+		CHECK(cfReloaded.params.outsideColoringParameterMaps.colorParameters.at("tint").first == color(0.4f, 0.6f, 0.8f, 0.5f));
 
-		// Legacy clFractalContainer JSON without density/transfer/solid fields defaults cleanly,
+		// Legacy clFractalContainer JSON without density/transfer/solid/colorParameters fields defaults cleanly,
 		// and out-of-range values sanitize to Linear (1).
 		json legacyCfJson = cfJson;
+		legacyCfJson["params"]["outsideColoringParameterMaps"].erase("colorParameters");
 		legacyCfJson.erase("insideColorDensity");
 		legacyCfJson.erase("outsideColorDensity");
 		legacyCfJson.erase("insideTransferFunction");
@@ -430,6 +435,7 @@ namespace
 		legacyCfJson.erase("outsideSolidColor");
 		legacyCfJson.erase("mappingSolidColor");
 		const clFractal cfLegacy(legacyCfJson.get<clFractalContainer>());
+		CHECK(cfLegacy.params.outsideColoringParameterMaps.colorParameters.empty());
 		CHECK(cfLegacy.insideColorDensity == 1.f);
 		CHECK(cfLegacy.outsideColorDensity == 1.f);
 		CHECK(cfLegacy.insideTransferFunction == static_cast<int>(ColorTransferFunction::Linear));

@@ -59,6 +59,7 @@ One parameter per line, ending with `;`:
 | `bool` | `true`, `false`, `1` or `0` | check box |
 | `real` (`float` and `double` mean the same) | a number: `0.5`, `.1f`, `2.` | number field |
 | `complex` | `(re, im)`: `(2., 0.)` | two number fields |
+| `color` | `(r, g, b)` (alpha defaults to `1.0`) or `(r, g, b, a)` in `[0, 1]`: `(0.86, 0.92, 0.73, 1.0)` | RGBA color picker |
 | `enum` | the index of the default label, then the labels in braces: `0 {Square, Cube, Power}` (a 2-label `{False, True}` enum also renders as a check box) | drop-down |
 | `func` | a built-in function name (optional trailing `()`): `sqr`, `sin`, `ident` | drop-down of 29 functions |
 
@@ -79,7 +80,10 @@ must be unique within a fragment.
 In the code, a parameter is always written with `@` in front: `@exponent`.
 A name without `@` is an ordinary variable, never a parameter. `real`
 parameters and `complex` values follow the precision setting, so use `real`,
-`real2` and `complex` rather than `float` in code that handles them.
+`real2` and `complex` rather than `float` in code that handles them. `color`
+parameters are always passed as straight sRGB `float4` values in `[0, 1]`
+(in both single and double precision); convert to premultiplied linear `color4`
+with `toColor4(sRGBtoPremulLinear(@tint))` when adding directly to `outColor`.
 
 ## Variables
 
@@ -203,7 +207,7 @@ seed = z;
   target formula in `fractalFormulas/`.
 - `<target_param> = @<current_param>;` copies a parameter from the current
   formula into the target formula. Types must match (`int`, `bool`, `real`,
-  `complex`, `enum`, `func`); mismatches or missing parameters are reported
+  `complex`, `color`, `enum`, `func`); mismatches or missing parameters are reported
   when Switch Mode is activated.
 - `<target_param> = z;` assigns the complex coordinate picked from the main
   view to a `complex` parameter of the target formula, opening an interactive

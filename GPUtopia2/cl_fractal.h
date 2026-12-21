@@ -22,6 +22,7 @@ typedef std::map<std::string, std::pair<int, int>> parameterMapInt;
 typedef std::map<std::string, std::pair<bool, int>> parameterMapBool;
 typedef std::map<std::string, std::pair<double, int>> parameterMapReal;
 typedef std::map<std::string, std::pair<Complex<double>, int>> parameterMapComplex;
+typedef std::map<std::string, std::pair<color, int>> parameterMapColor;
 
 typedef std::map<std::string, std::pair<float, int>> parameterMapFloat;
 typedef std::map<std::string, std::pair<Complex<float>, int>> parameterMapComplexFloat;
@@ -105,10 +106,11 @@ struct parameterMaps
 	parameterMapBool boolParameters;
 	parameterMapReal realParameters;
 	parameterMapComplex complexParameters;	
+	parameterMapColor colorParameters;
 	parameterMapEnum enumParameters;
 	parameterMapFunc funcParameters;
 	NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(parameterMaps, integerParameters, boolParameters,
-		realParameters, complexParameters, enumParameters, funcParameters);
+		realParameters, complexParameters, colorParameters, enumParameters, funcParameters);
 };
 
 
@@ -119,6 +121,7 @@ inline const bool operator==(const parameterMaps& lhs, const parameterMaps& rhs)
 		lhs.boolParameters == rhs.boolParameters &&
 		lhs.realParameters == rhs.realParameters &&
 		lhs.complexParameters == rhs.complexParameters &&
+		lhs.colorParameters == rhs.colorParameters &&
 		lhs.enumParameters == rhs.enumParameters &&
 		lhs.funcParameters == rhs.funcParameters);
 }

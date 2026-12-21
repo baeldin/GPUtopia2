@@ -1673,6 +1673,56 @@ int main()
 		std::filesystem::remove(tmpCol, ec);
 	}
 
+	std::printf("XVIII Native color parameter (straight sRGB float4 in float and double modes)\n");
+	{
+		newCLF(app);
+		runUntilIdle(app);
+		L().cf.insideColoringCLFragmentFile = "../tests/fragments/coloring_color_parameter.cl";
+		L().cf.outsideColoringCLFragmentFile = "../tests/fragments/coloring_color_parameter.cl";
+		L().cf.image.size = clSize(16, 16);
+		L().cf.image.targetQuality = 1;
+		L().cf.image.updateComplexSubplane();
+		L().cf.image.resetStatus();
+		L().markChanged(Change::Fragments | Change::Size);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+
+		const color c1(0.8f, 0.2f, 0.4f, 0.6f);
+		const color c2(0.2f, 0.6f, 0.8f, 0.8f);
+		L().cf.params.insideColoringParameterMaps.colorParameters.at("tint").first = c1;
+		L().cf.params.insideColoringParameterMaps.colorParameters.at("accent").first = c2;
+		L().cf.params.outsideColoringParameterMaps.colorParameters.at("tint").first = c1;
+		L().cf.params.outsideColoringParameterMaps.colorParameters.at("accent").first = c2;
+		L().markChanged(Change::Render);
+		runUntilIdle(app);
+		CHECK(!L().hasError() && L().cf.status.done);
+
+		const float expR = sRGBtoLinear(0.5f * (c1.r + c2.r));
+		const float expG = sRGBtoLinear(0.5f * (c1.g + c2.g));
+		const float expB = sRGBtoLinear(0.5f * (c1.b + c2.b));
+		const float expA = 0.5f * (c1.a + c2.a);
+		{
+			const color px = L().layerImageToFloat()[8 * 16 + 8];
+			CHECK(std::fabs(px.r - expR) < 0.015f);
+			CHECK(std::fabs(px.g - expG) < 0.015f);
+			CHECK(std::fabs(px.b - expB) < 0.015f);
+			CHECK(std::fabs(px.a - expA) < 0.015f);
+		}
+
+		// Verify double precision mode also passes const float4 color parameters cleanly.
+		L().cf.useDouble = true;
+		L().markChanged(Change::Code);
+		runUntilIdle(app);
+		CHECK(L().fractalKernelReady && !L().hasError() && L().cf.status.done);
+		{
+			const color px = L().layerImageToFloat()[8 * 16 + 8];
+			CHECK(std::fabs(px.r - expR) < 0.015f);
+			CHECK(std::fabs(px.g - expG) < 0.015f);
+			CHECK(std::fabs(px.b - expB) < 0.015f);
+			CHECK(std::fabs(px.a - expA) < 0.015f);
+		}
+	}
+
 	std::printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;
 }

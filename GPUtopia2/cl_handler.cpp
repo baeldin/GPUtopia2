@@ -42,6 +42,7 @@ namespace
 		keepValues(fresh.boolParameters, old.boolParameters);
 		keepValues(fresh.realParameters, old.realParameters);
 		keepValues(fresh.complexParameters, old.complexParameters);
+		keepValues(fresh.colorParameters, old.colorParameters);
 		// the labels come from the fragment, only the choice is kept
 		for (auto& [name, entry] : fresh.enumParameters)
 		{
@@ -166,6 +167,10 @@ namespace
 					"#else\n"
 					"    const complex " + p.kernelName + " = " + argName + ";\n"
 					"#endif\n";
+				break;
+			case fragment::ParameterType::Color:
+				maps.colorParameters[p.name] = std::make_pair(color(p.rgba[0], p.rgba[1], p.rgba[2], p.rgba[3]), index);
+				type = "float4";
 				break;
 			case fragment::ParameterType::Enum:
 				maps.enumParameters[p.name] = std::make_pair(enumParameter{ p.integer, p.labels }, index);

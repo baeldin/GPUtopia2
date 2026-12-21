@@ -20,6 +20,7 @@
         0
       ]
     },
+    "colorParameters": {},
     "enumParameters": {
       "test": [
         {
@@ -49,6 +50,7 @@
       ]
     },
     "complexParameters": {},
+    "colorParameters": {},
     "enumParameters": {},
     "funcParameters": {}
   },
@@ -62,6 +64,7 @@
       ]
     },
     "complexParameters": {},
+    "colorParameters": {},
     "enumParameters": {
       "repeat": [
         {

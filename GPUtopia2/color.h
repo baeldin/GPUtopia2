@@ -57,7 +57,7 @@ struct color
         }
         return *this;
     }
-    cl_float4 to_cl_float4() { return cl_float4({ r, g, b, a }); }
+    cl_float4 to_cl_float4() const { return cl_float4({ r, g, b, a }); }
     uint32_t toUFint() const {
         return 65536 * (int)(b * 255) + 256 * (int)(g * 255) + (int)(r * 255);
     }

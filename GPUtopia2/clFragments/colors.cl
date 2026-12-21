@@ -21,6 +21,11 @@ float4 sRGBtoLinear(const float4 v) {
 	return (float4)(fsRGBtoLinear(v.x), fsRGBtoLinear(v.y), fsRGBtoLinear(v.z), clampZeroToOne(v.w));
 }
 
+float4 sRGBtoPremulLinear(const float4 v) {
+	const float4 lin = sRGBtoLinear(v);
+	return (float4)(lin.xyz * lin.w, lin.w);
+}
+
 float4 linearToSRGB(const float4 v) {
 	return (float4)(flinearToSRGB(v.x), flinearToSRGB(v.y), flinearToSRGB(v.z), clampZeroToOne(v.w));
 }

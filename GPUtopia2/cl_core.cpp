@@ -357,6 +357,9 @@ void clCore::setFractalParameterArgs(clLayerState& ls, const clFractal& cf)
     setMapOfArgs(ls.fractalKernel.kernel, cf.params.fractalParameterMaps.boolParameters, ac, cf.verbosity);
     setMapOfArgs(ls.fractalKernel.kernel, cf.params.insideColoringParameterMaps.boolParameters, ac, cf.verbosity);
     setMapOfArgs(ls.fractalKernel.kernel, cf.params.outsideColoringParameterMaps.boolParameters, ac, cf.verbosity);
+    setMapOfArgs(ls.fractalKernel.kernel, cf.params.fractalParameterMaps.colorParameters, ac, cf.verbosity);
+    setMapOfArgs(ls.fractalKernel.kernel, cf.params.insideColoringParameterMaps.colorParameters, ac, cf.verbosity);
+    setMapOfArgs(ls.fractalKernel.kernel, cf.params.outsideColoringParameterMaps.colorParameters, ac, cf.verbosity);
     setMapOfArgs(ls.fractalKernel.kernel, cf.params.fractalParameterMaps.enumParameters, ac, cf.verbosity);
     setMapOfArgs(ls.fractalKernel.kernel, cf.params.insideColoringParameterMaps.enumParameters, ac, cf.verbosity);
     setMapOfArgs(ls.fractalKernel.kernel, cf.params.outsideColoringParameterMaps.enumParameters, ac, cf.verbosity);
@@ -365,6 +368,7 @@ void clCore::setFractalParameterArgs(clLayerState& ls, const clFractal& cf)
         if (!m.enabled) continue;
         setMapOfArgs(ls.fractalKernel.kernel, m.params.integerParameters, ac, cf.verbosity);
         setMapOfArgs(ls.fractalKernel.kernel, m.params.boolParameters, ac, cf.verbosity);
+        setMapOfArgs(ls.fractalKernel.kernel, m.params.colorParameters, ac, cf.verbosity);
         setMapOfArgs(ls.fractalKernel.kernel, m.params.enumParameters, ac, cf.verbosity);
     }
     if (cf.useDouble)

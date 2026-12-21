@@ -94,6 +94,7 @@ bool parametersMatchDefaults(const parameterMaps& current, const parameterMaps& 
 	if (!scalarMatches(current.boolParameters, defaults.boolParameters)) return false;
 	if (!scalarMatches(current.realParameters, defaults.realParameters)) return false;
 	if (!scalarMatches(current.complexParameters, defaults.complexParameters)) return false;
+	if (!scalarMatches(current.colorParameters, defaults.colorParameters)) return false;
 	for (const auto& [key, entry] : current.enumParameters)
 	{
 		const auto it = defaults.enumParameters.find(key);
@@ -138,6 +139,7 @@ bool resetParametersToDefaults(parameterMaps& current, const parameterMaps& defa
 	resetScalar(current.boolParameters, defaults.boolParameters);
 	resetScalar(current.realParameters, defaults.realParameters);
 	resetScalar(current.complexParameters, defaults.complexParameters);
+	resetScalar(current.colorParameters, defaults.colorParameters);
 	for (auto& [key, entry] : current.enumParameters)
 	{
 		const auto it = defaults.enumParameters.find(key);
